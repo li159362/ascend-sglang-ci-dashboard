@@ -287,6 +287,12 @@ def test_nightly_page_explanation_covers_reporting_rules(built_site: Path) -> No
         "never counted as 0",
         "static snapshot",
         "4-hour grace",
+        "slot_coverage",
+        "Conditional jobs are marked",
+        "missed line slot still shows",
+        "Persistent failure",
+        "Excluded jobs",
+        "log fetched; no Test Summary/TIMINGS",
     ):
         assert term in explanation, f"missing explanation term: {term}"
 

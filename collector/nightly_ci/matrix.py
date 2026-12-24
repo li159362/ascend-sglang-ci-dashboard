@@ -35,9 +35,22 @@ State rules (see ``docs/design/02-data-contracts.md`` §3.4/§3.5 and spec 002
   matches ``line.conditional_jobs`` (case-insensitive fnmatch). Conditional
   rows are not reported missing when valid runs exist without their job, while
   ``not_scheduled``/``missing`` line-date states take precedence.
+* Excluded failure-analysis/recommendation jobs (see
+  :func:`collector.nightly_ci.normalize.is_excluded_job`) never become rows or
+  cells, even when a direct caller passes them in.
 * Cell test counts sum ``tests_passed``/``tests_total`` only when every
   contributing job has both values; otherwise both are null. Build/merge rows
   never report test counts.
+* Each row carries a persistent-failure marker computed over the window's fail
+  cells: ``failure_count`` (all fail cells), ``trailing_fail_streak``
+  (consecutive fail cells ending at the newest column), and
+  ``persistent_failure`` (``failure_count >= 3 or trailing_fail_streak >= 2``).
+  Missing/conditional/not_scheduled cells never count as fails or extend a
+  streak.
+* The matrix also exposes a top-level ``slot_coverage`` mapping by line id
+  (same shape as ``LineSummary.slot_coverage``) so line-level missed slots are
+  visible even though cells never overwrite run outcomes; missed *line* slots
+  still make the line-date cell ``missing`` when there is no valid run.
 """
 
 from __future__ import annotations
@@ -51,10 +64,15 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from collector.common.timeutil import UTC, date_str, local_date
-from collector.nightly_ci.aggregate import BUILD_JOB_KINDS, TEST_JOB_KINDS, is_valid_run
+from collector.nightly_ci.aggregate import (
+    BUILD_JOB_KINDS,
+    TEST_JOB_KINDS,
+    is_valid_run,
+    slot_coverage,
+)
 from collector.nightly_ci.config import LineConfig
 from collector.nightly_ci.models import NormalizedJob, RunMeta
-from collector.nightly_ci.normalize import is_matrix_kind
+from collector.nightly_ci.normalize import filter_excluded_jobs, is_matrix_kind
 from collector.nightly_ci.schedule import (
     Slot,
     expected_local_dates,
@@ -64,6 +82,11 @@ from collector.nightly_ci.schedule import (
 
 _FAIL_CONCLUSIONS: frozenset[str] = frozenset({"failure", "timed_out", "startup_failure"})
 _SCHEDULE_EVENT = "schedule"
+# A row is a persistent failure when it has at least this many failed cells in
+# the window, or at least this many consecutive failed cells ending at the
+# newest column.
+_PERSISTENT_FAILURE_COUNT = 3
+_PERSISTENT_TRAILING_STREAK = 2
 _RELEVANT_KINDS: dict[str, frozenset[str]] = {
     "test": TEST_JOB_KINDS,
     "image_build": BUILD_JOB_KINDS,
@@ -97,16 +120,33 @@ def build_job_status_matrix(
     ``jobs_by_run`` maps run id to normalized jobs; missing entries are treated
     as empty. ``now`` must be timezone-aware and decides ``pending`` vs
     ``missed`` windows; ``tz`` (name or ``tzinfo``) is the display timezone.
+    The result also carries top-level ``slot_coverage`` keyed by line id (same
+    shape and values as ``LineSummary.slot_coverage`` for the same window).
     """
     _require_aware("now", now)
     display_tz = _as_tz(tz)
     window = _normalize_dates(dates)
+    line_list = list(lines)
     if not window:
-        return {"window_days": 0, "columns": [], "rows": []}
+        return {
+            "window_days": 0,
+            "columns": [],
+            "rows": [],
+            "slot_coverage": {
+                line.id: slot_coverage(
+                    line, (), jobs_by_run, (), now, display_tz
+                )
+                for line in line_list
+            },
+        }
 
     rows: list[dict[str, Any]] = []
-    for line in lines:
+    coverage_by_line: dict[str, dict[str, Any]] = {}
+    for line in line_list:
         line_runs = runs_by_line.get(line.id, ())
+        coverage_by_line[line.id] = slot_coverage(
+            line, line_runs, jobs_by_run, window, now, display_tz
+        )
         rows.extend(
             _line_rows(line, line_runs, jobs_by_run, window, now, display_tz)
         )
@@ -114,6 +154,7 @@ def build_job_status_matrix(
         "window_days": len(window),
         "columns": [date_str(day) for day in window],
         "rows": rows,
+        "slot_coverage": coverage_by_line,
     }
 
 
@@ -197,6 +238,12 @@ def _line_rows(
             )
             for day in window
         ]
+        failure_count = sum(1 for cell in cells if cell["state"] == "fail")
+        trailing_fail_streak = _trailing_fail_streak(cells)
+        persistent_failure = (
+            failure_count >= _PERSISTENT_FAILURE_COUNT
+            or trailing_fail_streak >= _PERSISTENT_TRAILING_STREAK
+        )
         rows.append(
             {
                 "line_id": line.id,
@@ -205,6 +252,9 @@ def _line_rows(
                 "kind": kind,
                 "hardware": _first_hardware(observed),
                 "conditional": conditional,
+                "failure_count": failure_count,
+                "trailing_fail_streak": trailing_fail_streak,
+                "persistent_failure": persistent_failure,
                 "cells": cells,
             }
         )
@@ -230,7 +280,7 @@ def _line_entries(
         if run.created_at is None:
             continue
         created_at = _require_aware("run.created_at", run.created_at)
-        jobs = tuple(_jobs_for(jobs_by_run, run))
+        jobs = tuple(filter_excluded_jobs(_jobs_for(jobs_by_run, run)))
         entries.append(
             _RunEntry(
                 run=run,
@@ -329,6 +379,16 @@ def _cell(
         "tests_passed": tests_passed,
         "tests_total": tests_total,
     }
+
+
+def _trailing_fail_streak(cells: Sequence[Mapping[str, Any]]) -> int:
+    """Count consecutive fail cells ending at the newest (last) column."""
+    streak = 0
+    for cell in reversed(cells):
+        if cell.get("state") != "fail":
+            break
+        streak += 1
+    return streak
 
 
 def _job_state(jobs: Sequence[NormalizedJob]) -> str:

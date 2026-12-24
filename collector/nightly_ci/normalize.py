@@ -25,6 +25,15 @@ _TEST_TOKENS: frozenset[str] = frozenset({"test", "tests", "pytest", "unittest"}
 # First tokens of known non-test helper jobs that would otherwise look like
 # test jobs (``recommend-tests-from-coverage``) or failure analysis.
 _OTHER_FIRST_TOKENS: frozenset[str] = frozenset({"recommend", "analyze"})
+# Excluded job families (spec 002 section 2/12, FR-NC-17 no-AI): failure
+# analysis and test-recommendation jobs never enter run detail, daily counts,
+# log selection, or the matrix. Patterns are matched case-insensitively against
+# a whitespace-normalized, hyphen/underscore-to-space job name.
+_EXCLUDED_JOB_PATTERNS: tuple[str, ...] = (
+    "analyze failure report",
+    "cross reference failures with recommendations",
+    "recommend tests from coverage",
+)
 _PARTITION_RE = re.compile(r"\((\d+)\)\s*$")
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _HARDWARE_RE = re.compile(r"(?<![0-9a-z])(a3|a5|950)(?![0-9a-z])", re.IGNORECASE)
@@ -76,6 +85,30 @@ def normalize_job(job: JobMeta, line: LineConfig) -> NormalizedJob:
         html_url=job.html_url,
         duration_minutes=duration_minutes(job.started_at, job.completed_at),
     )
+
+
+def is_excluded_job(raw_name: str | None) -> bool:
+    """Return whether a job belongs to an excluded failure-analysis/AI family.
+
+    Matches the real excluded job names case-insensitively after normalizing
+    hyphens/underscores and whitespace: ``Analyze failure report``,
+    ``cross-reference failures with recommendations``, and
+    ``Recommend tests from coverage`` / ``recommend-tests-from-coverage``.
+    Gate, build, config, and ordinary test jobs are never matched. Excluded
+    jobs are filtered out before aggregation, matrix, log selection, and export
+    by :func:`filter_excluded_jobs`.
+    """
+    if not raw_name:
+        return False
+    normalized = " ".join(
+        raw_name.lower().replace("-", " ").replace("_", " ").split()
+    )
+    return any(pattern in normalized for pattern in _EXCLUDED_JOB_PATTERNS)
+
+
+def filter_excluded_jobs(jobs: Sequence[NormalizedJob]) -> list[NormalizedJob]:
+    """Return ``jobs`` without excluded failure-analysis/recommendation jobs."""
+    return [job for job in jobs if not is_excluded_job(job.raw_name)]
 
 
 def is_matrix_kind(kind: str) -> bool:

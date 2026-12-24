@@ -11,10 +11,18 @@
 * Each configured line (in config order; ``enabled`` is exported metadata
   only and does not skip collection) is processed independently: fetch
   scheduled runs, fetch every run's latest-attempt jobs, normalize them,
-  fetch/cache logs (selection uses ``config.file_level_recent_days``; failed
-  jobs are always eligible), and parse fetched or cached logs onto the jobs.
-  Build/merge jobs are never selected for logs and therefore never receive
-  tests.
+  drop excluded failure-analysis/recommendation jobs, fetch/cache logs
+  (selection uses ``config.file_level_recent_days``; failed jobs are always
+  eligible), and parse fetched or cached logs onto the jobs. Build/merge jobs
+  are never selected for logs and therefore never receive tests.
+* Excluded jobs: ``Analyze failure report``, its
+  ``cross-reference failures with recommendations`` child, and
+  ``Recommend tests from coverage`` / ``recommend-tests-from-coverage`` are
+  removed right after normalization (see :func:`normalize.is_excluded_job`).
+  They never enter log selection, run detail, daily job/test counts, the
+  matrix, or ``jobs_total``; gate/build/config jobs such as
+  ``check-all-jobs``, ``pr-gate``, ``build``, ``merge``, ``check-changes``, and
+  ``set-image-config`` are kept.
 * Logs are cached by job id under ``data_dir/cache/nightly-ci/logs``, so a
   second call reuses them without downloading again. Cached logs are parsed on
   every call, so run detail and aggregate test counts stay reproducible.
@@ -33,22 +41,31 @@ become warnings; the job keeps its conclusion and Actions link, and its test
 fields stay ``None`` (never ``0``). Any failure sets ``degraded=True``. Warning
 entries match the published contract ``{code, message, source, at}`` with
 ``source`` the line id (``<line_id>/run/<run_id>`` for per-job
-``LOG_UNPARSED`` warnings) and ``at`` the UTC ``Z`` collection timestamp;
-``code`` is one of ``LINE_FETCH_FAILED``, ``JOB_FETCH_FAILED``,
-``LOG_FETCH_FAILED``, ``LOG_UNPARSED``, or ``RUN_ID_MISSING`` (a run record
+``LOG_UNPARSED``/``LOG_PARSE_FAILED`` warnings) and ``at`` the UTC ``Z``
+collection timestamp; ``code`` is one of ``LINE_FETCH_FAILED``,
+``JOB_FETCH_FAILED``, ``LOG_FETCH_FAILED``, ``LOG_PARSE_FAILED``,
+``LOG_UNPARSED``, ``LOG_FETCH_CAPPED``, or ``RUN_ID_MISSING`` (a run record
 without an id cannot be fetched and is skipped). A whole-line log-fetcher
 exception is recorded as one ``LOG_FETCH_FAILED`` warning (and one missing
 log), while the fetched jobs stay in the output without parsed test data.
+
+Parse isolation: every fetched/cached log is parsed inside its own try/except.
+A parser exception becomes a ``LOG_PARSE_FAILED`` warning naming the job and
+run, sets ``degraded=True``, leaves that job's test fields unknown (the raw log
+is still marked fetched, so ``log_available: true`` / ``log_parsed: false``),
+and never stops the remaining jobs or lines.
 
 Unparsed-log policy: a fetched or cached log for a ``test``, ``perf``, or
 ``accuracy`` job that parses to no Test Summary, no TIMINGS entries, no failed
 files, and no parse warnings is recorded as a ``LOG_UNPARSED`` warning naming
 the job id and name, sets ``degraded=True``, and increments
 ``jobs_detail_coverage.unparsed_logs``; the job keeps its conclusion and Actions
-link, and its test fields stay unknown (``None``), never ``0``. ``multi-node``
-jobs are exempt because spec 002 §8.6 allows multi-node logs without a Test
-Summary; jobs whose log fetch failed are counted in ``missing_logs`` instead,
-and logs that only yield parse warnings are not treated as unparsed. Per-job
+link, its raw log is still marked fetched (``log_available: true``,
+``log_parsed: false``), and its test fields stay unknown (``None``), never
+``0``. ``multi-node`` jobs are exempt because spec 002 §8.6 allows multi-node
+logs without a Test Summary; jobs whose log fetch failed are counted in
+``missing_logs`` instead (``log_available: false``), and logs that only yield
+parse warnings are not treated as unparsed (``log_parsed: true``). Per-job
 parse findings (for example a Test Summary/TIMINGS mismatch warning) are
 attached to the job's ``parse_warnings``; they are consistency notes rather than
 fetch failures, so they neither add top-level warnings nor set ``degraded``.
@@ -66,7 +83,7 @@ unknown test fields (``None``, never ``0``).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, time, timedelta
 from pathlib import Path
@@ -87,12 +104,13 @@ from collector.nightly_ci.models import (
     NormalizedJob,
     RunMeta,
 )
-from collector.nightly_ci.normalize import normalize_jobs
+from collector.nightly_ci.normalize import filter_excluded_jobs, normalize_jobs
 from collector.nightly_ci.source import fetch_line_runs, fetch_run_jobs
 
 _LINE_FETCH_FAILED = "LINE_FETCH_FAILED"
 _JOB_FETCH_FAILED = "JOB_FETCH_FAILED"
 _LOG_FETCH_FAILED = "LOG_FETCH_FAILED"
+_LOG_PARSE_FAILED = "LOG_PARSE_FAILED"
 _LOG_UNPARSED = "LOG_UNPARSED"
 _LOG_FETCH_CAPPED = "LOG_FETCH_CAPPED"
 _RUN_ID_MISSING = "RUN_ID_MISSING"
@@ -242,7 +260,7 @@ def collect_nightly(
                 failed_fetches += 1
                 jobs_by_run[run.run_id] = []
                 continue
-            normalized = normalize_jobs(job_metas, line)
+            normalized = filter_excluded_jobs(normalize_jobs(job_metas, line))
             jobs_by_run[run.run_id] = normalized
             line_jobs.extend(normalized)
 
@@ -317,8 +335,14 @@ def collect_nightly(
             )
         logs_fetched += len(log_result.fetched)
         logs_cached += len(log_result.cached)
-        parsed_logs = _parse_logs(log_result.logs)
-        _attach_parsed_logs(line_jobs, parsed_logs)
+        parsed_logs, parse_warnings = _parse_logs(
+            log_result.logs,
+            jobs=line_jobs,
+            line_id=line.id,
+            at=generated_at,
+        )
+        warnings.extend(parse_warnings)
+        _attach_parsed_logs(line_jobs, parsed_logs, set(log_result.logs))
         for job in line_jobs:
             if _is_unparsed_log(job, parsed_logs):
                 warnings.append(
@@ -400,25 +424,76 @@ def collect_nightly(
     )
 
 
-def _parse_logs(logs: Mapping[int, str]) -> dict[int, LogParseResult]:
-    """Parse fetched/cached log text once per job id."""
-    return {job_id: parse_log(text) for job_id, text in logs.items()}
+def _parse_logs(
+    logs: Mapping[int, str],
+    *,
+    jobs: Sequence[NormalizedJob],
+    line_id: str,
+    at: str,
+) -> tuple[dict[int, LogParseResult], list[dict[str, str]]]:
+    """Parse each fetched/cached log once, isolating per-job parser failures.
+
+    A parser exception for one job is recorded as a ``LOG_PARSE_FAILED``
+    warning (contract-shaped, source ``<line_id>/run/<run_id>``); the job is
+    omitted from the returned parse map so its test fields stay unknown while
+    the other jobs continue. Returns ``(parsed_logs, warnings)``.
+    """
+    jobs_by_id = {job.job_id: job for job in jobs if job.job_id is not None}
+    parsed_logs: dict[int, LogParseResult] = {}
+    warnings: list[dict[str, str]] = []
+    for job_id, text in logs.items():
+        try:
+            parsed_logs[job_id] = parse_log(text)
+        except Exception as exc:
+            warnings.append(
+                _parse_failed_warning(
+                    jobs_by_id.get(job_id), job_id, line_id, at, exc
+                )
+            )
+    return parsed_logs, warnings
+
+
+def _parse_failed_warning(
+    job: NormalizedJob | None,
+    job_id: int,
+    line_id: str,
+    at: str,
+    exc: Exception,
+) -> dict[str, str]:
+    """Return the ``LOG_PARSE_FAILED`` warning for ``job_id``."""
+    label = f"job {job_id}"
+    if job is not None and job.raw_name:
+        label = f"{label} ({job.raw_name})"
+    source = f"{line_id}/run/{job.run_id}" if job is not None else line_id
+    return _warning(
+        _LOG_PARSE_FAILED,
+        f"Failed to parse log for {label}: {_error_detail(exc)}; "
+        "test fields stay unknown",
+        source,
+        at,
+    )
 
 
 def _attach_parsed_logs(
-    jobs: list[NormalizedJob], parsed_logs: Mapping[int, LogParseResult]
+    jobs: list[NormalizedJob],
+    parsed_logs: Mapping[int, LogParseResult],
+    fetched_ids: set[int] | frozenset[int] = frozenset(),
 ) -> None:
-    """Attach parsed findings to ``jobs`` that have a fetched/cached log.
+    """Attach fetched/parse state and findings to jobs with a fetched/cached log.
 
-    Only jobs whose id has a parsed log are touched; jobs without a log keep
-    their normalized empty parse fields (``None`` counts, empty tuples), so
-    missing logs never become zero. ``tests_passed``/``tests_total`` are set
-    only from a parsed Test Summary; TIMINGS, failed files, and parse warnings
-    are always copied from the parse result.
+    Every job whose id is in ``fetched_ids`` is marked ``log_fetched=True`` even
+    when parsing failed or yielded nothing. Jobs with a parse entry get their
+    counts/TIMINGS/failed files/warnings attached and ``log_parsed`` set to
+    whether any finding was produced. Jobs without a log keep their normalized
+    empty parse fields (``None`` counts, empty tuples), so missing logs never
+    become zero. ``tests_passed``/``tests_total`` are set only from a parsed
+    Test Summary.
     """
     for job in jobs:
         if job.job_id is None:
             continue
+        if job.job_id in fetched_ids:
+            job.log_fetched = True
         parsed = parsed_logs.get(job.job_id)
         if parsed is None:
             continue
@@ -427,6 +502,17 @@ def _attach_parsed_logs(
         job.tests = parsed.tests
         job.failed_files = parsed.failed_files
         job.parse_warnings = parsed.warnings
+        job.log_parsed = _has_parse_findings(parsed)
+
+
+def _has_parse_findings(parsed: LogParseResult) -> bool:
+    """Return whether a parse result contains at least one structured finding."""
+    return (
+        parsed.tests_summary is not None
+        or bool(parsed.tests)
+        or bool(parsed.failed_files)
+        or bool(parsed.warnings)
+    )
 
 
 def _is_unparsed_log(
@@ -445,12 +531,7 @@ def _is_unparsed_log(
     parsed = parsed_logs.get(job.job_id)
     if parsed is None:
         return False
-    return (
-        parsed.tests_summary is None
-        and not parsed.tests
-        and not parsed.failed_files
-        and not parsed.warnings
-    )
+    return not _has_parse_findings(parsed)
 
 
 def _unparsed_log_warning(

@@ -12,14 +12,18 @@ The module turns the in-memory pipeline output into the published files from
   timezone, fixed source, ``degraded``, ``warnings``, ``days``).
 * :func:`run_detail_document` writes per-run job detail: normalized job fields
   plus ``tests_summary``, ``tests`` (TIMINGS), ``failed_files``,
-  ``parse_warnings``, ``tests_source`` and a conservative ``log_available``.
-  Build/merge jobs never expose test counts, summary, TIMINGS or tests source;
-  ``tests`` is ``null`` for them. The run's ``head_sha`` is included on the
-  document (never ``headline_sha``).
+  ``parse_warnings``, ``tests_source``, ``log_available`` (raw log
+  fetched/cached, or parse artifacts present) and ``log_parsed`` (at least one
+  structured finding). Excluded failure-analysis/recommendation jobs are
+  omitted even for direct callers. Build/merge jobs never expose test counts,
+  summary, TIMINGS or tests source; ``tests`` is ``null`` for them. The run's
+  ``head_sha`` is included on the document (never ``headline_sha``).
 * :func:`write_json` serializes first, then atomically replaces the target via a
   temporary file in the same directory. It writes UTF-8 without BOM,
   ``ensure_ascii=False``, ``indent=2``, LF newlines, and rejects non-finite
-  floats (``allow_nan=False``) so published files are strict JSON.
+  floats (``allow_nan=False``) so published files are strict JSON. The temp
+  file is chmodded to ``0644`` before the replace so a static server running as
+  another user can read published JSON.
 * :func:`write_status_files` publishes ``site/api/nightly-ci/status-days-
   <days>.json`` for every window in ``config.windows`` and
   ``site/api/nightly-ci/runs/<run_id>.json`` for each supplied run detail. Run
@@ -36,10 +40,13 @@ normalized to UTC with a ``Z`` suffix; naive timestamps are rejected. Job
 timestamps use the same UTC ``Z`` format. ``tests_summary`` is derived from
 ``tests_passed``/``tests_total`` when both are present; its ``raw`` field is
 ``null`` because the parser models retain only the counts, not the raw line.
-``log_available`` is inferred conservatively from the parse artifacts actually
-serialized (counts, summary, TIMINGS, failed files, parse warnings), so a job
-whose log yielded nothing (or a build job, whose logs are never parsed) reports
-``false``. Non-finite numeric values (for example a ``NaN`` TIMINGS elapsed) are
+``log_available`` is true when the service fetched/cached a raw log
+(``job.log_fetched``) or when the serialized parse artifacts prove a log was
+parsed (direct callers that build jobs without the flag); a fetched-but-empty
+or unparsed log is therefore ``log_available: true`` with ``log_parsed: false``,
+while a never-fetched job (or a build job, whose log is never fetched) reports
+both ``false``. A build job's suppressed test artifacts never count as log
+availability. Non-finite numeric values (for example a ``NaN`` TIMINGS elapsed) are
 serialized as ``null`` so run detail stays strict JSON; a non-finite precomputed
 duration falls back to the timestamps before becoming ``null``. ``workflow_meta``
 accepts ``config`` for interface symmetry; every field currently comes from the
@@ -66,7 +73,7 @@ from collector.nightly_ci.models import (
     RunMeta,
     TestFileResult,
 )
-from collector.nightly_ci.normalize import duration_minutes
+from collector.nightly_ci.normalize import duration_minutes, is_excluded_job
 
 _SCHEMA_VERSION = "0.1"
 _SOURCE = {
@@ -135,14 +142,19 @@ def run_detail_document(
 ) -> dict[str, Any]:
     """Return the contract section 3.3 run detail document for ``run``.
 
-    Jobs are serialized in input order. The document carries ``run_id``,
-    ``run_attempt``, ``workflow_id`` (the line id), ``head_sha``, ``jobs`` and a
-    (currently empty) ``warnings`` list. Each job includes normalized identity
-    and status fields (``id`` is the GitHub job id, ``run_id``/``line_id`` the
-    job's run and line), plus parse artifacts. See :func:`_job_detail` for the
-    build/merge and ``log_available`` rules.
+    Jobs are serialized in input order, except excluded failure-analysis/
+    recommendation jobs (see
+    :func:`collector.nightly_ci.normalize.is_excluded_job`), which are omitted
+    even for direct callers. The document carries ``run_id``, ``run_attempt``,
+    ``workflow_id`` (the line id), ``head_sha``, ``jobs`` and a (currently
+    empty) ``warnings`` list. Each job includes normalized identity and status
+    fields (``id`` is the GitHub job id, ``run_id``/``line_id`` the job's run
+    and line), plus parse artifacts. See :func:`_job_detail` for the build/merge
+    and ``log_available``/``log_parsed`` rules.
     """
-    serialized_jobs = [_job_detail(job) for job in jobs]
+    serialized_jobs = [
+        _job_detail(job) for job in jobs if not is_excluded_job(job.raw_name)
+    ]
     return {
         "schema_version": _SCHEMA_VERSION,
         "generated_at": _iso_timestamp(generated_at, "generated_at"),
@@ -205,10 +217,12 @@ def write_json(path: str | os.PathLike[str], data: Any) -> Path:
     Serialization happens before anything on disk is touched, so a
     non-serializable value (including ``NaN``/``Infinity``) leaves an existing
     target and even its parent directory untouched. The payload is written to a
-    temporary file in the target directory, flushed and closed, then moved into
-    place with :func:`os.replace`; a failed write or replace removes the temp
-    file and propagates the error. Output uses ``ensure_ascii=False``,
-    ``indent=2``, LF newlines and no trailing newline. Returns the target path.
+    temporary file in the target directory, flushed and closed, chmodded to
+    ``0644``, then moved into place with :func:`os.replace`; a failed write or
+    replace removes the temp file and propagates the error. The mode makes
+    published JSON readable by a static server running under another user.
+    Output uses ``ensure_ascii=False``, ``indent=2``, LF newlines and no trailing
+    newline. Returns the target path.
     """
     target = Path(path)
     payload = _dumps(data)
@@ -295,10 +309,16 @@ def _job_detail(job: NormalizedJob) -> dict[str, Any]:
     ``tests_source`` are ``null`` (``tests`` is ``null``, not ``[]``), regardless
     of values attached to the model. ``failed_files`` and ``parse_warnings`` are
     serialized as provided (real build jobs carry neither because their logs are
-    never fetched). ``log_available`` is inferred only from artifacts serialized
-    in this document: counts or a summary, non-empty TIMINGS, failed files, or
-    parse warnings. It is therefore conservative and cannot distinguish a
-    fetched-but-empty log from an unavailable one.
+    never fetched).
+
+    ``log_available`` is true when the service fetched or cached the raw log
+    (``job.log_fetched``) or when artifacts serialized in this document prove a
+    log was parsed (counts/summary, non-empty TIMINGS, failed files, or parse
+    warnings). ``log_parsed`` is true when parsing produced at least one finding
+    (``job.log_parsed`` or serialized artifacts). A fetched log that yielded
+    nothing is therefore available but unparsed; a never-fetched job reports
+    both ``false``. Build-job test artifacts are suppressed before this check,
+    so they never imply a fetched log.
     """
     is_build = job.kind in BUILD_JOB_KINDS
     failed_files = [_failed_file_entry(failed) for failed in job.failed_files]
@@ -316,14 +336,16 @@ def _job_detail(job: NormalizedJob) -> dict[str, Any]:
         tests = [_test_entry(test) for test in job.tests]
         tests_source = "timings" if tests else None
 
-    log_available = _log_available(
-        tests=tests,
-        tests_summary=tests_summary,
-        tests_passed=tests_passed,
-        tests_total=tests_total,
-        failed_files=failed_files,
-        parse_warnings=parse_warnings,
+    has_artifacts = bool(
+        tests
+        or tests_summary is not None
+        or tests_passed is not None
+        or tests_total is not None
+        or failed_files
+        or parse_warnings
     )
+    log_available = bool(job.log_fetched or has_artifacts)
+    log_parsed = bool(job.log_parsed or has_artifacts)
     duration = _finite_or_none(job.duration_minutes)
     if duration is None:
         duration = _finite_or_none(
@@ -359,6 +381,7 @@ def _job_detail(job: NormalizedJob) -> dict[str, Any]:
         "failed_files": failed_files,
         "parse_warnings": parse_warnings,
         "log_available": log_available,
+        "log_parsed": log_parsed,
     }
 
 
@@ -387,26 +410,6 @@ def _tests_summary(passed: int | None, total: int | None) -> dict[str, Any] | No
     if passed is None or total is None:
         return None
     return {"passed": passed, "total": total, "raw": None}
-
-
-def _log_available(
-    *,
-    tests: list[dict[str, Any]] | None,
-    tests_summary: dict[str, Any] | None,
-    tests_passed: int | None,
-    tests_total: int | None,
-    failed_files: list[dict[str, Any]],
-    parse_warnings: list[str],
-) -> bool:
-    """Infer whether a parsed log contributed any serialized artifact."""
-    return bool(
-        tests
-        or tests_summary is not None
-        or tests_passed is not None
-        or tests_total is not None
-        or failed_files
-        or parse_warnings
-    )
 
 
 # --- run detail validation --------------------------------------------------
@@ -497,6 +500,7 @@ def _write_payload(target: Path, payload: str) -> None:
     try:
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(payload)
+        os.chmod(temp_name, 0o644)
         os.replace(temp_name, target)
     except BaseException:
         try:

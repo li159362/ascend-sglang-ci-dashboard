@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -127,6 +129,7 @@ JOB_DETAIL_KEYS = {
     "failed_files",
     "parse_warnings",
     "log_available",
+    "log_parsed",
 }
 
 TIMED_TEST = TestFileResult("test/registered/npu/test_a.py", True, 3.0)
@@ -326,6 +329,7 @@ def test_run_detail_serializes_test_job_and_parse_artifacts(
         "Test Summary 29/30 does not match TIMINGS 1/2"
     ]
     assert serialized["log_available"] is True
+    assert serialized["log_parsed"] is True
     assert _round_trip(doc) == doc
 
 
@@ -343,6 +347,7 @@ def test_run_detail_serializes_test_job_and_parse_artifacts(
                 "failed_files": [],
                 "parse_warnings": [],
                 "log_available": True,
+                "log_parsed": True,
             },
             id="summary-only",
         ),
@@ -357,6 +362,7 @@ def test_run_detail_serializes_test_job_and_parse_artifacts(
                 "failed_files": [],
                 "parse_warnings": [],
                 "log_available": False,
+                "log_parsed": False,
             },
             id="no-parse-artifacts",
         ),
@@ -377,6 +383,7 @@ def test_run_detail_serializes_test_job_and_parse_artifacts(
                 "failed_files": [],
                 "parse_warnings": [],
                 "log_available": True,
+                "log_parsed": True,
             },
             id="timings-only",
         ),
@@ -391,6 +398,7 @@ def test_run_detail_serializes_test_job_and_parse_artifacts(
                 "failed_files": [],
                 "parse_warnings": [],
                 "log_available": True,
+                "log_parsed": True,
             },
             id="half-known-summary",
         ),
@@ -411,6 +419,7 @@ def test_run_detail_serializes_test_job_and_parse_artifacts(
                 ],
                 "parse_warnings": [],
                 "log_available": True,
+                "log_parsed": True,
             },
             id="failed-files-only",
         ),
@@ -425,8 +434,39 @@ def test_run_detail_serializes_test_job_and_parse_artifacts(
                 "failed_files": [],
                 "parse_warnings": ["malformed TIMINGS line"],
                 "log_available": True,
+                "log_parsed": True,
             },
             id="parse-warnings-only",
+        ),
+        pytest.param(
+            {"log_fetched": True},
+            {
+                "tests_passed": None,
+                "tests_total": None,
+                "tests_summary": None,
+                "tests": [],
+                "tests_source": None,
+                "failed_files": [],
+                "parse_warnings": [],
+                "log_available": True,
+                "log_parsed": False,
+            },
+            id="fetched-but-unparsed",
+        ),
+        pytest.param(
+            {"log_fetched": True, "log_parsed": True},
+            {
+                "tests_passed": None,
+                "tests_total": None,
+                "tests_summary": None,
+                "tests": [],
+                "tests_source": None,
+                "failed_files": [],
+                "parse_warnings": [],
+                "log_available": True,
+                "log_parsed": True,
+            },
+            id="fetched-and-parsed-flags-only",
         ),
     ],
 )
@@ -478,6 +518,7 @@ def test_run_detail_build_jobs_suppress_test_artifacts(
     assert serialized["failed_files"] == []
     assert serialized["parse_warnings"] == []
     assert serialized["log_available"] is False
+    assert serialized["log_parsed"] is False
 
 
 def test_run_detail_duration_uses_precomputed_or_timestamp_fallback(
@@ -528,6 +569,7 @@ def test_run_detail_non_finite_numbers_serialize_as_null(
     assert [test["elapsed"] for test in first["tests"]] == [None, None]
     assert first["tests_source"] == "timings"
     assert first["log_available"] is True
+    assert first["log_parsed"] is True
     assert doc["jobs"][1]["duration_minutes"] is None
     assert json.loads(json.dumps(doc, allow_nan=False)) == doc
 
@@ -615,6 +657,43 @@ def test_run_detail_serializes_missing_values_as_null(
     assert serialized["failed_files"] == []
     assert serialized["parse_warnings"] == []
     assert serialized["log_available"] is False
+    assert serialized["log_parsed"] is False
+
+
+def test_run_detail_omits_excluded_analysis_and_recommendation_jobs(
+    normalized_job_factory, run_factory
+) -> None:
+    jobs = [
+        normalized_job_factory(job_id=1),
+        normalized_job_factory(
+            job_id=2,
+            raw_name="pr-test-npu / Analyze failure report",
+            kind="other",
+        ),
+        normalized_job_factory(
+            job_id=3,
+            raw_name=(
+                "pr-test-npu / Analyze failure report / "
+                "cross-reference failures with recommendations"
+            ),
+            kind="other",
+        ),
+        normalized_job_factory(
+            job_id=4,
+            raw_name="Recommend tests from coverage",
+            kind="other",
+        ),
+        normalized_job_factory(
+            job_id=5,
+            raw_name="pr-test-npu / recommend-tests-from-coverage",
+            kind="other",
+        ),
+        normalized_job_factory(
+            job_id=6, raw_name="pr-test-npu / check-all-jobs", kind="gate"
+        ),
+    ]
+    doc = run_detail_document(run_factory(), jobs, GEN)
+    assert [job["id"] for job in doc["jobs"]] == [1, 6]
 
 
 @pytest.mark.parametrize(
@@ -864,6 +943,36 @@ def test_write_json_serialization_failure_does_not_touch_filesystem(tmp_path: Pa
         write_json(target, {"bad": object()})
     assert not target.parent.exists()
     assert not target.exists()
+
+
+def test_write_json_chmods_temp_file_to_0644_before_replace(
+    tmp_path: Path, monkeypatch
+) -> None:
+    target = tmp_path / "out.json"
+    calls: list[tuple[Path, int]] = []
+    real_chmod = os.chmod
+
+    def spy(path, mode):
+        calls.append((Path(path), mode))
+        return real_chmod(path, mode)
+
+    monkeypatch.setattr(export.os, "chmod", spy)
+    write_json(target, {"ok": True})
+
+    assert len(calls) == 1
+    temp_path, mode = calls[0]
+    assert mode == 0o644
+    assert temp_path.parent == target.parent
+    assert temp_path.name.startswith(".out.json.")
+    assert not temp_path.exists()
+    assert target.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes only")
+def test_write_json_publishes_world_readable_files(tmp_path: Path) -> None:
+    target = tmp_path / "out.json"
+    write_json(target, {"ok": True})
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
 
 
 def test_write_json_replace_failure_preserves_existing_and_cleans_temp(

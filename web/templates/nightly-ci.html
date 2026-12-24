@@ -35,7 +35,7 @@
   <div class="panel__head">
     <div>
       <h2 id="daily-title">Daily run overview</h2>
-      <p class="panel__hint">Runs grouped by start date in Asia/Shanghai. Image build days show build and merge jobs only, with no test counts.</p>
+      <p class="panel__hint">Runs grouped by start date in Asia/Shanghai. Image build days show build and merge jobs only, with no test counts. Missed expected slots are surfaced per day, and job counts show — when the job list was not fetched.</p>
     </div>
   </div>
   <div class="table-scroll" id="daily-table" aria-live="polite">
@@ -102,7 +102,7 @@
   <div class="panel__head">
     <div>
       <h2 id="matrix-title">Job status matrix</h2>
-      <p class="panel__hint">Suite and job rows by day for the selected line and window. Cells distinguish pass, fail, skip, missing, not scheduled, conditional, and running. The line selector, hardware filter, and only-failed toggle above apply here too.</p>
+      <p class="panel__hint">Suite and job rows by day for the selected line and window. Cells distinguish pass, fail, skip, missing, not scheduled, conditional, and running; rows with repeated failures are tagged Persistent failure. The line selector, hardware filter, and only-failed toggle above apply here too.</p>
     </div>
   </div>
   <div class="table-scroll" id="matrix-table" aria-live="polite">
@@ -128,7 +128,15 @@
     </div>
     <div class="explanation-row">
       <dt>Slots and grace</dt>
-      <dd>Expected slots come from each line's cron schedule. A slot is marked <code>missed</code> after its expected time plus the 4-hour grace period passes with no valid scheduled run. Days without an expected slot are <code>not_scheduled</code>; conditional jobs are never marked <code>missed</code>.</dd>
+      <dd>Expected slots come from each line's cron schedule. A slot is marked <code>missed</code> after its expected time plus the 4-hour grace period passes with no valid scheduled run; slots whose grace has not passed are <code>pending</code>. Every line card and day cell reports expected/met/missed/pending slot coverage (<code>slot_coverage</code>), and missed slots are listed with their local time. Days without an expected slot are <code>not_scheduled</code>. Conditional jobs are marked <code>conditional</code> when absent on a valid-run day; a missed line slot still shows <code>missing</code> (and the line's missed slot coverage is surfaced on the card and in the daily overview).</dd>
+    </div>
+    <div class="explanation-row">
+      <dt>Persistent failure</dt>
+      <dd>A matrix row is tagged <code>Persistent failure (N fails)</code> when it has at least 3 failed days in the window or at least 2 consecutive failed cells ending at the newest date. The row is also highlighted; this summarises observed cell states and is not a root-cause judgement.</dd>
+    </div>
+    <div class="explanation-row">
+      <dt>Excluded jobs</dt>
+      <dd>Failure-analysis, cross-reference recommendation, and test-recommendation jobs are never collected, counted, or displayed in line cards, daily counts, Test Results, run detail, or the matrix (their exact names are documented in the README and data contract). Gate, build, and configuration jobs such as <code>check-all-jobs</code>, <code>pr-gate</code>, <code>build</code>, <code>merge</code>, <code>check-changes</code>, and <code>set-image-config</code> remain.</dd>
     </div>
     <div class="explanation-row">
       <dt>Windows</dt>
@@ -148,7 +156,7 @@
     </div>
     <div class="explanation-row">
       <dt>Logs and missing data</dt>
-      <dd>Test counts come from job logs (<code>Test Summary</code> and <code>TIMINGS</code>). Missing or unparsed values display as <code>—</code> and are never counted as 0; job conclusions and Actions links are kept. Logs may come from cache or an earlier collection, and this page is a static snapshot.</dd>
+      <dd>Test counts come from job logs (<code>Test Summary</code> and <code>TIMINGS</code>). A job whose log was never fetched shows <code>log unavailable</code>; a fetched log with no parseable markers shows <code>log fetched; no Test Summary/TIMINGS</code>. Missing or unparsed values display as <code>—</code> and are never counted as 0; job conclusions and Actions links are kept. Logs may come from cache or an earlier collection, and this page is a static snapshot.</dd>
     </div>
   </dl>
 </section>

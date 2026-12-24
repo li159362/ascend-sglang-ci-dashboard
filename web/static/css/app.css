@@ -1,7 +1,7 @@
 /* SGLang CI · Ascend NPU — static dashboard shell.
  *
  * Page scripts render data into these documented hooks:
- *   badges   .badge .badge--{good,warn,bad,running,unknown,not-scheduled,missed,conditional,build}
+ *   badges   .badge .badge--{good,warn,bad,running,unknown,not-scheduled,missed,conditional,build,persistent}
  *   matrix   .matrix-cell .cell--{pass,fail,skip,missing,not-scheduled,conditional,running}
  *   states   .state .state--{loading,empty,error} / .empty-state / .error-state
  *   banners  .banner .banner--{info,warning,error,loading}
@@ -651,6 +651,24 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
+.line-card__missed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--missed-border);
+  border-radius: var(--radius-sm);
+  background: var(--missed-bg);
+  color: var(--missed-fg);
+  font-size: 0.76rem;
+}
+
+.line-card__missed-detail {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
 .line-card__footer {
   display: flex;
   flex-wrap: wrap;
@@ -752,6 +770,13 @@ code {
   border-color: var(--build-border);
   background: var(--build-bg);
   color: var(--build-fg);
+}
+
+.badge--persistent {
+  border-color: var(--bad-border);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
+  font-weight: 700;
 }
 
 /* Tables */
@@ -1388,6 +1413,14 @@ details[open] > summary {
   line-height: 1.45;
 }
 
+.daily-cell__missed {
+  display: block;
+  margin: 2px 0;
+  color: var(--missed-fg);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
 .daily-cell__tests {
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -1564,6 +1597,15 @@ details[open] > summary {
 
 .matrix-table tbody th .badge {
   margin-top: 4px;
+}
+
+.matrix-row--persistent th,
+.matrix-row--persistent td {
+  background: color-mix(in srgb, var(--bad-bg) 55%, transparent);
+}
+
+.matrix-row--persistent th {
+  box-shadow: inset 3px 0 0 var(--bad-fg);
 }
 
 .matrix-row__suite {

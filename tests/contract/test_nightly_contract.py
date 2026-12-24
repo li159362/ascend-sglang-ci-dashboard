@@ -32,6 +32,7 @@ NOW = parse_utc("2026-12-25T00:00:00Z")
 GENERATED_ISO = "2026-12-25T00:00:00Z"
 END_DATE = date(2026, 12, 24)
 UTC_Z_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 RUN_NPU_FAIL = 51104596975
 RUN_NPU_PASS = 51104596976
@@ -81,6 +82,10 @@ EXPECTED_LOG_AVAILABLE = {
     JOB_MERGE: False,
     JOB_NPU_PR_P0: True,
 }
+# The fixture jobs carry parse artifacts (never raw-log flags), so availability
+# and parsed-ness agree: every job with structured findings is both available
+# and parsed; jobs without findings are neither.
+EXPECTED_LOG_PARSED = dict(EXPECTED_LOG_AVAILABLE)
 
 LINE_IDS = {
     "npu_nightly",
@@ -143,7 +148,17 @@ LINE_SUMMARY_KEYS = {
     "pass_rate",
     "latest",
     "streak",
+    "slot_coverage",
 }
+SLOT_COVERAGE_KEYS = {
+    "expected",
+    "met",
+    "missed",
+    "pending",
+    "missed_slots",
+    "pending_slots",
+}
+SLOT_ENTRY_KEYS = {"scheduled_at", "local_date"}
 LATEST_KEYS = {
     "run_id",
     "run_number",
@@ -196,6 +211,7 @@ JOB_RECORD_KEYS = {
     "tests_total",
     "tests_source",
     "log_available",
+    "log_parsed",
 }
 DAILY_ENTRY_KEYS = {"date", "timezone", "workflows"}
 DAILY_BLOCK_KEYS = {
@@ -211,8 +227,9 @@ DAILY_BLOCK_KEYS = {
     "tests_total",
     "tests_known_jobs",
     "tests_unknown_jobs",
+    "slot_coverage",
 }
-MATRIX_KEYS = {"window_days", "columns", "rows"}
+MATRIX_KEYS = {"window_days", "columns", "rows", "slot_coverage"}
 MATRIX_ROW_KEYS = {
     "line_id",
     "suite",
@@ -220,6 +237,9 @@ MATRIX_ROW_KEYS = {
     "kind",
     "hardware",
     "conditional",
+    "failure_count",
+    "trailing_fail_streak",
+    "persistent_failure",
     "cells",
 }
 MATRIX_CELL_KEYS = {
@@ -278,6 +298,7 @@ JOB_DETAIL_KEYS = {
     "failed_files",
     "parse_warnings",
     "log_available",
+    "log_parsed",
 }
 JOB_KINDS = {
     "test",
@@ -755,6 +776,29 @@ def _load(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _assert_slot_coverage(coverage: dict[str, Any]) -> None:
+    assert set(coverage) == SLOT_COVERAGE_KEYS
+    for field in ("expected", "met", "missed", "pending"):
+        value = coverage[field]
+        assert isinstance(value, int) and not isinstance(value, bool)
+        assert value >= 0
+    assert coverage["expected"] == (
+        coverage["met"] + coverage["missed"] + coverage["pending"]
+    )
+    assert coverage["missed"] == len(coverage["missed_slots"])
+    assert coverage["pending"] == len(coverage["pending_slots"])
+    for key in ("missed_slots", "pending_slots"):
+        slots = coverage[key]
+        assert isinstance(slots, list)
+        for slot in slots:
+            assert set(slot) == SLOT_ENTRY_KEYS
+            assert UTC_Z_RE.match(slot["scheduled_at"])
+            assert DATE_RE.match(slot["local_date"])
+        assert [slot["scheduled_at"] for slot in slots] == sorted(
+            slot["scheduled_at"] for slot in slots
+        )
+
+
 def _status(site: dict[str, Any], days: int) -> dict[str, Any]:
     return _load(_api_dir(site) / f"status-days-{days}.json")
 
@@ -893,6 +937,7 @@ def test_health_and_daily_match_contract(contract_site: dict[str, Any]) -> None:
         assert set(streak) == {"type", "count"}
         assert streak["type"] in {"pass", "fail", "none"}
         assert isinstance(streak["count"], int) and streak["count"] >= 0
+        _assert_slot_coverage(line_summary["slot_coverage"])
         if line_summary["latest"] is not None:
             latest = line_summary["latest"]
             assert set(latest) == LATEST_KEYS
@@ -934,6 +979,64 @@ def test_health_and_daily_match_contract(contract_site: dict[str, Any]) -> None:
         assert nv["latest"] is None
         assert nv["streak"] == {"type": "none", "count": 0}
 
+    # Slot coverage (7d: 2026-12-18..2026-12-24; now 2026-12-25T00:00:00Z).
+    npu_cov = npu["slot_coverage"]
+    assert (
+        npu_cov["expected"],
+        npu_cov["met"],
+        npu_cov["missed"],
+        npu_cov["pending"],
+    ) == (7, 2, 5, 0)
+    assert npu_cov["missed_slots"] == [
+        {"scheduled_at": "2026-12-17T16:00:00Z", "local_date": "2026-12-18"},
+        {"scheduled_at": "2026-12-18T16:00:00Z", "local_date": "2026-12-19"},
+        {"scheduled_at": "2026-12-19T16:00:00Z", "local_date": "2026-12-20"},
+        {"scheduled_at": "2026-12-20T16:00:00Z", "local_date": "2026-12-21"},
+        {"scheduled_at": "2026-12-21T16:00:00Z", "local_date": "2026-12-22"},
+    ]
+    assert npu_cov["pending_slots"] == []
+
+    pr_cov = npu_pr["slot_coverage"]
+    assert (
+        pr_cov["expected"],
+        pr_cov["met"],
+        pr_cov["missed"],
+        pr_cov["pending"],
+    ) == (14, 1, 13, 0)
+    assert {"scheduled_at": "2026-12-23T20:00:00Z", "local_date": "2026-12-24"} not in pr_cov["missed_slots"]
+
+    image_cov = image["slot_coverage"]
+    assert (
+        image_cov["expected"],
+        image_cov["met"],
+        image_cov["missed"],
+        image_cov["pending"],
+    ) == (7, 1, 6, 0)
+    assert (summary["nv_pr"]["slot_coverage"]["expected"], summary["nv_pr"]["slot_coverage"]["missed"]) == (14, 14)
+    assert (summary["nv_nightly"]["slot_coverage"]["expected"], summary["nv_nightly"]["slot_coverage"]["missed"]) == (3, 3)
+    assert (summary["nv_weekly"]["slot_coverage"]["expected"], summary["nv_weekly"]["slot_coverage"]["missed"]) == (1, 1)
+
+    status14 = _status(contract_site, 14)
+    summary14 = status14["health"]["summary"]
+    assert (
+        summary14["npu_nightly"]["slot_coverage"]["expected"],
+        summary14["npu_nightly"]["slot_coverage"]["met"],
+        summary14["npu_nightly"]["slot_coverage"]["missed"],
+    ) == (14, 2, 12)
+    assert summary14["npu_nightly"]["slot_coverage"]["missed_slots"][0] == {
+        "scheduled_at": "2026-12-10T16:00:00Z",
+        "local_date": "2026-12-11",
+    }
+    assert (
+        summary14["npu_nightly_pr"]["slot_coverage"]["expected"],
+        summary14["npu_nightly_pr"]["slot_coverage"]["met"],
+        summary14["npu_nightly_pr"]["slot_coverage"]["missed"],
+    ) == (28, 1, 27)
+    assert (summary14["npu_image"]["slot_coverage"]["expected"], summary14["npu_image"]["slot_coverage"]["missed"]) == (14, 13)
+    assert (summary14["nv_pr"]["slot_coverage"]["expected"], summary14["nv_pr"]["slot_coverage"]["missed"]) == (28, 28)
+    assert (summary14["nv_nightly"]["slot_coverage"]["expected"], summary14["nv_nightly"]["slot_coverage"]["missed"]) == (7, 7)
+    assert (summary14["nv_weekly"]["slot_coverage"]["expected"], summary14["nv_weekly"]["slot_coverage"]["missed"]) == (2, 2)
+
     expected_dates = [day.isoformat() for day in contract_site["dates_by_window"][7]]
     assert [entry["date"] for entry in health["daily"]] == expected_dates
     blocks: dict[tuple[str, str], dict[str, Any]] = {}
@@ -943,6 +1046,7 @@ def test_health_and_daily_match_contract(contract_site: dict[str, Any]) -> None:
         assert set(entry["workflows"]) == LINE_IDS
         for line_id, block in entry["workflows"].items():
             assert set(block) == DAILY_BLOCK_KEYS
+            _assert_slot_coverage(block["slot_coverage"])
             blocks[(entry["date"], line_id)] = block
             for run in block["runs"]:
                 assert set(run) == RUN_RECORD_KEYS
@@ -968,6 +1072,8 @@ def test_health_and_daily_match_contract(contract_site: dict[str, Any]) -> None:
                     )
                     assert job["tests_source"] in {"test_summary", None}
                     assert isinstance(job["log_available"], bool)
+                    assert isinstance(job["log_parsed"], bool)
+                    assert job["log_parsed"] is EXPECTED_LOG_PARSED[job["id"]]
                     assert isinstance(job["labels"], list)
                     if job["tests_passed"] is None or job["tests_total"] is None:
                         assert job["tests_passed"] is None
@@ -995,8 +1101,49 @@ def test_health_and_daily_match_contract(contract_site: dict[str, Any]) -> None:
     assert [run["run_id"] for run in dec23["runs"]] == [RUN_NPU_FAIL]
     assert dec23["runs"][0]["head_sha"] == RUN_HEADS[RUN_NPU_FAIL]
 
+    assert dec23["slot_coverage"] == {
+        "expected": 1,
+        "met": 1,
+        "missed": 0,
+        "pending": 0,
+        "missed_slots": [],
+        "pending_slots": [],
+    }
+    assert blocks[("2026-12-22", "npu_nightly")]["slot_coverage"] == {
+        "expected": 1,
+        "met": 0,
+        "missed": 1,
+        "pending": 0,
+        "missed_slots": [
+            {"scheduled_at": "2026-12-21T16:00:00Z", "local_date": "2026-12-22"}
+        ],
+        "pending_slots": [],
+    }
+    assert blocks[("2026-12-24", "npu_nightly_pr")]["slot_coverage"] == {
+        "expected": 2,
+        "met": 1,
+        "missed": 1,
+        "pending": 0,
+        "missed_slots": [
+            {"scheduled_at": "2026-12-24T08:00:00Z", "local_date": "2026-12-24"}
+        ],
+        "pending_slots": [],
+    }
+    assert blocks[("2026-12-23", "npu_nightly_pr")]["slot_coverage"]["missed"] == 2
+    assert blocks[("2026-12-24", "npu_image")]["slot_coverage"] == {
+        "expected": 1,
+        "met": 0,
+        "missed": 1,
+        "pending": 0,
+        "missed_slots": [
+            {"scheduled_at": "2026-12-24T14:00:00Z", "local_date": "2026-12-24"}
+        ],
+        "pending_slots": [],
+    }
+
     dec24 = blocks[("2026-12-24", "npu_nightly")]
     assert dec24["run_count"] == 1
+    assert dec24["slot_coverage"]["met"] == 1
     assert (
         dec24["jobs_passed"],
         dec24["jobs_failed"],
@@ -1075,6 +1222,17 @@ def test_job_status_matrix_matches_contract(contract_site: dict[str, Any]) -> No
             assert row["kind"] in JOB_KINDS
             assert row["hardware"] is None or row["hardware"] in HARDWARE
             assert isinstance(row["conditional"], bool)
+            for field in ("failure_count", "trailing_fail_streak"):
+                value = row[field]
+                assert isinstance(value, int) and not isinstance(value, bool)
+                assert value >= 0
+            assert isinstance(row["persistent_failure"], bool)
+            assert row["persistent_failure"] is (
+                row["failure_count"] >= 3 or row["trailing_fail_streak"] >= 2
+            )
+            assert row["failure_count"] == sum(
+                1 for cell in row["cells"] if cell["state"] == "fail"
+            )
             assert len(row["cells"]) == days
             assert [cell["date"] for cell in row["cells"]] == columns
             for cell in row["cells"]:
@@ -1102,6 +1260,11 @@ def test_job_status_matrix_matches_contract(contract_site: dict[str, Any]) -> No
                 if row["line_id"] == "npu_image":
                     assert cell["tests_passed"] is None
                     assert cell["tests_total"] is None
+
+        assert set(matrix["slot_coverage"]) == LINE_IDS
+        for line_id, coverage in matrix["slot_coverage"].items():
+            _assert_slot_coverage(coverage)
+            assert coverage == status["health"]["summary"][line_id]["slot_coverage"]
 
         rows = {
             (row["line_id"], row["suite"], row["case"]): row
@@ -1138,6 +1301,13 @@ def test_job_status_matrix_matches_contract(contract_site: dict[str, Any]) -> No
         assert suite_cells[first_date]["state"] == "not_scheduled"
         assert suite_cells[first_date]["run_ids"] == []
         assert suite_cells[first_date]["job_ids"] == []
+        suite_row = rows[expected_suite_row]
+        assert (suite_row["failure_count"], suite_row["trailing_fail_streak"], suite_row["persistent_failure"]) == (1, 0, False)
+        multi = rows[expected_multi_row]
+        assert (multi["failure_count"], multi["trailing_fail_streak"], multi["persistent_failure"]) == (0, 0, False)
+        for key in (expected_build_row, expected_merge_row, expected_pr_row):
+            row = rows[key]
+            assert (row["failure_count"], row["trailing_fail_streak"], row["persistent_failure"]) == (0, 0, False)
 
         multi_row = rows[expected_multi_row]
         assert multi_row["conditional"] is True
@@ -1270,6 +1440,7 @@ def test_run_detail_files_match_contract(contract_site: dict[str, Any]) -> None:
             assert isinstance(job["parse_warnings"], list)
             assert all(isinstance(w, str) for w in job["parse_warnings"])
             assert isinstance(job["log_available"], bool)
+            assert isinstance(job["log_parsed"], bool)
 
             counts_known = (
                 job["tests_passed"] is not None and job["tests_total"] is not None
@@ -1313,6 +1484,10 @@ def test_run_detail_files_match_contract(contract_site: dict[str, Any]) -> None:
             else:
                 assert isinstance(job["tests"], list)
             assert job["log_available"] is EXPECTED_LOG_AVAILABLE[job["id"]]
+            assert job["log_parsed"] is EXPECTED_LOG_PARSED[job["id"]]
+            if job["kind"] in {"build", "merge"}:
+                assert job["log_available"] is False
+                assert job["log_parsed"] is False
 
         assert json.loads(
             json.dumps(doc, ensure_ascii=False, allow_nan=False)
@@ -1375,6 +1550,7 @@ def test_run_detail_files_match_contract(contract_site: dict[str, Any]) -> None:
         assert build_job["tests_total"] is None
         assert build_job["tests_source"] is None
         assert build_job["log_available"] is False
+        assert build_job["log_parsed"] is False
 
     pr_doc = _load(api_dir / "runs" / f"{RUN_NPU_PR}.json")
     pr_job = _target_job(pr_doc, JOB_NPU_PR_P0)
@@ -1382,6 +1558,7 @@ def test_run_detail_files_match_contract(contract_site: dict[str, Any]) -> None:
     assert pr_job["tests"] == []
     assert pr_job["tests_source"] is None
     assert pr_job["log_available"] is True
+    assert pr_job["log_parsed"] is True
 
 
 def test_all_published_json_files_are_strict_utf8_json(

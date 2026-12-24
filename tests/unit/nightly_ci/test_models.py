@@ -200,6 +200,8 @@ def test_normalized_job_field_order_matches_interface() -> None:
         "tests",
         "failed_files",
         "parse_warnings",
+        "log_fetched",
+        "log_parsed",
     ]
 
 
@@ -214,6 +216,8 @@ def test_normalized_job_defaults_and_field_types() -> None:
     assert job.tests == ()
     assert job.failed_files == ()
     assert job.parse_warnings == ()
+    assert job.log_fetched is False
+    assert job.log_parsed is False
 
     hints = get_type_hints(NormalizedJob)
     assert hints["labels"] == tuple[str, ...]
@@ -222,6 +226,8 @@ def test_normalized_job_defaults_and_field_types() -> None:
     assert hints["parse_warnings"] == tuple[str, ...]
     assert hints["tests_passed"] == int | None
     assert hints["tests_total"] == int | None
+    assert hints["log_fetched"] is bool
+    assert hints["log_parsed"] is bool
     assert hints["duration_minutes"] == float | None
     assert hints["created_at"] == datetime | None
     assert hints["started_at"] == datetime | None

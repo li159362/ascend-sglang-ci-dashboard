@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import stat
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -9,6 +11,7 @@ import pytest
 
 from collector.common.github import GitHubApiError
 from collector.common.timeutil import SHANGHAI, parse_utc
+from collector.nightly_ci import logs as logs_module
 from collector.nightly_ci.config import LineConfig, SlotConfig
 from collector.nightly_ci.logs import (
     LogStore,
@@ -187,6 +190,37 @@ def test_select_log_jobs_rejects_invalid_max_jobs(bad: object) -> None:
 
 
 # --- cache store ---
+
+
+def test_log_store_chmods_temp_file_to_0644_before_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = LogStore(tmp_path / "logs")
+    calls: list[tuple[Path, int]] = []
+    real_chmod = os.chmod
+
+    def spy(path: Any, mode: int) -> None:
+        calls.append((Path(path), mode))
+        return real_chmod(path, mode)
+
+    monkeypatch.setattr(logs_module.os, "chmod", spy)
+
+    written = store.write(7, "cached log text")
+
+    assert len(calls) == 1
+    temp_path, mode = calls[0]
+    assert mode == 0o644
+    assert temp_path.parent == written.parent
+    assert temp_path.name.startswith(".7.log.")
+    assert not temp_path.exists()
+    assert written.read_text(encoding="utf-8") == "cached log text"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes only")
+def test_log_store_cache_file_is_world_readable(tmp_path: Path) -> None:
+    store = LogStore(tmp_path / "logs")
+    written = store.write(9, "text")
+    assert stat.S_IMODE(written.stat().st_mode) == 0o644
 
 
 def test_log_store_round_trips_exact_text_and_reports_missing(tmp_path: Path) -> None:

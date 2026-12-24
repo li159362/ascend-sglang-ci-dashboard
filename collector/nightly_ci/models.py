@@ -126,3 +126,10 @@ class NormalizedJob:
     tests: tuple[TestFileResult, ...] = ()
     failed_files: tuple[FailedFile, ...] = ()
     parse_warnings: tuple[str, ...] = ()
+    # Explicit raw-log provenance set by the collection service. ``log_fetched``
+    # is true when a raw log was downloaded or read from cache, even if parsing
+    # yielded nothing; ``log_parsed`` is true only when parsing produced at least
+    # one structured finding (Test Summary, TIMINGS, failed files, or parse
+    # warnings). The published JSON calls the former ``log_available``.
+    log_fetched: bool = False
+    log_parsed: bool = False

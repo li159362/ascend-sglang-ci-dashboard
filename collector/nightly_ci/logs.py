@@ -7,7 +7,9 @@ Selection covers completed test-like jobs (``test``/``perf``/``accuracy``/
 are never fetched, and neither are skipped or cancelled jobs.
 
 Raw logs are cached on disk by job id; :class:`LogStore` reads and writes them
-atomically as exact UTF-8 text. :func:`fetch_logs` downloads cache misses
+atomically as exact UTF-8 text (mode ``0644`` before the replace so another
+user running a static server can read the cache). :func:`fetch_logs` downloads
+cache misses
 through a bounded :class:`~concurrent.futures.ThreadPoolExecutor`, catches
 per-job exceptions into ``LogFetchResult.errors`` so other jobs continue, and
 returns ``logs``/``errors``/``fetched``/``cached`` in the input job order.
@@ -72,6 +74,7 @@ class LogStore:
         try:
             with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
                 stream.write(text)
+            os.chmod(temp_name, 0o644)
             os.replace(temp_name, target)
         except BaseException:
             try:

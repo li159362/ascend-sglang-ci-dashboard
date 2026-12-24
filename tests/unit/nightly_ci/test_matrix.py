@@ -190,9 +190,21 @@ def test_matrix_has_contract_shape_columns_and_rows() -> None:
 
     matrix = build([DAILY_LINE], {"npu_nightly": runs}, jobs)
 
-    assert set(matrix) == {"window_days", "columns", "rows"}
+    assert set(matrix) == {"window_days", "columns", "rows", "slot_coverage"}
     assert matrix["window_days"] == 3
     assert matrix["columns"] == ["2026-12-23", "2026-12-24", "2026-12-25"]
+    assert set(matrix["slot_coverage"]) == {"npu_nightly"}
+    assert matrix["slot_coverage"]["npu_nightly"] == {
+        "expected": 3,
+        "met": 1,
+        "missed": 2,
+        "pending": 0,
+        "missed_slots": [
+            {"scheduled_at": "2026-12-23T16:00:00Z", "local_date": "2026-12-24"},
+            {"scheduled_at": "2026-12-24T16:00:00Z", "local_date": "2026-12-25"},
+        ],
+        "pending_slots": [],
+    }
     assert len(matrix["rows"]) == 1
     row = matrix["rows"][0]
     assert set(row) == {
@@ -202,6 +214,9 @@ def test_matrix_has_contract_shape_columns_and_rows() -> None:
         "kind",
         "hardware",
         "conditional",
+        "failure_count",
+        "trailing_fail_streak",
+        "persistent_failure",
         "cells",
     }
     assert row["line_id"] == "npu_nightly"
@@ -1760,10 +1775,25 @@ def test_other_lines_and_runs_without_created_at_are_ignored() -> None:
 
 
 def test_missing_runs_by_line_and_jobs_by_run_are_safe() -> None:
+    missed_slots = [
+        {"scheduled_at": "2026-12-22T16:00:00Z", "local_date": "2026-12-23"},
+        {"scheduled_at": "2026-12-23T16:00:00Z", "local_date": "2026-12-24"},
+        {"scheduled_at": "2026-12-24T16:00:00Z", "local_date": "2026-12-25"},
+    ]
     assert build([DAILY_LINE], {}, {}) == {
         "window_days": 3,
         "columns": ["2026-12-23", "2026-12-24", "2026-12-25"],
         "rows": [],
+        "slot_coverage": {
+            "npu_nightly": {
+                "expected": 3,
+                "met": 0,
+                "missed": 3,
+                "pending": 0,
+                "missed_slots": missed_slots,
+                "pending_slots": [],
+            }
+        },
     }
 
     # A listed run with no jobs is invalid and observes no rows.
@@ -1778,6 +1808,16 @@ def test_empty_dates_returns_empty_matrix() -> None:
         "window_days": 0,
         "columns": [],
         "rows": [],
+        "slot_coverage": {
+            "npu_nightly": {
+                "expected": 0,
+                "met": 0,
+                "missed": 0,
+                "pending": 0,
+                "missed_slots": [],
+                "pending_slots": [],
+            }
+        },
     }
 
 
@@ -1971,3 +2011,167 @@ def test_unsupported_line_kind_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="unsupported line kind"):
         build([line], {}, {})
+
+
+# --- persistent failure marker ---------------------------------------------
+
+
+def test_persistent_failure_row_flagged_for_three_failed_days() -> None:
+    runs = [
+        make_run(101, conclusion="failure", created_at=RUN_CREATED[DEC23]),
+        make_run(102, conclusion="failure", created_at=RUN_CREATED[DEC24]),
+        make_run(103, conclusion="failure", created_at=RUN_CREATED[DEC25]),
+    ]
+    jobs = {
+        101: [make_job(1001, run_id=101, conclusion="failure")],
+        102: [make_job(1002, run_id=102, conclusion="failure")],
+        103: [make_job(1003, run_id=103, conclusion="failure")],
+    }
+
+    row = row_for(
+        build([DAILY_LINE], {"npu_nightly": runs}, jobs), "nightly-test-1-npu-a3"
+    )
+
+    assert row["failure_count"] == 3
+    assert row["trailing_fail_streak"] == 3
+    assert row["persistent_failure"] is True
+    assert [cell["state"] for cell in row["cells"]] == ["fail", "fail", "fail"]
+
+
+def test_persistent_failure_row_flagged_for_two_trailing_fails() -> None:
+    # Two consecutive failed cells ending at the newest column are enough even
+    # though the total failure count is only 2.
+    runs = [
+        make_run(101, conclusion="success", created_at=RUN_CREATED[DEC23]),
+        make_run(102, conclusion="failure", created_at=RUN_CREATED[DEC24]),
+        make_run(103, conclusion="failure", created_at=RUN_CREATED[DEC25]),
+    ]
+    jobs = {
+        101: [make_job(1001, run_id=101)],
+        102: [make_job(1002, run_id=102, conclusion="failure")],
+        103: [make_job(1003, run_id=103, conclusion="failure")],
+    }
+
+    row = row_for(
+        build([DAILY_LINE], {"npu_nightly": runs}, jobs), "nightly-test-1-npu-a3"
+    )
+
+    assert [cell["state"] for cell in row["cells"]] == ["pass", "fail", "fail"]
+    assert row["failure_count"] == 2
+    assert row["trailing_fail_streak"] == 2
+    assert row["persistent_failure"] is True
+
+
+def test_single_fail_closed_by_pass_is_not_persistent() -> None:
+    runs = [
+        make_run(101, conclusion="failure", created_at=RUN_CREATED[DEC23]),
+        make_run(102, conclusion="success", created_at=RUN_CREATED[DEC24]),
+    ]
+    jobs = {
+        101: [make_job(1001, run_id=101, conclusion="failure")],
+        102: [make_job(1002, run_id=102)],
+    }
+
+    row = row_for(
+        build([DAILY_LINE], {"npu_nightly": runs}, jobs), "nightly-test-1-npu-a3"
+    )
+
+    assert [cell["state"] for cell in row["cells"]][:2] == ["fail", "pass"]
+    assert row["failure_count"] == 1
+    assert row["trailing_fail_streak"] == 0
+    assert row["persistent_failure"] is False
+
+
+def test_stable_pass_row_is_not_persistent() -> None:
+    runs = [
+        make_run(101, created_at=RUN_CREATED[DEC23]),
+        make_run(102, created_at=RUN_CREATED[DEC24]),
+        make_run(103, created_at=RUN_CREATED[DEC25]),
+    ]
+    jobs = {
+        101: [make_job(1001, run_id=101)],
+        102: [make_job(1002, run_id=102)],
+        103: [make_job(1003, run_id=103)],
+    }
+
+    row = row_for(
+        build([DAILY_LINE], {"npu_nightly": runs}, jobs), "nightly-test-1-npu-a3"
+    )
+
+    assert [cell["state"] for cell in row["cells"]] == ["pass", "pass", "pass"]
+    assert row["failure_count"] == 0
+    assert row["trailing_fail_streak"] == 0
+    assert row["persistent_failure"] is False
+
+
+def test_missing_cell_does_not_extend_or_count_as_fail_streak() -> None:
+    runs = [
+        make_run(101, conclusion="failure", created_at=RUN_CREATED[DEC23]),
+        make_run(103, conclusion="success", created_at=RUN_CREATED[DEC25]),
+    ]
+    jobs = {
+        101: [make_job(1001, run_id=101, conclusion="failure")],
+        103: [make_job(1003, run_id=103)],
+    }
+
+    row = row_for(
+        build([DAILY_LINE], {"npu_nightly": runs}, jobs), "nightly-test-1-npu-a3"
+    )
+
+    assert [cell["state"] for cell in row["cells"]] == ["fail", "missing", "pass"]
+    assert row["failure_count"] == 1
+    assert row["trailing_fail_streak"] == 0
+    assert row["persistent_failure"] is False
+
+
+def test_matrix_filters_excluded_analysis_and_recommendation_jobs_even_if_test_kind() -> None:
+    runs = [make_run(101)]
+    jobs = {
+        101: [
+            make_job(1001, run_id=101, tests_passed=10, tests_total=10),
+            make_job(
+                1002,
+                run_id=101,
+                suite="Recommend tests from coverage",
+                partition=None,
+                kind="test",
+                hardware="a3",
+                tests_passed=50,
+                tests_total=50,
+            ),
+            make_job(
+                1003,
+                run_id=101,
+                suite="Analyze failure report",
+                partition=None,
+                kind="test",
+                hardware="a3",
+                tests_passed=50,
+                tests_total=50,
+            ),
+            make_job(
+                1004,
+                run_id=101,
+                suite="cross-reference failures with recommendations",
+                partition=None,
+                kind="other",
+                hardware=None,
+            ),
+            make_job(
+                1005,
+                run_id=101,
+                suite="check-all-jobs",
+                partition=None,
+                kind="gate",
+                hardware=None,
+            ),
+        ]
+    }
+
+    matrix = build([DAILY_LINE], {"npu_nightly": runs}, jobs, dates=[DEC23])
+
+    assert [row["suite"] for row in matrix["rows"]] == ["nightly-test-1-npu-a3"]
+    cell = cell_for(matrix["rows"][0], DEC23)
+    assert cell["job_ids"] == [1001]
+    assert cell["tests_passed"] == 10
+    assert cell["tests_total"] == 10

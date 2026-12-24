@@ -553,6 +553,7 @@ def test_collect_nightly_parses_logs_into_run_details_and_daily_totals(
     assert failed["tests_summary"] == {"passed": 9, "total": 10, "raw": None}
     assert failed["tests_source"] == "timings"
     assert failed["log_available"] is True
+    assert failed["log_parsed"] is True
     assert len(failed["tests"]) == 10
     failed_file = next(
         test for test in failed["tests"] if test["file"] == FAILED_TEST_FILE
@@ -580,6 +581,7 @@ def test_collect_nightly_parses_logs_into_run_details_and_daily_totals(
         "Test Summary 30/30 does not match TIMINGS 29/29"
     ]
     assert successful["log_available"] is True
+    assert successful["log_parsed"] is True
     assert summary.warnings == []
     assert summary.degraded is False
 
@@ -605,6 +607,7 @@ def test_collect_nightly_parses_logs_into_run_details_and_daily_totals(
         assert unparsed["failed_files"] == []
         assert unparsed["parse_warnings"] == []
         assert unparsed["log_available"] is False
+        assert unparsed["log_parsed"] is False
     # Build/merge jobs suppress test artifacts entirely in run detail.
     for job_id in (14000000008, 14000000009):
         build_job = jobs[job_id]
@@ -615,6 +618,7 @@ def test_collect_nightly_parses_logs_into_run_details_and_daily_totals(
         assert build_job["tests_source"] is None
         assert build_job["failed_files"] == []
         assert build_job["log_available"] is False
+        assert build_job["log_parsed"] is False
     assert jobs[14000000001]["kind"] == "config"
     assert jobs[14000000007]["kind"] == "gate"
     assert jobs[14000000008]["kind"] == "build"
@@ -728,6 +732,7 @@ def test_collect_nightly_build_line_has_no_tests_and_excludes_pr_triggered_run(
         assert job["failed_files"] == []
         assert job["parse_warnings"] == []
         assert job["log_available"] is False
+        assert job["log_parsed"] is False
         assert job["conclusion"] == "success"
         assert job["html_url"] is not None
     assert jobs[BUILD_JOB_ID]["kind"] == "build"
@@ -892,6 +897,7 @@ def test_log_fetch_failure_records_warning_and_keeps_job_conclusion_and_link(
     assert failed["tests"] == []
     assert failed["failed_files"] == []
     assert failed["log_available"] is False
+    assert failed["log_parsed"] is False
     # Other jobs for the line are still parsed.
     succeeded = jobs_by_id(run_detail_for(site, NPU_RUN_ID))[NPU_SUCCESS_JOB_ID]
     assert succeeded["tests_passed"] == 30
@@ -984,7 +990,8 @@ def test_empty_or_unparseable_test_log_warns_and_keeps_job_conclusion_and_link(
     assert failed["tests"] == []
     assert failed["failed_files"] == []
     assert failed["parse_warnings"] == []
-    assert failed["log_available"] is False
+    assert failed["log_available"] is True
+    assert failed["log_parsed"] is False
     # Other test jobs are still parsed; the unparsed job is unknown, never 0.
     assert jobs[NPU_SUCCESS_JOB_ID]["tests_passed"] == 30
     daily = daily_for(status, "2026-12-23")["workflows"]["npu_nightly"]
@@ -1057,7 +1064,8 @@ def test_multi_node_empty_log_is_exempt_from_unparsed_warning(
     assert multi_node["tests"] == []
     assert multi_node["failed_files"] == []
     assert multi_node["parse_warnings"] == []
-    assert multi_node["log_available"] is False
+    assert multi_node["log_available"] is True
+    assert multi_node["log_parsed"] is False
     # Known test totals exclude the empty multi-node log instead of zero-filling.
     daily = daily_for(status, "2026-12-23")["workflows"]["npu_nightly"]
     assert daily["tests_known_jobs"] == 3
@@ -1167,7 +1175,8 @@ def test_unparsed_log_warning_covers_test_perf_and_accuracy_but_not_multi_node(
         assert detail_job["tests"] == []
         assert detail_job["failed_files"] == []
         assert detail_job["parse_warnings"] == []
-        assert detail_job["log_available"] is False
+        assert detail_job["log_available"] is True
+        assert detail_job["log_parsed"] is False
 
 
 def test_log_with_parse_warnings_only_is_not_treated_as_unparsed(
@@ -1204,6 +1213,7 @@ def test_log_with_parse_warnings_only_is_not_treated_as_unparsed(
     assert failed["tests"] == []
     assert failed["failed_files"] == []
     assert failed["log_available"] is True
+    assert failed["log_parsed"] is True
 
 
 def test_line_fetch_failure_records_warning_and_continues_other_lines(
@@ -1436,6 +1446,7 @@ def test_unexpected_log_fetcher_failure_keeps_jobs_and_warns(
     assert failed["tests"] == []
     assert failed["failed_files"] == []
     assert failed["log_available"] is False
+    assert failed["log_parsed"] is False
     assert all(job["tests_passed"] is None for job in detail["jobs"])
 
 
@@ -1492,6 +1503,7 @@ def test_max_log_jobs_caps_each_line_and_publishes_a_capped_warning(
         assert capped["tests_total"] is None
         assert capped["failed_files"] == []
         assert capped["log_available"] is False
+        assert capped["log_parsed"] is False
     assert "LOG_UNPARSED" not in json.dumps(status["warnings"])
     daily = daily_for(status, "2026-12-23")["workflows"]["npu_nightly"]
     assert daily["tests_passed"] == 39
@@ -1729,3 +1741,292 @@ def test_naive_now_is_rejected(config: NightlyConfig, tmp_path: Path) -> None:
         )
 
     assert client.requests == []
+
+
+# --- excluded jobs, parse isolation, and slot coverage ----------------------
+
+
+def test_excluded_analysis_and_recommendation_jobs_are_not_collected_or_rendered(
+    config: NightlyConfig, tmp_path: Path
+) -> None:
+    run_id = 7002
+    job_ids = [16100000001 + index for index in range(9)]
+    names = [
+        "nightly-test-1-npu-a3 / nightly-test-1-npu-a3 (0)",
+        "pr-test-npu / Analyze failure report",
+        (
+            "pr-test-npu / Analyze failure report / "
+            "cross-reference failures with recommendations"
+        ),
+        "Recommend tests from coverage",
+        "pr-test-npu / recommend-tests-from-coverage",
+        "pr-test-npu / check-all-jobs",
+        "pr-test-npu / pr-gate",
+        "set-image-config",
+        "release-docker / build amd64-a3",
+    ]
+    job_records: list[dict[str, Any]] = []
+    for index, (job_id, name) in enumerate(zip(job_ids, names)):
+        job_records.append(
+            {
+                "id": job_id,
+                "run_id": run_id,
+                "run_attempt": 1,
+                "name": name,
+                "status": "completed",
+                "conclusion": "success",
+                "created_at": f"2026-12-23T16:00:{index + 10:02d}Z",
+                "started_at": f"2026-12-23T16:00:{index + 10:02d}Z",
+                "completed_at": f"2026-12-23T16:0{index + 1}:00Z",
+                "labels": ["self-hosted", "linux-aarch64-a3-2-"],
+                "runner_name": f"linux-aarch64-a3-2-runner-{index + 1:02d}",
+                "html_url": (
+                    "https://github.com/sgl-project/sglang/actions/runs/"
+                    f"{run_id}/job/{job_id}"
+                ),
+            }
+        )
+    client = make_client(
+        runs_by_workflow={
+            "nightly-test-npu.yml": [
+                scheduled_run_record(run_id, "2026-12-23T16:00:00Z")
+            ]
+        },
+        jobs_by_run={run_id: job_records},
+        logs={job_ids[0]: SUCCESS_LOG},
+    )
+
+    summary, site, _ = run_collect(client, config, tmp_path)
+
+    assert summary.jobs == 5
+    assert summary.logs_fetched == 1
+    assert client.downloads == [job_ids[0]]
+    assert summary.warnings == []
+
+    detail = run_detail_for(site, run_id)
+    assert [job["id"] for job in detail["jobs"]] == [
+        job_ids[0],
+        job_ids[5],
+        job_ids[6],
+        job_ids[7],
+        job_ids[8],
+    ]
+    assert [job["name"] for job in detail["jobs"]] == [
+        names[0],
+        names[5],
+        names[6],
+        names[7],
+        names[8],
+    ]
+    detail_json = json.dumps(detail)
+    for excluded_index in (1, 2, 3, 4):
+        assert str(job_ids[excluded_index]) not in detail_json
+        assert names[excluded_index] not in detail_json
+
+    status = status_for(site, 7)
+    assert str(job_ids[1]) not in json.dumps(status)
+    assert str(job_ids[2]) not in json.dumps(status)
+    assert str(job_ids[3]) not in json.dumps(status)
+    assert str(job_ids[4]) not in json.dumps(status)
+    daily = daily_for(status, "2026-12-24")["workflows"]["npu_nightly"]
+    assert daily["run_count"] == 1
+    assert daily["jobs_total"] == 5
+    assert daily["jobs_passed"] == 5
+    assert daily["jobs_failed"] == 0
+    assert daily["tests_passed"] == 30
+    assert daily["tests_total"] == 30
+    assert daily["tests_known_jobs"] == 1
+    assert daily["tests_unknown_jobs"] == 0
+    assert [job["id"] for job in daily["runs"][0]["jobs"]] == [
+        job_ids[0],
+        job_ids[5],
+        job_ids[6],
+        job_ids[7],
+        job_ids[8],
+    ]
+
+    # The excluded names never become matrix rows; gate/config/build rows are
+    # never matrix rows either, so only the real suite row remains.
+    rows = [
+        row for row in status["job_status_matrix"]["rows"] if row["line_id"] == "npu_nightly"
+    ]
+    assert [row["suite"] for row in rows] == ["nightly-test-1-npu-a3"]
+    cell = cell_for(rows[0], "2026-12-24")
+    assert cell["job_ids"] == [job_ids[0]]
+    assert cell["tests_passed"] == 30
+    assert cell["tests_total"] == 30
+
+
+def test_parser_exception_is_isolated_per_job_and_warns(
+    config: NightlyConfig,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(
+        logs={
+            NPU_FAILED_JOB_ID: "BOOM",
+            NPU_SUCCESS_JOB_ID: SUCCESS_LOG,
+            NPU_MULTI_NODE_JOB_ID: FAILED_LOG,
+            NPU_ACCURACY_EVEN_JOB_ID: SUCCESS_LOG,
+        }
+    )
+    real_parse_log = service.parse_log
+
+    def flaky_parse_log(text: str) -> Any:
+        if text == "BOOM":
+            raise ValueError("pathological log")
+        return real_parse_log(text)
+
+    monkeypatch.setattr(service, "parse_log", flaky_parse_log)
+
+    summary, site, _ = run_collect(client, config, tmp_path)
+
+    expected_warning = {
+        "code": "LOG_PARSE_FAILED",
+        "message": (
+            "Failed to parse log for job 14000000002 "
+            "(nightly-test-1-npu-a3 / nightly-test-1-npu-a3 (0)): "
+            "ValueError: pathological log; test fields stay unknown"
+        ),
+        "source": f"npu_nightly/run/{NPU_RUN_ID}",
+        "at": NOW_ISO,
+    }
+    assert summary.warnings == [expected_warning]
+    assert summary.degraded is True
+    assert summary.log_errors == 0
+    assert summary.logs_fetched == 4
+    assert summary.jobs == 11
+
+    status = status_for(site, 7)
+    assert status["degraded"] is True
+    assert status["warnings"] == [expected_warning]
+    assert status["jobs_detail_coverage"]["missing_logs"] == 0
+    assert status["jobs_detail_coverage"]["unparsed_logs"] == 0
+
+    jobs = jobs_by_id(run_detail_for(site, NPU_RUN_ID))
+    failed = jobs[NPU_FAILED_JOB_ID]
+    assert failed["conclusion"] == "failure"
+    assert failed["tests_passed"] is None
+    assert failed["tests_total"] is None
+    assert failed["tests"] == []
+    assert failed["failed_files"] == []
+    assert failed["parse_warnings"] == []
+    # The raw log was fetched; only parsing failed.
+    assert failed["log_available"] is True
+    assert failed["log_parsed"] is False
+    # Other jobs still parsed normally.
+    assert jobs[NPU_SUCCESS_JOB_ID]["tests_passed"] == 30
+    assert jobs[NPU_ACCURACY_EVEN_JOB_ID]["tests_passed"] == 30
+    assert jobs[NPU_MULTI_NODE_JOB_ID]["tests_passed"] == 9
+    assert (site / "api" / "nightly-ci" / "runs" / f"{NPU_RUN_ID}.json").is_file()
+
+    daily = daily_for(status, "2026-12-23")["workflows"]["npu_nightly"]
+    assert daily["tests_known_jobs"] == 3
+    assert daily["tests_unknown_jobs"] == 2
+    assert daily["tests_passed"] == 69
+    assert daily["tests_total"] == 70
+    # The failed-parse job is not double-counted as LOG_UNPARSED.
+    assert "LOG_UNPARSED" not in json.dumps(status["warnings"])
+
+
+def test_collect_nightly_reports_slot_coverage_for_summary_matrix_and_days(
+    config: NightlyConfig, tmp_path: Path
+) -> None:
+    client = make_client()
+
+    _, site, _ = run_collect(client, config, tmp_path)
+
+    status7 = status_for(site, 7)
+    status14 = status_for(site, 14)
+    npu7 = status7["health"]["summary"]["npu_nightly"]["slot_coverage"]
+    npu7_missed = [
+        {"scheduled_at": f"2026-12-{day:02d}T16:00:00Z", "local_date": f"2026-12-{day + 1:02d}"}
+        for day in (17, 18, 19, 20, 21, 23)
+    ]
+    assert npu7 == {
+        "expected": 7,
+        "met": 1,
+        "missed": 6,
+        "pending": 0,
+        "missed_slots": npu7_missed,
+        "pending_slots": [],
+    }
+    assert status7["job_status_matrix"]["slot_coverage"]["npu_nightly"] == npu7
+    npu14 = status14["health"]["summary"]["npu_nightly"]["slot_coverage"]
+    assert (npu14["expected"], npu14["met"], npu14["missed"], npu14["pending"]) == (
+        14,
+        1,
+        13,
+        0,
+    )
+    assert len(npu14["missed_slots"]) == 13
+    assert npu14["missed_slots"][0] == {
+        "scheduled_at": "2026-12-10T16:00:00Z",
+        "local_date": "2026-12-11",
+    }
+
+    # npu_nightly_pr has two slots/day and no runs in this fixture. The 14 local
+    # dates give 28 expected slots: 27 missed and today's 16:00 slot pending.
+    pr7 = status7["health"]["summary"]["npu_nightly_pr"]["slot_coverage"]
+    assert (pr7["expected"], pr7["met"], pr7["missed"], pr7["pending"]) == (
+        14,
+        0,
+        13,
+        1,
+    )
+    assert pr7["pending_slots"] == [
+        {"scheduled_at": "2026-12-24T08:00:00Z", "local_date": "2026-12-24"}
+    ]
+    assert status7["job_status_matrix"]["slot_coverage"]["npu_nightly_pr"] == pr7
+
+    dec24_pr = daily_for(status7, "2026-12-24")["workflows"]["npu_nightly_pr"]
+    assert dec24_pr["slot_coverage"] == {
+        "expected": 2,
+        "met": 0,
+        "missed": 1,
+        "pending": 1,
+        "missed_slots": [
+            {"scheduled_at": "2026-12-23T20:00:00Z", "local_date": "2026-12-24"}
+        ],
+        "pending_slots": [
+            {"scheduled_at": "2026-12-24T08:00:00Z", "local_date": "2026-12-24"}
+        ],
+    }
+    dec23_pr = daily_for(status7, "2026-12-23")["workflows"]["npu_nightly_pr"]
+    assert dec23_pr["slot_coverage"] == {
+        "expected": 2,
+        "met": 0,
+        "missed": 2,
+        "pending": 0,
+        "missed_slots": [
+            {"scheduled_at": "2026-12-22T20:00:00Z", "local_date": "2026-12-23"},
+            {"scheduled_at": "2026-12-23T08:00:00Z", "local_date": "2026-12-23"},
+        ],
+        "pending_slots": [],
+    }
+
+    # A run day reports its met slot; a day without a run still reports its
+    # missed slot. In this fixture npu_nightly runs on local 12-23 and has no
+    # run on 12-24.
+    dec24_npu = daily_for(status7, "2026-12-24")["workflows"]["npu_nightly"]
+    assert dec24_npu["run_count"] == 0
+    assert dec24_npu["slot_coverage"] == {
+        "expected": 1,
+        "met": 0,
+        "missed": 1,
+        "pending": 0,
+        "missed_slots": [
+            {"scheduled_at": "2026-12-23T16:00:00Z", "local_date": "2026-12-24"}
+        ],
+        "pending_slots": [],
+    }
+    dec23_npu = daily_for(status7, "2026-12-23")["workflows"]["npu_nightly"]
+    assert dec23_npu["run_count"] == 1
+    assert dec23_npu["slot_coverage"] == {
+        "expected": 1,
+        "met": 1,
+        "missed": 0,
+        "pending": 0,
+        "missed_slots": [],
+        "pending_slots": [],
+    }

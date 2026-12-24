@@ -533,6 +533,7 @@ function makeJob(overrides = {}) {
     failed_files: [],
     parse_warnings: [],
     log_available: false,
+    log_parsed: false,
     ...overrides,
   };
 }
@@ -1240,4 +1241,329 @@ test("multi-run days aggregate by run count and keep both run buttons", () => {
     [51104596977, FAIL_RUN],
   );
   assert.equal(pickLatestValidRun(runs).run_id, 51104596977);
+});
+
+
+/* --- review-fix coverage ------------------------------------------------- */
+
+function coverageEntry(overrides = {}) {
+  return {
+    label: "Line",
+    url: "https://github.com/sgl-project/sglang/actions/workflows/line.yml",
+    kind: "test",
+    total_runs: 0,
+    passed: 0,
+    failed: 0,
+    other: 0,
+    in_progress: 0,
+    pass_rate: null,
+    latest: null,
+    streak: { type: "none", count: 0 },
+    ...overrides,
+  };
+}
+
+function matrixRowHtml(html, suite) {
+  const rows = html.match(/<tr class="matrix-row[^>]*>[\s\S]*?<\/tr>/g) || [];
+  const match = rows.find((row) => row.includes(suite));
+  assert.ok(match, `missing matrix row for ${suite}`);
+  return match;
+}
+
+test("renderLineCards surfaces slot coverage and missed slots instead of Unknown", () => {
+  const workflows = makeStatus().workflows;
+  const summary = {
+    npu_nightly: coverageEntry({
+      label: "Nightly Test (NPU)",
+      kind: "test",
+      total_runs: 2,
+      passed: 1,
+      failed: 1,
+      pass_rate: 50.0,
+      latest: latestRecord(FAIL_RUN, {
+        conclusion: "failure",
+        created_at: "2026-12-23T16:05:00Z",
+      }),
+      streak: { type: "fail", count: 1 },
+      slot_coverage: {
+        expected: 14,
+        met: 12,
+        missed: 2,
+        pending: 0,
+        missed_slots: [
+          { scheduled_at: "2026-12-17T16:00:00Z", local_date: "2026-12-18" },
+          { scheduled_at: "2026-12-18T16:00:00Z", local_date: "2026-12-19" },
+        ],
+        pending_slots: [],
+      },
+    }),
+    npu_nightly_pr: coverageEntry({
+      label: "Nightly PR Test (NPU)",
+      kind: "test",
+      total_runs: 14,
+      passed: 14,
+      pass_rate: 100.0,
+      latest: latestRecord(PR_RUN, { created_at: "2026-12-23T20:05:00Z" }),
+      streak: { type: "pass", count: 14 },
+      slot_coverage: {
+        expected: 28,
+        met: 25,
+        missed: 2,
+        pending: 1,
+        missed_slots: [
+          { scheduled_at: "2026-12-10T20:00:00Z", local_date: "2026-12-11" },
+          { scheduled_at: "2026-12-11T20:00:00Z", local_date: "2026-12-12" },
+        ],
+        pending_slots: [
+          { scheduled_at: "2026-12-24T08:00:00Z", local_date: "2026-12-24" },
+        ],
+      },
+    }),
+    nv_pr: coverageEntry({
+      label: "PR Test Base",
+      kind: "test",
+      slot_coverage: {
+        expected: 28,
+        met: 27,
+        missed: 1,
+        pending: 0,
+        missed_slots: [
+          { scheduled_at: "2026-12-23T11:00:00Z", local_date: "2026-12-24" },
+        ],
+        pending_slots: [],
+      },
+    }),
+    nv_nightly: coverageEntry({
+      label: "Nightly Test (Nvidia)",
+      kind: "test",
+      slot_coverage: {
+        expected: 7,
+        met: 0,
+        missed: 0,
+        pending: 7,
+        missed_slots: [],
+        pending_slots: [{ scheduled_at: "2026-12-24T14:00:00Z", local_date: "2026-12-24" }],
+      },
+    }),
+    nv_weekly: coverageEntry({
+      label: "Weekly Test (Nvidia)",
+      kind: "test",
+      slot_coverage: {
+        expected: 1,
+        met: 0,
+        missed: 0,
+        pending: 1,
+        missed_slots: [],
+        pending_slots: [{ scheduled_at: "2026-12-27T00:00:00Z", local_date: "2026-12-27" }],
+      },
+    }),
+  };
+
+  const html = renderLineCards(summary, { workflows, matrix: { rows: [] } });
+
+  // Latest failed run stays bad, and the missed slots are still visible.
+  const npu = cardHtml(html, "npu_nightly");
+  assert.match(npu, /line-card--bad/);
+  assert.match(npu, /Slots met: 12 \/ 14/);
+  assert.match(npu, /Missed slots: 2/);
+  assert.match(npu, /2026-12-18 00:00/);
+  assert.match(npu, /2026-12-19 00:00/);
+
+  // A clean successful latest run with missed slots is at least warn, never good.
+  const pr = cardHtml(html, "npu_nightly_pr");
+  assert.match(pr, /line-card--warn/);
+  assert.match(pr, /Slots met: 25 \/ 28/);
+  assert.match(pr, /1 slot pending/);
+  assert.match(pr, /Missed slots: 2/);
+  assert.match(pr, /2026-12-11 04:00/);
+  assert.match(pr, /2026-12-12 04:00/);
+
+  // No latest run + missed slots -> missed, not Unknown.
+  const nvPr = cardHtml(html, "nv_pr");
+  assert.match(nvPr, /line-card--missed/);
+  assert.match(nvPr, /data-state="missed"/);
+  assert.match(nvPr, /Missed slots: 1/);
+  assert.match(nvPr, /2026-12-23 19:00/);
+  assert.doesNotMatch(nvPr, /line-card--unknown/);
+
+  // Expected slots that are only pending (no missed) -> not scheduled, not Unknown.
+  for (const lineId of ["nv_nightly", "nv_weekly"]) {
+    const card = cardHtml(html, lineId);
+    assert.match(card, /line-card--not-scheduled/);
+    assert.match(card, /Not scheduled/);
+    assert.doesNotMatch(card, /Unknown/);
+  }
+  assert.match(cardHtml(html, "nv_nightly"), /7 slots pending/);
+});
+
+test("renderDailyTable surfaces missed slots and hides zero job counts when jobs are missing", () => {
+  const status = makeStatus();
+  const day24 = status.health.daily.find((entry) => entry.date === "2026-12-24");
+  const day18 = status.health.daily.find((entry) => entry.date === "2026-12-18");
+  assert.ok(day24 && day18);
+
+  // Job-list fetch failed for this run: run exists, but no jobs were recorded.
+  Object.assign(day24.workflows.npu_nightly_pr, {
+    jobs_passed: 0,
+    jobs_failed: 0,
+    jobs_skipped: 0,
+    jobs_total: 0,
+    slot_coverage: {
+      expected: 2,
+      met: 1,
+      missed: 1,
+      pending: 0,
+      missed_slots: [
+        { scheduled_at: "2026-12-24T08:00:00Z", local_date: "2026-12-24" },
+      ],
+      pending_slots: [],
+    },
+  });
+  // A day with no run still reports its missed slot instead of only a dash.
+  day18.workflows.npu_nightly.slot_coverage = {
+    expected: 1,
+    met: 0,
+    missed: 1,
+    pending: 0,
+    missed_slots: [
+      { scheduled_at: "2026-12-17T16:00:00Z", local_date: "2026-12-18" },
+    ],
+    pending_slots: [],
+  };
+
+  const html = renderDailyTable(status);
+
+  const prCell = dailyCell(html, "2026-12-24", "npu_nightly_pr");
+  assert.match(prCell, /Missed slots: 1/);
+  assert.match(prCell, /2026-12-24 16:00/);
+  assert.match(prCell, /Jobs: —/);
+  assert.doesNotMatch(prCell, /0 passed/);
+  assert.doesNotMatch(prCell, /0 failed/);
+  assert.doesNotMatch(prCell, /0 skipped/);
+  assert.doesNotMatch(prCell, /Jobs: 0/);
+
+  const emptyCell = dailyCell(html, "2026-12-18", "npu_nightly");
+  assert.match(emptyCell, /is-empty/);
+  assert.match(emptyCell, /Missed slots: 1/);
+  assert.match(emptyCell, /2026-12-18 00:00/);
+
+  // A normal day keeps its job counts.
+  const normalCell = dailyCell(html, "2026-12-24", "npu_nightly");
+  assert.match(normalCell, /Jobs: 3 passed/);
+  assert.doesNotMatch(normalCell, /Jobs: —/);
+
+  // The JOB_FETCH_FAILED warning remains visible through the warnings renderer.
+  const warnings = renderWarnings([
+    {
+      code: "JOB_FETCH_FAILED",
+      message: "Failed to fetch jobs for run 51104597001 on line 'npu_nightly_pr': boom",
+      source: "npu_nightly_pr",
+      at: "2026-12-25T00:00:00Z",
+    },
+  ]);
+  assert.match(warnings, /JOB_FETCH_FAILED/);
+  assert.match(warnings, /Failed to fetch jobs for run 51104597001/);
+});
+
+test("renderMatrix flags persistent failures and leaves single or stable rows unmarked", () => {
+  const dates = ["2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"];
+  const pass = (date) => matrixCell(date, "pass");
+  const fail = (date) => matrixCell(date, "fail");
+  const row = (suite, cells, extra = {}) => ({
+    line_id: "npu_nightly",
+    suite,
+    case: null,
+    kind: "test",
+    hardware: "a3",
+    conditional: false,
+    cells,
+    ...extra,
+  });
+  const matrix = {
+    window_days: 4,
+    columns: dates,
+    rows: [
+      row("persistent-three", [fail(dates[0]), fail(dates[1]), fail(dates[2]), pass(dates[3])], {
+        failure_count: 3,
+        trailing_fail_streak: 0,
+        persistent_failure: true,
+      }),
+      row("trailing-two", [pass(dates[0]), pass(dates[1]), fail(dates[2]), fail(dates[3])], {
+        failure_count: 2,
+        trailing_fail_streak: 2,
+        persistent_failure: true,
+      }),
+      row("single-fail", [fail(dates[0]), pass(dates[1]), pass(dates[2]), pass(dates[3])], {
+        failure_count: 1,
+        trailing_fail_streak: 0,
+        persistent_failure: false,
+      }),
+      row("stable-pass", [pass(dates[0]), pass(dates[1]), pass(dates[2]), pass(dates[3])], {
+        failure_count: 0,
+        trailing_fail_streak: 0,
+        persistent_failure: false,
+      }),
+    ],
+  };
+
+  const html = renderMatrix(matrix);
+
+  const persistent = matrixRowHtml(html, "persistent-three");
+  assert.match(persistent, /matrix-row--persistent/);
+  assert.match(persistent, /data-persistent="true"/);
+  assert.match(persistent, /Persistent failure \(3 fails\)/);
+
+  const trailing = matrixRowHtml(html, "trailing-two");
+  assert.match(trailing, /matrix-row--persistent/);
+  assert.match(trailing, /Persistent failure \(2 fails\)/);
+
+  const single = matrixRowHtml(html, "single-fail");
+  assert.doesNotMatch(single, /matrix-row--persistent/);
+  assert.match(single, /data-persistent="false"/);
+  assert.doesNotMatch(single, /Persistent failure/);
+
+  const stable = matrixRowHtml(html, "stable-pass");
+  assert.doesNotMatch(stable, /matrix-row--persistent/);
+  assert.match(stable, /data-persistent="false"/);
+  assert.doesNotMatch(stable, /Persistent failure/);
+
+  // Older snapshots without the row fields derive the marker from fail cells.
+  const legacy = {
+    window_days: 4,
+    columns: dates,
+    rows: [
+      row("derived-fails", [fail(dates[0]), fail(dates[1]), fail(dates[2]), fail(dates[3])]),
+      row("derived-single", [fail(dates[0]), pass(dates[1]), pass(dates[2]), pass(dates[3])]),
+    ],
+  };
+  const legacyHtml = renderMatrix(legacy);
+  assert.match(matrixRowHtml(legacyHtml, "derived-fails"), /Persistent failure \(4 fails\)/);
+  assert.match(matrixRowHtml(legacyHtml, "derived-fails"), /data-persistent="true"/);
+  assert.match(matrixRowHtml(legacyHtml, "derived-single"), /data-persistent="false"/);
+  assert.doesNotMatch(matrixRowHtml(legacyHtml, "derived-single"), /Persistent failure/);
+});
+
+test("renderRunJobs distinguishes never-fetched logs from fetched-but-unparsed logs", () => {
+  const detail = makeFailRunDetail();
+  detail.jobs.push(
+    makeJob({
+      id: 2005,
+      run_id: FAIL_RUN,
+      name: "nightly-test-9-npu-a3 / nightly-test-9-npu-a3 (0)",
+      suite: "nightly-test-9-npu-a3",
+      tests: [],
+      log_available: true,
+      log_parsed: false,
+    }),
+  );
+
+  const html = renderRunJobs(detail);
+
+  const gate = jobRowHtml(html, 2001);
+  assert.match(gate, /log unavailable/);
+  assert.doesNotMatch(gate, /log fetched/);
+
+  const unparsed = jobRowHtml(html, 2005);
+  assert.match(unparsed, /log fetched; no Test Summary\/TIMINGS/);
+  assert.doesNotMatch(unparsed, /log unavailable/);
 });

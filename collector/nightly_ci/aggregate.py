@@ -33,6 +33,18 @@ Rules (see ``docs/design/02-data-contracts.md`` §3.2 and spec 002 §5):
   (``test``/``perf``/``accuracy``/``multi-node``) that have both
   ``tests_passed`` and ``tests_total``; other test-like jobs are counted as
   ``tests_unknown_jobs``. Build lines have no test counts (all ``None``).
+* ``slot_coverage`` summarises expected schedule slots for the window (or a
+  single local date in :func:`daily_entry`): each expected slot is ``met``,
+  ``missed``, or ``pending`` at ``now``; future/pending slots count in
+  ``expected``; ``missed_slots``/``pending_slots`` carry ``scheduled_at`` (ISO
+  UTC) and ``local_date``. Coverage is computed from valid scheduled runs and
+  never overwrites run outcomes.
+* Excluded failure-analysis/recommendation jobs (see
+  :func:`collector.nightly_ci.normalize.is_excluded_job`) are filtered out
+  defensively even for direct callers.
+* Job records expose ``log_available`` (raw log fetched/cached, or parse
+  artifacts present) and ``log_parsed`` (at least one structured finding); a
+  fetched-but-unparsed log is available but not parsed.
 * ``daily_entry`` returns the per-line block; :func:`build_health` wraps it as
   ``{"date": ..., "timezone": ..., "workflows": {line_id: block}}``.
 * Timestamps are emitted as ISO 8601 UTC strings with ``Z``; missing values are
@@ -42,14 +54,15 @@ Rules (see ``docs/design/02-data-contracts.md`` §3.2 and spec 002 §5):
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import date, datetime, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from collector.common.timeutil import UTC, date_str, local_date
 from collector.nightly_ci.config import LineConfig
 from collector.nightly_ci.models import NormalizedJob, RunMeta
-from collector.nightly_ci.normalize import duration_minutes
+from collector.nightly_ci.normalize import duration_minutes, filter_excluded_jobs
+from collector.nightly_ci.schedule import Slot, iter_slots, slot_state
 
 TEST_JOB_KINDS: frozenset[str] = frozenset({"test", "perf", "accuracy", "multi-node"})
 BUILD_JOB_KINDS: frozenset[str] = frozenset({"build", "merge"})
@@ -122,16 +135,19 @@ def line_summary(
 
     ``dates`` are local dates (or ISO ``YYYY-MM-DD`` strings); only runs whose
     ``created_at`` falls on one of them (in ``tz``) are counted. See the module
-    docstring for validity, pass-rate, ``latest`` and ``streak`` rules. ``now``
-    is validated as timezone-aware but does not affect the window: results are
-    determined by ``dates`` and run timestamps only.
+    docstring for validity, pass-rate, ``latest``, ``streak``, and
+    ``slot_coverage`` rules. ``now`` must be timezone-aware and classifies each
+    expected slot as met/missed/pending in ``slot_coverage``; it does not change
+    the run window or outcomes, which are determined by ``dates`` and run
+    timestamps only.
     """
     _require_aware("now", now)
     display_tz = _as_tz(tz)
     window = _normalize_dates(dates)
+    run_list = list(runs)
     valid_runs = _select_runs(
         line,
-        runs,
+        run_list,
         tz=display_tz,
         dates=set(window),
         jobs_by_run=jobs_by_run,
@@ -157,6 +173,9 @@ def line_summary(
         "pass_rate": pass_rate,
         "latest": _latest_record(latest_run) if latest_run is not None else None,
         "streak": _streak(outcomes),
+        "slot_coverage": slot_coverage(
+            line, run_list, jobs_by_run, window, now, display_tz
+        ),
     }
 
 
@@ -176,7 +195,9 @@ def daily_entry(
     Every scheduled run on the date is included regardless of validity (each
     ``RunRecord`` carries ``valid``), and ``ongoing``/``has_ongoing`` are both
     true when any included run is not completed. ``runs`` are ordered ascending
-    by ``created_at`` (``run_id`` breaks ties).
+    by ``created_at`` (``run_id`` breaks ties). The block also carries
+    ``slot_coverage`` for that one local date, so a missed slot is visible even
+    when another slot on the same date was met by a run.
 
     Job counts cover every job of every included run: ``success`` jobs are
     passed, ``failure``/``timed_out``/``startup_failure`` are failed, and
@@ -189,9 +210,10 @@ def daily_entry(
     _require_aware("now", now)
     display_tz = _as_tz(tz)
     local_day = _as_date(date)
+    run_list = list(runs)
     selected = _select_runs(
         line,
-        runs,
+        run_list,
         tz=display_tz,
         dates={local_day},
         jobs_by_run=jobs_by_run,
@@ -219,6 +241,9 @@ def daily_entry(
         "tests_total": test_fields["tests_total"],
         "tests_known_jobs": test_fields["tests_known_jobs"],
         "tests_unknown_jobs": test_fields["tests_unknown_jobs"],
+        "slot_coverage": slot_coverage(
+            line, run_list, jobs_by_run, [local_day], now, display_tz
+        ),
     }
 
 
@@ -263,6 +288,76 @@ def build_health(
         }
         daily.append({"date": date_str(day), "timezone": tz_name, "workflows": workflows})
     return {"summary": summary, "daily": daily}
+
+
+def slot_coverage(
+    line: LineConfig,
+    runs: Iterable[RunMeta],
+    jobs_by_run: Mapping[int, Sequence[NormalizedJob]],
+    dates: Iterable[date | str],
+    now: datetime,
+    tz: str | tzinfo,
+) -> dict[str, Any]:
+    """Return the contract ``slot_coverage`` object for ``line`` over ``dates``.
+
+    Expected slots are the line's cron slots whose ``local_date`` falls on one
+    of ``dates`` (window dates for :func:`line_summary`, one date for
+    :func:`daily_entry`). Every slot is classified at ``now`` by
+    :func:`collector.nightly_ci.schedule.slot_state` against valid scheduled
+    runs supplied for the line: ``met`` (a valid run was created in the slot
+    window), ``missed`` (grace passed with no such run), or ``pending`` (grace
+    not over yet, including future slots). ``expected`` always equals
+    ``met + missed + pending``. ``missed_slots``/``pending_slots`` are ordered
+    by scheduled time and carry ISO UTC ``scheduled_at`` plus ``local_date``.
+    """
+    _require_aware("now", now)
+    display_tz = _as_tz(tz)
+    window = _normalize_dates(dates)
+    empty: dict[str, Any] = {
+        "expected": 0,
+        "met": 0,
+        "missed": 0,
+        "pending": 0,
+        "missed_slots": [],
+        "pending_slots": [],
+    }
+    if not window:
+        return empty
+
+    window_days = set(window)
+    valid_runs = [
+        run
+        for run in runs
+        if run.line_id == line.id
+        and run.event == _SCHEDULE_EVENT
+        and run.created_at is not None
+        and is_valid_run(line, run, _jobs_for(jobs_by_run, run))
+    ]
+    since, until = _local_day_bounds(window[0], window[-1], display_tz)
+    slots = [
+        slot
+        for slot in iter_slots(line, since, until, display_tz)
+        if slot.local_date in window_days
+    ]
+    met = 0
+    missed_slots: list[dict[str, Any]] = []
+    pending_slots: list[dict[str, Any]] = []
+    for slot in slots:
+        state = slot_state(slot, valid_runs, now)
+        if state == "met":
+            met += 1
+        elif state == "missed":
+            missed_slots.append(_slot_record(slot))
+        else:
+            pending_slots.append(_slot_record(slot))
+    return {
+        "expected": len(slots),
+        "met": met,
+        "missed": len(missed_slots),
+        "pending": len(pending_slots),
+        "missed_slots": missed_slots,
+        "pending_slots": pending_slots,
+    }
 
 
 # --- selection and counting helpers -----------------------------------------
@@ -311,10 +406,11 @@ def _select_runs(
 
 def _jobs_for(
     jobs_by_run: Mapping[int, Sequence[NormalizedJob]], run: RunMeta
-) -> Sequence[NormalizedJob]:
+) -> list[NormalizedJob]:
+    """Return ``run``'s jobs with excluded AI/recommendation jobs removed."""
     if run.run_id is None:
-        return ()
-    return jobs_by_run.get(run.run_id, ())
+        return []
+    return filter_excluded_jobs(jobs_by_run.get(run.run_id, ()))
 
 
 def _run_sort_key(run: RunMeta) -> tuple[datetime, int]:
@@ -453,13 +549,15 @@ def _job_record(job: NormalizedJob) -> dict[str, Any]:
 
     ``duration_minutes`` uses the precomputed normalized value and falls back
     to ``started_at``/``completed_at``. ``tests_source`` is ``"test_summary"``
-    when either test count is present; ``log_available`` is inferred from
-    parse artifacts by :func:`_log_available`.
+    when either test count is present. ``log_available``/``log_parsed`` come
+    from :func:`_log_status`: a fetched-but-unparsed log is available but not
+    parsed, while a never-fetched job is neither.
     """
     created_at = _iso(job.created_at, "job.created_at")
     started_at = _iso(job.started_at, "job.started_at")
     completed_at = _iso(job.completed_at, "job.completed_at")
     has_summary = job.tests_passed is not None or job.tests_total is not None
+    log_available, log_parsed = _log_status(job)
     duration = job.duration_minutes
     if duration is None:
         duration = duration_minutes(job.started_at, job.completed_at)
@@ -483,18 +581,30 @@ def _job_record(job: NormalizedJob) -> dict[str, Any]:
         "tests_passed": job.tests_passed,
         "tests_total": job.tests_total,
         "tests_source": "test_summary" if has_summary else None,
-        "log_available": _log_available(job),
+        "log_available": log_available,
+        "log_parsed": log_parsed,
     }
 
 
-def _log_available(job: NormalizedJob) -> bool:
-    """Infer whether a parsed log was available for ``job``.
+def _log_status(job: NormalizedJob) -> tuple[bool, bool]:
+    """Return ``(log_available, log_parsed)`` for a daily ``JobRecord``.
 
-    ``NormalizedJob`` has no explicit log flag, so availability is inferred
-    from parse artifacts: a Test Summary (``tests_passed``/``tests_total``),
-    TIMINGS entries, failed-file markers, or parse warnings. A fetched log
-    that produced none of these is reported as unavailable.
+    ``log_available`` is true when the raw log was fetched or read from cache
+    (``job.log_fetched``) or when parse artifacts prove a log was parsed (for
+    direct callers that construct jobs without the service's explicit flags).
+    ``log_parsed`` is true when parsing produced at least one finding. A
+    fetched log that yielded nothing is therefore available but unparsed, and a
+    never-fetched job is neither.
     """
+    has_artifacts = _has_parse_artifacts(job)
+    return (
+        bool(job.log_fetched or has_artifacts),
+        bool(job.log_parsed or has_artifacts),
+    )
+
+
+def _has_parse_artifacts(job: NormalizedJob) -> bool:
+    """Return whether ``job`` carries any structured parse artifact."""
     return (
         job.tests_passed is not None
         or job.tests_total is not None
@@ -502,6 +612,25 @@ def _log_available(job: NormalizedJob) -> bool:
         or bool(job.failed_files)
         or bool(job.parse_warnings)
     )
+
+
+def _slot_record(slot: Slot) -> dict[str, Any]:
+    """Project a slot to the contract ``{scheduled_at, local_date}`` shape."""
+    return {
+        "scheduled_at": _iso(slot.scheduled_at, "slot.scheduled_at"),
+        "local_date": date_str(slot.local_date),
+    }
+
+
+def _local_day_bounds(
+    start: date, end: date, tz: tzinfo
+) -> tuple[datetime, datetime]:
+    """Return the UTC ``[since, until)`` bounds covering local dates start..end."""
+    since = datetime.combine(start, time.min, tzinfo=tz).astimezone(UTC)
+    until = datetime.combine(
+        end + timedelta(days=1), time.min, tzinfo=tz
+    ).astimezone(UTC)
+    return since, until
 
 
 def _run_duration(run: RunMeta) -> float | None:

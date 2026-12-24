@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "ascend-sglang-ci-dashboard"
 version = "0.1.0"
@@ -15,5 +19,11 @@ dev = [
     "pytest>=8",
 ]
 
+[tool.setuptools.packages.find]
+# Only the collector is an installable Python package; web/, config/, data/,
+# site/, scripts/ and tests/ are data/assets/tests, not distributions.
+include = ["collector*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

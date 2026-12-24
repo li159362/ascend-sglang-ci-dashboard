@@ -117,6 +117,8 @@ def make_job(
     tests: tuple[TestFileResult, ...] = (),
     failed_files: tuple[FailedFile, ...] = (),
     parse_warnings: tuple[str, ...] = (),
+    log_fetched: bool = False,
+    log_parsed: bool = False,
 ) -> NormalizedJob:
     if raw_name is None:
         raw_name = suite if partition is None else f"{suite} ({partition})"
@@ -147,6 +149,8 @@ def make_job(
         tests=tests,
         failed_files=failed_files,
         parse_warnings=parse_warnings,
+        log_fetched=log_fetched,
+        log_parsed=log_parsed,
     )
 
 
@@ -867,6 +871,7 @@ def test_daily_entry_aggregates_two_runs_on_same_shanghai_date() -> None:
         "tests_total",
         "tests_source",
         "log_available",
+        "log_parsed",
     }
     assert run1["jobs"][0] == {
         "id": 1,
@@ -889,6 +894,7 @@ def test_daily_entry_aggregates_two_runs_on_same_shanghai_date() -> None:
         "tests_total": 10,
         "tests_source": "test_summary",
         "log_available": True,
+        "log_parsed": True,
     }
 
     # Job duration falls back to started_at/completed_at when not precomputed.
@@ -905,6 +911,7 @@ def test_daily_entry_aggregates_two_runs_on_same_shanghai_date() -> None:
     assert unparsed["tests_total"] is None
     assert unparsed["tests_source"] is None
     assert unparsed["log_available"] is False
+    assert unparsed["log_parsed"] is False
 
 
 def test_daily_runs_are_ordered_by_created_at_not_input_order() -> None:
@@ -1112,15 +1119,20 @@ def test_daily_job_record_infers_tests_source_and_log_available() -> None:
     assert [record["id"] for record in records] == [1, 2, 3, 4, 5]
     assert records[0]["tests_source"] == "test_summary"
     assert records[0]["log_available"] is True
+    assert records[0]["log_parsed"] is True
     assert records[1]["tests_source"] is None
     assert records[1]["tests_passed"] is None
     assert records[1]["log_available"] is True
+    assert records[1]["log_parsed"] is True
     assert records[2]["tests_source"] is None
     assert records[2]["log_available"] is True
+    assert records[2]["log_parsed"] is True
     assert records[3]["tests_source"] is None
     assert records[3]["log_available"] is True
+    assert records[3]["log_parsed"] is True
     assert records[4]["tests_source"] is None
     assert records[4]["log_available"] is False
+    assert records[4]["log_parsed"] is False
     assert block["tests_passed"] == 30
     assert block["tests_total"] == 30
     assert block["tests_known_jobs"] == 1
@@ -1473,3 +1485,183 @@ def test_naive_job_timestamp_is_rejected_when_serialized() -> None:
     jobs = {1: [make_job(created_at=datetime(2026, 12, 23, 8, 0))]}
     with pytest.raises(ValueError, match="created_at"):
         daily_entry(date(2026, 12, 23), TEST_LINE, [run], jobs, NOW, SHANGHAI)
+
+
+# --- slot coverage ----------------------------------------------------------
+
+TWO_SLOT_LINE = LineConfig(
+    id="two_slot",
+    label="Two Slot Line",
+    vendor="npu",
+    kind="test",
+    repo="sgl-project/sglang",
+    workflow_file="two_slot.yml",
+    expected_slots=(SlotConfig(cron="0 8,20 * * *", tz="UTC", grace_minutes=240),),
+    conditional_jobs=(),
+)
+
+
+def test_summary_slot_coverage_reports_missed_and_pending_slots_with_runs() -> None:
+    # Local window 12-23..12-24 with 2 slots/day (04:00 and 16:00 Asia/Shanghai).
+    # Runs exist on both dates, yet the 12-23 04:00 slot was missed; the 12-24
+    # 16:00 slot is still pending at now. Coverage must surface both.
+    now = parse_utc("2026-12-24T12:00:00Z")  # 2026-12-24 20:00 Asia/Shanghai
+    runs = [
+        make_run(
+            1,
+            line_id="two_slot",
+            conclusion="success",
+            created_at=parse_utc("2026-12-23T08:05:00Z"),
+        ),
+        make_run(
+            2,
+            line_id="two_slot",
+            conclusion="failure",
+            created_at=parse_utc("2026-12-23T20:05:00Z"),
+        ),
+    ]
+    jobs = {
+        1: [make_job(11, run_id=1, tests_passed=10, tests_total=10)],
+        2: [make_job(12, run_id=2, conclusion="failure", tests_passed=8, tests_total=10)],
+    }
+
+    summary = line_summary(
+        TWO_SLOT_LINE,
+        runs,
+        jobs,
+        [date(2026, 12, 23), date(2026, 12, 24)],
+        now,
+        SHANGHAI,
+    )
+
+    coverage = summary["slot_coverage"]
+    assert coverage["expected"] == 4
+    assert coverage["met"] == 2
+    assert coverage["missed"] == 1
+    assert coverage["pending"] == 1
+    assert coverage["missed_slots"] == [
+        {"scheduled_at": "2026-12-22T20:00:00Z", "local_date": "2026-12-23"}
+    ]
+    assert coverage["pending_slots"] == [
+        {"scheduled_at": "2026-12-24T08:00:00Z", "local_date": "2026-12-24"}
+    ]
+    assert summary["total_runs"] == 2
+    assert summary["pass_rate"] == 50.0
+
+    day23 = daily_entry(
+        date(2026, 12, 23), TWO_SLOT_LINE, runs, jobs, now, SHANGHAI
+    )
+    assert day23["slot_coverage"] == {
+        "expected": 2,
+        "met": 1,
+        "missed": 1,
+        "pending": 0,
+        "missed_slots": [
+            {"scheduled_at": "2026-12-22T20:00:00Z", "local_date": "2026-12-23"}
+        ],
+        "pending_slots": [],
+    }
+    day24 = daily_entry(
+        date(2026, 12, 24), TWO_SLOT_LINE, runs, jobs, now, SHANGHAI
+    )
+    assert day24["slot_coverage"] == {
+        "expected": 2,
+        "met": 1,
+        "missed": 0,
+        "pending": 1,
+        "missed_slots": [],
+        "pending_slots": [
+            {"scheduled_at": "2026-12-24T08:00:00Z", "local_date": "2026-12-24"}
+        ],
+    }
+
+
+def test_slot_coverage_marks_missed_with_no_run_and_zero_expected_off_schedule() -> None:
+    now = parse_utc("2026-12-25T00:00:00Z")
+    line = make_line()  # one slot/day at 16:00 UTC (local next day 00:00)
+
+    # 2026-12-23 local expects the 2026-12-22T16:00Z slot; no runs -> missed.
+    missed = daily_entry(date(2026, 12, 23), line, [], {}, now, SHANGHAI)
+    assert missed["slot_coverage"] == {
+        "expected": 1,
+        "met": 0,
+        "missed": 1,
+        "pending": 0,
+        "missed_slots": [
+            {"scheduled_at": "2026-12-22T16:00:00Z", "local_date": "2026-12-23"}
+        ],
+        "pending_slots": [],
+    }
+    assert missed["run_count"] == 0
+
+    weekly = make_line(line_id="weekly_line")
+    weekly = LineConfig(
+        id="weekly_line",
+        label="Weekly",
+        vendor="nvidia",
+        kind="test",
+        repo="sgl-project/sglang",
+        workflow_file="weekly.yml",
+        expected_slots=(SlotConfig(cron="0 0 * * 0", tz="UTC", grace_minutes=240),),
+        conditional_jobs=(),
+    )
+    # 2026-12-21 is a Monday: no expected slot.
+    off_schedule = daily_entry(date(2026, 12, 21), weekly, [], {}, now, SHANGHAI)
+    assert off_schedule["slot_coverage"] == {
+        "expected": 0,
+        "met": 0,
+        "missed": 0,
+        "pending": 0,
+        "missed_slots": [],
+        "pending_slots": [],
+    }
+
+
+def test_daily_entry_filters_excluded_failure_analysis_and_recommendation_jobs() -> None:
+    run = make_run(1, conclusion="failure", created_at=parse_utc("2026-12-23T08:00:00Z"))
+    jobs = {
+        1: [
+            make_job(1, run_id=1, raw_name="nightly-test-1-npu-a3 / nightly-test-1-npu-a3 (0)", tests_passed=10, tests_total=10),
+            make_job(2, run_id=1, raw_name="pr-test-npu / Analyze failure report", kind="test", tests_passed=99, tests_total=99),
+            make_job(3, run_id=1, raw_name="pr-test-npu / Analyze failure report / cross-reference failures with recommendations", kind="other"),
+            make_job(4, run_id=1, raw_name="Recommend tests from coverage", kind="test", tests_passed=50, tests_total=50),
+            make_job(5, run_id=1, raw_name="pr-test-npu / recommend-tests-from-coverage", kind="test"),
+            make_job(6, run_id=1, raw_name="check-all-jobs", kind="gate", hardware=None),
+            make_job(7, run_id=1, raw_name="set-image-config", kind="config", hardware=None),
+        ]
+    }
+
+    block = daily_entry(date(2026, 12, 23), TEST_LINE, [run], jobs, NOW, SHANGHAI)
+
+    assert [job["id"] for job in block["runs"][0]["jobs"]] == [1, 6, 7]
+    assert block["jobs_total"] == 3
+    assert block["jobs_passed"] == 3
+    assert block["jobs_failed"] == 0
+    assert block["tests_passed"] == 10
+    assert block["tests_total"] == 10
+    assert block["tests_known_jobs"] == 1
+    assert block["tests_unknown_jobs"] == 0
+
+
+def test_daily_job_record_uses_explicit_log_fetched_and_log_parsed() -> None:
+    run = make_run(1, conclusion="failure", created_at=parse_utc("2026-12-23T08:00:00Z"))
+    jobs = {
+        1: [
+            # Fetched raw log with no structured findings: available, unparsed.
+            make_job(1, run_id=1, conclusion="failure", log_fetched=True, log_parsed=False),
+            # Fetched and parsed (flags only, no serialized artifacts).
+            make_job(2, run_id=1, conclusion="failure", log_fetched=True, log_parsed=True),
+            # Never fetched.
+            make_job(3, run_id=1, conclusion="failure"),
+        ]
+    }
+
+    block = daily_entry(date(2026, 12, 23), TEST_LINE, [run], jobs, NOW, SHANGHAI)
+    records = block["runs"][0]["jobs"]
+
+    assert (records[0]["log_available"], records[0]["log_parsed"]) == (True, False)
+    assert (records[1]["log_available"], records[1]["log_parsed"]) == (True, True)
+    assert (records[2]["log_available"], records[2]["log_parsed"]) == (False, False)
+    assert block["tests_passed"] == 0
+    assert block["tests_total"] == 0
+    assert block["tests_unknown_jobs"] == 3

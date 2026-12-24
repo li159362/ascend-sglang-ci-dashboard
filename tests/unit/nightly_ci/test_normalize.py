@@ -12,6 +12,8 @@ from collector.nightly_ci.config import LineConfig, SlotConfig, load_config
 from collector.nightly_ci.models import JobMeta, NormalizedJob
 from collector.nightly_ci.normalize import (
     duration_minutes,
+    filter_excluded_jobs,
+    is_excluded_job,
     is_matrix_kind,
     normalize_job,
     normalize_jobs,
@@ -702,3 +704,66 @@ def test_normalize_jobs_preserves_order_and_applies_line(
 
 def test_normalize_jobs_empty_list_returns_empty_list() -> None:
     assert normalize_jobs([], make_line()) == []
+
+
+# --- excluded failure-analysis / recommendation jobs ------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Analyze failure report",
+        "pr-test-npu / Analyze failure report",
+        "pr-test-npu / Analyze failure report / cross-reference failures with recommendations",
+        "cross-reference failures with recommendations",
+        "Recommend tests from coverage",
+        "pr-test-npu / recommend-tests-from-coverage",
+        "ANALYZE FAILURE REPORT",
+        "pr-test-npu / Cross-Reference Failures With Recommendations",
+        "recommend_tests_from_coverage",
+    ],
+)
+def test_is_excluded_job_matches_real_analysis_and_recommendation_names(name: str) -> None:
+    assert is_excluded_job(name) is True
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        None,
+        "",
+        "check-all-jobs",
+        "pr-test-npu / check-all-jobs",
+        "pr-test-npu / pr-gate",
+        "pr-test-npu / check-changes",
+        "set-image-config",
+        "build amd64-a3",
+        "merge multi-arch manifest",
+        "nightly-test-1-npu-a3 / nightly-test-1-npu-a3 (0)",
+        "pr-test-npu / extra-a-test-npu",
+        "recommendation-model-test-npu-a3",
+    ],
+)
+def test_is_excluded_job_keeps_gate_build_config_and_ordinary_tests(
+    name: str | None,
+) -> None:
+    assert is_excluded_job(name) is False
+
+
+def test_filter_excluded_jobs_removes_only_excluded_and_preserves_order(
+    job_factory: JobFactory,
+) -> None:
+    jobs = [
+        job_factory(job_id=1, name="nightly-test-1-npu-a3"),
+        job_factory(job_id=2, name="pr-test-npu / Analyze failure report"),
+        job_factory(job_id=3, name="Recommend tests from coverage"),
+        job_factory(job_id=4, name="pr-test-npu / check-all-jobs"),
+        job_factory(job_id=5, name="build amd64-a3", labels=("ubuntu-24.04",)),
+    ]
+    normalized = normalize_jobs(jobs, make_line())
+
+    filtered = filter_excluded_jobs(normalized)
+
+    assert [item.job_id for item in filtered] == [1, 4, 5]
+    assert [item.raw_name for item in filtered] == [job.name for job in (jobs[0], jobs[3], jobs[4])]
+    assert [item.job_id for item in normalized] == [1, 2, 3, 4, 5]

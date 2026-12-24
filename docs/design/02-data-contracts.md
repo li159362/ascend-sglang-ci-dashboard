@@ -16,6 +16,8 @@
 | NPU PRs | `npu-prs/merged-trend.json`、`npu-prs/open.json`（可选 `npu-prs/upstream.json`） | 主趋势 + 当前 open |
 | 公共 | `build-info.json` | 构建版本、schema 版本、更新时间、git sha |
 
+- 发布 JSON 的原子写：先写同目录临时文件、`chmod 0644` 后再 `os.replace`，静态服务器以其他用户运行时仍可读。`data/` 下的日志缓存文件同样在替换前 `chmod 0644`（`export.py`、`logs.py`）。
+
 ### 1.2 公共信封（所有发布 JSON 必带）
 
 ```json
@@ -34,8 +36,8 @@
 - `generated_at` / `at`：UTC，ISO 8601，带 `Z`；页面负责按显示时区格式化。
 - `timezone`：本数据中「日期聚合」所用时区（`Q-E6` 确认；建议 `Asia/Shanghai`）；同时可带 `display_timezone` 默认值。
 - `degraded`：任一关键来源失败/部分缺失时为 `true`；页面显示提示条，**不隐藏已有数据**。
-- `warnings`：可展示给用户的降级/口径提示；每条有稳定 `code`。Nightly CI 当前使用的 `code`：`LINE_FETCH_FAILED`、`JOB_FETCH_FAILED`、`LOG_FETCH_FAILED`、`LOG_UNPARSED`、`LOG_FETCH_CAPPED`（有界冒烟选项 `--max-log-jobs` 截断日志时触发）、`RUN_ID_MISSING`；出现任一 warning 时 `degraded=true`。
-- `source.commit`：用于 Coverage/Day-0 的 sglang main commit；其它页面可为空字符串。
+- `warnings`：可展示给用户的降级/口径提示；每条有稳定 `code`。Nightly CI 当前使用的 `code`：`LINE_FETCH_FAILED`、`JOB_FETCH_FAILED`、`LOG_FETCH_FAILED`、`LOG_PARSE_FAILED`（单 job 日志解析抛异常，已隔离，不中断其他 job）、`LOG_UNPARSED`、`LOG_FETCH_CAPPED`（有界冒烟选项 `--max-log-jobs` 截断日志时触发）、`RUN_ID_MISSING`；出现任一 warning 时 `degraded=true`。
+- `source.commit`：用于 Coverage/Day-0 的 sglang main commit；Nightly CI 覆盖多条 workflow、多个 commit，不存在单一 main commit，固定发布空字符串 `""`（不写 `null`）；每个 run 的 commit 记录在 run 记录的 `head_sha` / run 详情的 `head_sha`。
 
 ### 1.3 值语义
 
@@ -204,6 +206,8 @@ rules:
 - `api/nightly-ci/status-days-7.json`、`status-days-14.json`（扩展 30 天可选，窗口由 `Q-B3` 确认）；
 - `api/nightly-ci/runs/<run_id>.json`：最近窗口内 run 的详细 job/测试结果（页面按需加载）；
 - 注意：`status-days-*.json` 不内嵌大体积逐文件 TIMINGS；仅含 job 级 `tests_passed/tests_total` 与状态，逐文件结果放 run 文件。
+- **排除 job（no-AI）**：`Analyze failure report`、其子 job `cross-reference failures with recommendations`、`Recommend tests from coverage` / `recommend-tests-from-coverage` 在归一化后被过滤（大小写不敏感，见 `normalize.is_excluded_job`）：不进入 run 详情、daily job/test 计数、`jobs_total`、日志选择与矩阵。`check-all-jobs`、`pr-gate`、`build`、`merge`、`check-changes`、`set-image-config` 等 gate/build/config job 保留。
+- 发布 JSON 在替换前 `chmod 0644`（见 §1.1）。
 
 ### 3.2 顶层
 
@@ -232,6 +236,14 @@ WorkflowMeta = {
   "events": {"scheduled": ["schedule"], "manual": ["workflow_dispatch"], "excluded": ["pull_request"]},
   "enabled": true
 }
+SlotCoverage = {
+  "expected": 28,                       // = met + missed + pending；含未到期/未来槽位
+  "met": 25,                            // 有有效 scheduled run 在 [slot-5m, slot+grace] 内创建
+  "missed": 2,                          // 超过 grace 仍无有效 run
+  "pending": 1,                         // 尚未到 grace 截止（含未来槽位）
+  "missed_slots": [{"scheduled_at": "2026-12-10T20:00:00Z", "local_date": "2026-12-11"}],
+  "pending_slots": [{"scheduled_at": "2026-12-24T08:00:00Z", "local_date": "2026-12-24"}]
+}
 LineSummary = {
   "label": "…", "url": "…",
   "kind": "test" | "image_build",
@@ -242,7 +254,8 @@ LineSummary = {
     "event": "schedule", "created_at": "…", "updated_at": "…",
     "html_url": "…", "head_sha": "…", "display_title": "…", "run_attempt": 1
   },
-  "streak": {"type": "pass"|"fail"|"none", "count": 3}
+  "streak": {"type": "pass"|"fail"|"none", "count": 3},
+  "slot_coverage": SlotCoverage   // 窗口内该线路全部期望槽位（含 pending/missed）
 }
 DailyEntry = {
   "date": "2026-12-23",                  // 按 timezone 聚合的日期
@@ -255,7 +268,8 @@ DailyEntry = {
       "has_ongoing": false,
       "jobs_passed": 28, "jobs_failed": 2, "jobs_skipped": 5, "jobs_total": 35,
       "tests_passed": 123, "tests_total": 130,
-      "tests_known_jobs": 20, "tests_unknown_jobs": 8
+      "tests_known_jobs": 20, "tests_unknown_jobs": 8,
+      "slot_coverage": SlotCoverage    // 仅该本地日期；多槽位线路即使有 run 也可有 missed
     }
   }
 }
@@ -282,10 +296,14 @@ JobRecord = {
   "html_url": "…",
   "tests_passed": 30, "tests_total": 30,   // 来自 Test Summary；null = 未解析
   "tests_source": "test_summary"|null,
-  "log_available": true
+  "log_available": true,              // 已取到/缓存原始日志（或直接调用方提供了解析产物）
+  "log_parsed": true                  // 解析出至少一个结构化发现；取到但空/未解析为 false
 }
 ```
 
+- **slot coverage 口径**：`slot_coverage` 由 `iter_slots`（cron + 槽位时区 + 窗口/单日本地日期）与 `slot_state`（有效 scheduled run 的 `created_at`）计算；`expected` 含未到期/未来槽位；`missed_slots`/`pending_slots` 按 `scheduled_at` 升序，`scheduled_at` 为 ISO UTC（`Z`），`local_date` 为 `Asia/Shanghai` 日期。多槽位/日线路（如 `npu_nightly_pr` 28 槽/14 天）可在有 run 的日期仍有 missed 槽位；missed 槽位不会被 run 结果覆盖，在线路卡与日报（及矩阵顶层 `slot_coverage`）暴露。窗口内有效 run 仍以 `valid` 与 `RunRecord` 为准。
+- **日志状态**：`log_available` 表示原始日志已下载或命中缓存（直接构造 `NormalizedJob` 的调用方若带解析产物也视为 true）；`log_parsed` 表示解析出至少一个结构化发现（Test Summary / TIMINGS / failed files / parse warnings）。取到但空或未解析的日志为 `log_available: true` + `log_parsed: false`（真实 3 个 NV 日志即此），页面显示 `log fetched; no Test Summary/TIMINGS`；从未取日志（gate/config/capped/失败）为 `false/false`，显示 `log unavailable`；build/merge 恒为 `false/false`。
+- **排除 job**：见 §3.1；`jobs`、daily job/test 计数、`jobs_total` 均不含被排除的失败分析/推荐类 job。job 列表获取失败时 run 仍保留且 `jobs: []`、`jobs_total: 0`；页面在 `run_count > 0 && jobs_total == 0` 时 job 计数显示 `—`（不显示 0），并保留 `JOB_FETCH_FAILED` warning。
 - `jobs` 仅包含该 run 的 job；`RunRecord` 的 `valid` 定义：
   - `test` 线路：至少一个 `kind in {test, perf, accuracy, multi-node}` 的 job 达到终态且（有测试结果或成功/失败结论），排除仅 gate/config/skipped 的空跑；
   - `image_build` 线路：至少一个 `kind in {build, merge}` 的 job 达到终态（成功/失败），排除仅 skipped/取消的空跑。
@@ -313,7 +331,9 @@ JobRecord = {
       ],
       "tests_source": "timings",
       "failed_files": [{"file": "test/registered/npu/…py", "exit_code": 137, "timeout_seconds": null}],
-      "parse_warnings": []
+      "parse_warnings": [],
+      "log_available": true,
+      "log_parsed": true
     }
   ],
   "warnings": []
@@ -323,6 +343,7 @@ JobRecord = {
 - `tests` 来自 TIMINGS JSONL（字段 `file/passed/elapsed`；`file` 为仓库相对路径）；若与 `Test Summary` 数量不一致，保留两者并在 `parse_warnings` 说明，不擅自取一个“修正”另一个。`Begin (i/n)` 的分母是文件数−1，不能用于推总数。
 - 多机/无 TIMINGS 的 job：`tests` 为 `[]` 或 `null`，`tests_summary` 可为 `null`；页面显示 `—`。
 - 失败文件：从 `✗ FAILED: <path> returned exit code N` / 汇总块另存 `failed_files` 与 `exit_code`（可选）；`exit code 137` 等只作事实展示；本期不做根因/AI。
+- run 详情不包含被排除的失败分析/推荐类 job（§3.1）；`log_available`/`log_parsed` 语义与日视图 `JobRecord` 一致（见 §3.2）：取到但未解析为 `true/false`，从未取到为 `false/false`，build/merge 为 `false/false`。单 job 解析异常会隔离为 `LOG_PARSE_FAILED` warning（`source` 为 `<line_id>/run/<run_id>`），该 job 的 `log_available: true`、`log_parsed: false`、测试数保持 `null`，其余 job 正常解析。
 
 ### 3.4 状态与日程
 
@@ -331,7 +352,8 @@ JobRecord = {
   - **今天正在跑（queued/in_progress）→ `running`**，不得用昨天结果误判；`today` 按 `timezone`。
 - 日程（`expected`/`missed`/`not_scheduled`）：由 `WorkflowMeta.expected_slots`（cron + 时区 + **宽限默认 240 分钟**）与 `Q-E6` 时区计算；`not_scheduled` = 当天/该槽位本就不应跑；`missed` = 应跑但超过宽限仍无有效 run；无日程信息 → `unknown`，不猜测。
 - **多 run/日**（`npu_nightly_pr`、`nv_pr` 每天 2 次）：以 **run 槽位** 为期望单位；`LineSummary` 通过率按 run 计；Daily Run Overview 按天汇总 runs；日状态 = 任一有效 run 失败则 fail，全部成功则 pass，无有效 run 则 skip/missed（`Q-B28` 已确认）。
-- **条件 job**：`job_expectations.mode = observed_only` 时，Job Status Matrix 只对配置/实际观察到的 job 判定；奇偶日/星期数据集/`job_filter` 等条件 job 不按 `missing` 处理（可配置进 `conditional_jobs` 并标 `conditional`），避免误报（`Q-B28` 已确认）。
+- **条件 job 与 missed 的优先级**：`job_expectations.mode = observed_only` 时，Job Status Matrix 只对配置/实际观察到的 job 判定；奇偶日/星期数据集/`job_filter` 等条件 job 在 **valid-run 日缺席** 标 `conditional`（可配置进 `conditional_jobs`），避免误报（`Q-B28` 已确认）。若该日线路槽位本身 `missed`（没有有效 run），行/日期单元格按 `missing` 处理（线路空槽优先于条件 job），并在 `slot_coverage` 中列出 missed 槽位；二者不矛盾。
+- **槽位覆盖（slot coverage）**：`LineSummary.slot_coverage` 覆盖窗口内全部期望槽位，daily 块 `slot_coverage` 覆盖单个本地日期；`expected` 含 pending/未来槽位，`missed` 仅在 grace 过期且无有效 run 时计数；多槽位/日线路（`npu_nightly_pr` 14 天 28 槽）允许“当天有 run 但另一槽位 missed”，该 missed 槽位不会被 run 结果覆盖，必须在线路卡与日报暴露。矩阵顶层 `slot_coverage` 按线路提供同一覆盖对象（§3.5）。
 - **跨天 running**：健康卡若存在 queued/in_progress 的 run（含昨天开始、今日未完）→ `running`；日报按开始日期（Asia/Shanghai）归属并标注 ongoing（`Q-B28` 已确认）。
 
 ### 3.5 `job_status_matrix`
@@ -340,16 +362,20 @@ JobRecord = {
 {
   "window_days": 7,
   "columns": ["2026-12-17", "…", "2026-12-23"],
+  "slot_coverage": {"<line_id>": SlotCoverage},
   "rows": [
     {"line_id": "npu_nightly", "suite": "nightly-test-1-npu-a3", "case": null,
      "kind": "test", "hardware": "a3", "conditional": false,
+     "failure_count": 3, "trailing_fail_streak": 2, "persistent_failure": true,
      "cells": [{"date": "2026-12-23", "state": "pass"|"fail"|"skip"|"missing"|"not_scheduled"|"conditional"|"running",
                 "run_ids": [0], "job_ids": [0], "tests_passed": 30, "tests_total": 30}]}
   ]
 }
 ```
 - 分区 job 在 suite 行聚合（`job_ids` 保留）；多机 matrix 可按 case 行或独立区域展示；`image_build` 线路 row 为 build/merge job，cells 无测试数。
-- 列由窗口与线路决定；`missing`、`not_scheduled`、`conditional` 必须区分；条件 job 不判 missing（`Q-B28`）。
+- 列由窗口与线路决定；`missing`、`not_scheduled`、`conditional` 必须区分；条件 job 在 valid-run 日缺席标 `conditional`，但线路槽位 missed 时 `missing` 优先（`Q-B28`，见 §3.4）。
+- **持续失败标记（FR-NC-06）**：每行给出 `failure_count`（窗口内 `state == fail` 的单元格数）、`trailing_fail_streak`（从最新一列向前连续 `fail` 单元格数）、`persistent_failure`（`failure_count >= 3 or trailing_fail_streak >= 2`）；`missing`/`conditional`/`not_scheduled` 不计为 fail，也中断 trailing streak。页面在行上显示 `Persistent failure (N fails)` 徽章并高亮整行。
+- **顶层 `slot_coverage`**：按 `line_id` 映射到与 `LineSummary.slot_coverage` 相同的对象，用于在矩阵区域暴露线路级 missed 槽位；矩阵 cell 仍严格表示 run/job 结果，不被槽位覆盖。
 
 ---
 
@@ -536,12 +562,12 @@ bucket: "month"
 | 徽章 | 触发（建议，细则 plan 定） |
 |---|---|
 | `running` | 今日有 queued/in_progress 的有效 run |
-| `good` | 最新有效 run 成功，或窗口通过率达标且无持续失败 |
-| `warn` | 最新成功但窗口内有失败 / 存在 miss / 部分日志缺失 |
+| `good` | 最新有效 run 成功，且窗口内无失败/other run，且 `slot_coverage.missed == 0` |
+| `warn` | 最新成功但窗口内有失败/other run，或存在 missed 槽位（最新 run 成功或 other）；部分日志缺失也以 warning/degraded 呈现 |
 | `bad` | 最新有效 run 失败，或持续失败 |
-| `unknown` | 无数据 / 无法判定 |
-| `not_scheduled` | 按日程今天本就不应跑 |
-| `missed` | 按日程应跑但缺有效 run |
+| `unknown` | 无数据且无日程证据（无 `slot_coverage` 且矩阵无行） |
+| `not_scheduled` | 无有效 run，但期望槽位仅 pending / 窗口内无期望槽位（有 `slot_coverage` 时不判 `unknown`） |
+| `missed` | 无有效 run 且 `slot_coverage.missed > 0`（有 missed 槽位的多槽位线路即使另有 pending 也判 `missed`） |
 
 - 所有徽章旁附「依据（时间/统计窗口）」，避免误读。
 
@@ -552,6 +578,8 @@ bucket: "month"
 | 未采集/未取到 | `null` + warning | `—`；tooltip 原因 |
 | 规则未配置 | `null` + 对应 `rules.<module>.status=pending` | 「规则待业务确认，暂不计算」；不显示 0 |
 | 未接入模块 | 字段缺省 + `pending` 列表 | 「本期未接入」 |
+| 日志已取但未解析 | `log_available: true` + `log_parsed: false` + `LOG_UNPARSED` warning | `log fetched; no Test Summary/TIMINGS`；测试数 `—`，结论/链接保留 |
+| 日志从未取到 | `log_available: false` + `log_parsed: false` | `log unavailable`；测试数 `—` |
 | 采集降级 | `degraded=true` + warnings | 顶部黄色提示条 + 保留旧数据并标时间 |
 | 推断值 | 必须带 `rule_source: inferred`/标签 | 「推断版·待确认」显式标注（默认不参与正式口径） |
 
@@ -562,3 +590,4 @@ bucket: "month"
 - `schema_version` 遵循：字段新增（向后兼容）升 minor；口径/字段语义/删除变更升 major，并同步页面与测试。
 - 任何契约变更先更新本文档 + 版本号 + 影响说明，再改代码；spec/plan 引用本文档版本。
 - 本文档 v0.1 的待定项见 `03-open-questions.md`；冻结时为 v1.0。
+- **2026-12-24 全分支评审修复追加（向后兼容，`schema_version` 仍 0.1）**：新增 `slot_coverage`（LineSummary、daily 块、矩阵顶层）、矩阵行 `failure_count`/`trailing_fail_streak`/`persistent_failure`、`log_parsed`（JobRecord 与 run 详情）；明确 `log_available` 为“已取到原始日志”、条件 job 与 missed 的优先级、被排除 job 的过滤范围、`source.commit` 空字符串语义、发布 JSON 0644 权限；`LOG_PARSE_FAILED` 加入 warning code 列表。

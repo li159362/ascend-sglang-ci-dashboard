@@ -15,7 +15,16 @@
  *     and is excluded from trend series.
  *   - Badge states follow docs/design/02-data-contracts.md section 6.2:
  *     good / warn / bad / running / unknown / not_scheduled / missed, plus
- *     conditional for matrix rows and badges.
+ *     conditional for matrix rows and badges. Line cards prefer the
+ *     `slot_coverage` object (expected/met/missed/pending slots) so a line
+ *     with missed slots is never reported as healthy or unknown; older
+ *     snapshots without slot_coverage fall back to matrix cells.
+ *   - Matrix rows carry a persistent-failure marker (failure_count,
+ *     trailing_fail_streak, persistent_failure); when those fields are absent
+ *     the renderer derives them from the fail cells for compatibility.
+ *   - Job log state is explicit: log_available=false means never fetched
+ *     ("log unavailable"), while log_available=true + log_parsed=false means
+ *     the raw log was fetched but yielded no Test Summary/TIMINGS.
  */
 
 const DASH = "\u2014";
@@ -276,6 +285,25 @@ function runConclusionText(run) {
  * cells decide `missed` (an expected date was missed) versus `not_scheduled`;
  * with no schedule evidence at all the state stays `unknown`.
  */
+function slotCoverageOf(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const coverage = entry.slot_coverage;
+  if (!coverage || typeof coverage !== "object") return null;
+  return coverage;
+}
+
+function slotTimeText(slot) {
+  if (!slot || typeof slot !== "object") return "";
+  const when = formatDateTime(slot.scheduled_at);
+  if (when !== DASH) return when;
+  return slot.local_date ? String(slot.local_date) : "";
+}
+
+function slotsText(coverage, key) {
+  const slots = coverage && Array.isArray(coverage[key]) ? coverage[key].filter(Boolean) : [];
+  return slots.map(slotTimeText).filter(Boolean).join(", ");
+}
+
 export function lineState(lineId, entry, context = {}) {
   if (!entry || typeof entry !== "object") return "unknown";
   const latest = entry.latest;
@@ -283,13 +311,24 @@ export function lineState(lineId, entry, context = {}) {
   if (inProgress || (latest && latest.status && latest.status !== "completed")) {
     return "running";
   }
+  const coverage = slotCoverageOf(entry);
+  const missed = coverage ? toCount(coverage.missed) : 0;
   if (latest) {
     if (FAIL_CONCLUSIONS.has(latest.conclusion)) return "bad";
     if (latest.conclusion === "success") {
-      const clean = toCount(entry.failed) === 0 && toCount(entry.other) === 0;
+      const clean =
+        toCount(entry.failed) === 0 && toCount(entry.other) === 0 && missed === 0;
       return clean ? "good" : "warn";
     }
-    return "unknown";
+    // A latest run with a non-pass/other conclusion is unknown unless missed
+    // slots raise the card to at least warn.
+    return missed > 0 ? "warn" : "unknown";
+  }
+  if (coverage) {
+    // Expected slots exist (or none are due in this window): a missed slot is
+    // "missed"; pending-only or no expected slots are "not scheduled", never
+    // "unknown".
+    return missed > 0 ? "missed" : "not_scheduled";
   }
   const rows = context && context.matrix && Array.isArray(context.matrix.rows) ? context.matrix.rows : null;
   if (rows) {
@@ -334,6 +373,12 @@ function renderLineCard(lineId, entry, context) {
     streakNote = "consecutive runs";
   }
 
+  const coverage = slotCoverageOf(entry);
+  const expectedSlots = coverage ? toCount(coverage.expected) : 0;
+  const metSlots = coverage ? toCount(coverage.met) : 0;
+  const missedSlots = coverage ? toCount(coverage.missed) : 0;
+  const pendingSlots = coverage ? toCount(coverage.pending) : 0;
+
   const metaBits = [];
   if (workflow.vendor) {
     const vendor = String(workflow.vendor);
@@ -342,6 +387,11 @@ function renderLineCard(lineId, entry, context) {
   metaBits.push(isBuild ? "Image build line" : "Test line");
   metaBits.push(`${formatCountWord(totalRuns, "valid run")} in window`);
   if (inProgress > 0) metaBits.push(`${inProgress} in progress`);
+  if (coverage) {
+    if (expectedSlots > 0) metaBits.push(`Slots met: ${metSlots} / ${expectedSlots}`);
+    else metaBits.push("No expected slots in window");
+    if (pendingSlots > 0) metaBits.push(`${formatCountWord(pendingSlots, "slot")} pending`);
+  }
 
   let latestHtml;
   if (entry.latest && typeof entry.latest === "object") {
@@ -361,6 +411,12 @@ function renderLineCard(lineId, entry, context) {
     ? `<a class="button" href="${escapeHtml(workflowUrl)}" target="_blank" rel="noopener">Actions</a>`
     : `<span class="muted">No link</span>`;
   const buildTag = isBuild ? `<span class="line-card__label">Image build</span>` : "";
+  let missedHtml = "";
+  if (missedSlots > 0) {
+    const details = slotsText(coverage, "missed_slots");
+    const reserved = `Missed slots: ${missedSlots}${details ? ` (${details})` : ""}`;
+    missedHtml = `<div class="line-card__missed" data-missed-slots="${escapeHtml(missedSlots)}"><span class="badge badge--missed">Missed slots: ${escapeHtml(missedSlots)}</span>${details ? `<span class="line-card__missed-detail" title="${escapeHtml(reserved)}">${escapeHtml(details)}</span>` : ""}</div>`;
+  }
 
   return `<article class="line-card line-card--${cardStateClass}${isBuild ? " line-card--build" : ""}" data-line-id="${escapeHtml(lineId)}" data-state="${escapeHtml(state)}">
   <div class="line-card__head">
@@ -372,6 +428,7 @@ function renderLineCard(lineId, entry, context) {
     <div class="stat"><span class="stat__label">${escapeHtml(rateLabel)}</span><span class="stat__value">${escapeHtml(formatPercent(rate))}</span><span class="stat__sub">${escapeHtml(rateNote)}</span></div>
     <div class="stat"><span class="stat__label">Streak</span><span class="stat__value">${escapeHtml(streakValue)}</span><span class="stat__sub">${escapeHtml(streakNote)}</span></div>
   </div>
+  ${missedHtml}
   <div class="line-card__footer">${latestHtml}${actionsHtml}</div>
 </article>`;
 }
@@ -422,9 +479,17 @@ function renderDailyCell(lineId, date, block, workflow) {
     safeBlock.run_count !== null && safeBlock.run_count !== undefined && Number.isFinite(Number(safeBlock.run_count))
       ? Number(safeBlock.run_count)
       : runs.length;
+  const coverage = slotCoverageOf(safeBlock);
+  const missedSlots = coverage ? toCount(coverage.missed) : 0;
+  let missedHtml = "";
+  if (missedSlots > 0) {
+    const details = slotsText(coverage, "missed_slots");
+    const title = `Missed slots: ${missedSlots}${details ? ` (${details})` : ""}`;
+    missedHtml = `<span class="daily-cell__missed" title="${escapeHtml(title)}">Missed slots: ${escapeHtml(missedSlots)}</span>`;
+  }
   const attrs = `class="daily-cell" data-date="${escapeHtml(date)}" data-line-id="${escapeHtml(lineId)}"`;
   if (runCount <= 0) {
-    return `<td class="daily-cell is-empty" data-date="${escapeHtml(date)}" data-line-id="${escapeHtml(lineId)}"><span class="muted">${DASH}</span></td>`;
+    return `<td class="daily-cell is-empty" data-date="${escapeHtml(date)}" data-line-id="${escapeHtml(lineId)}">${missedHtml || `<span class="muted">${DASH}</span>`}</td>`;
   }
 
   const isBuild = (workflow && workflow.kind === "image_build") ||
@@ -444,6 +509,10 @@ function renderDailyCell(lineId, date, block, workflow) {
   const jobsOther = Math.max(0, jobsTotal - jobsPassed - jobsFailed - jobsSkipped);
   const jobBits = [`${jobsPassed} passed`, `${jobsFailed} failed`, `${jobsSkipped} skipped`];
   if (jobsOther > 0) jobBits.push(`${jobsOther} other`);
+  const jobsKnown = jobsTotal > 0;
+  const jobsHtml = jobsKnown
+    ? `<span class="daily-cell__jobs">Jobs: ${escapeHtml(jobBits.join(" · "))}</span>`
+    : `<span class="daily-cell__jobs" title="Job counts are unavailable (the job list was not fetched or no jobs were recorded) and are never shown as 0.">Jobs: ${DASH}</span>`;
 
   const knownJobs = safeBlock.tests_known_jobs;
   const hasKnownTests =
@@ -473,7 +542,8 @@ function renderDailyCell(lineId, date, block, workflow) {
 
   return `<td ${attrs}>
     <span class="daily-cell__runs">${runsHtml}${ongoingHtml}</span>
-    <span class="daily-cell__jobs">Jobs: ${escapeHtml(jobBits.join(" · "))}</span>
+    ${missedHtml}
+    ${jobsHtml}
     <span class="daily-cell__tests" title="${escapeHtml(testsTitle)}">${escapeHtml(testsText)}</span>
   </td>`;
 }
@@ -559,6 +629,9 @@ function renderJobFiles(job, isFailed) {
     if (isBuild || tests === null) return `<span class="muted">${DASH}</span>`;
     if (job.log_available === false) {
       return `<span class="muted">${DASH} <span class="job-files__hint">log unavailable</span></span>`;
+    }
+    if (job.log_available === true && job.log_parsed === false) {
+      return `<span class="muted">${DASH} <span class="job-files__hint">log fetched; no Test Summary/TIMINGS</span></span>`;
     }
     return `<span class="muted">${DASH}</span>`;
   }
@@ -809,6 +882,29 @@ export function renderRunSummary(runDetail, runRecord, options = {}) {
 
 /* --- matrix ----------------------------------------------------------------- */
 
+function rowFailureInfo(row, cells) {
+  const states = cells.map((cell) => (cell && cell.state !== null && cell.state !== undefined ? String(cell.state) : "unknown"));
+  const computedCount = states.filter((state) => state === "fail").length;
+  let computedTrailing = 0;
+  for (let index = states.length - 1; index >= 0; index -= 1) {
+    if (states[index] === "fail") computedTrailing += 1;
+    else break;
+  }
+  const toNumberOr = (value, fallback) => {
+    if (value === null || value === undefined || value === "") return fallback;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : fallback;
+  };
+  const failureCount = toNumberOr(row.failure_count, computedCount);
+  const trailingFailStreak = toNumberOr(row.trailing_fail_streak, computedTrailing);
+  const rawPersistent = row.persistent_failure;
+  const persistent =
+    rawPersistent === true ||
+    ((rawPersistent === undefined || rawPersistent === null) &&
+      (failureCount >= 3 || trailingFailStreak >= 2));
+  return { failureCount, trailingFailStreak, persistent };
+}
+
 function renderMatrixCell(cell, date) {
   if (!cell || typeof cell !== "object") {
     return `<td class="matrix-cell-wrap" data-date="${escapeHtml(date)}"><span class="matrix-cell cell--unknown" data-state="unknown" title="${escapeHtml(`${date}: Unknown`)}">Unknown</span></td>`;
@@ -867,16 +963,20 @@ export function renderMatrix(matrix, options = {}) {
           return renderMatrixCell(cell, date);
         })
         .join("");
+      const failure = rowFailureInfo(row, cells);
       const metaBits = [];
       if (row.line_id) metaBits.push(lineLabels[row.line_id] || row.line_id);
       if (row.hardware !== null && row.hardware !== undefined && row.hardware !== "") {
         metaBits.push(formatHardware(row.hardware));
       }
       if (row.kind) metaBits.push(row.kind);
+      const persistentBadge = failure.persistent
+        ? ` <span class="badge badge--persistent" title="${escapeHtml(`Persistent failure: ${failure.failureCount} failed day(s) and ${failure.trailingFailStreak} consecutive failure(s) at the latest date in this window`)}">Persistent failure (${escapeHtml(failure.failureCount)} ${failure.failureCount === 1 ? "fail" : "fails"})</span>`
+        : "";
       const conditionalBadge = row.conditional ? ` ${statusBadge("conditional")}` : "";
       const caseHtml = row.case ? `<span class="matrix-row__case">${escapeHtml(row.case)}</span>` : "";
-      return `<tr data-line-id="${escapeHtml(row.line_id || "")}" data-hardware="${escapeHtml(row.hardware === null || row.hardware === undefined ? "" : row.hardware)}" data-conditional="${row.conditional ? "true" : "false"}">
-      <th scope="row"><span class="matrix-row__suite">${escapeHtml(row.suite || DASH)}</span>${caseHtml}<span class="matrix-row__meta">${metaBits.map((bit) => escapeHtml(bit)).join(" · ")}</span>${conditionalBadge}</th>
+      return `<tr class="matrix-row${failure.persistent ? " matrix-row--persistent" : ""}" data-line-id="${escapeHtml(row.line_id || "")}" data-hardware="${escapeHtml(row.hardware === null || row.hardware === undefined ? "" : row.hardware)}" data-conditional="${row.conditional ? "true" : "false"}" data-persistent="${failure.persistent ? "true" : "false"}">
+      <th scope="row"><span class="matrix-row__suite">${escapeHtml(row.suite || DASH)}</span>${caseHtml}<span class="matrix-row__meta">${metaBits.map((bit) => escapeHtml(bit)).join(" · ")}</span>${persistentBadge}${conditionalBadge}</th>
       ${cellHtml}
     </tr>`;
     })
