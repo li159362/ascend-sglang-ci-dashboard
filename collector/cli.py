@@ -3,7 +3,8 @@
 Usage::
 
     python -m collector.cli collect nightly-ci [--site site] [--data data] \
-        [--config config/nightly_ci.yml] [--days N] [--now ISO] [--max-workers N]
+        [--config config/nightly_ci.yml] [--days N] [--now ISO] [--max-workers N] \
+        [--max-log-jobs N]
 
 ``collect nightly-ci`` resolves a GitHub token (``GITHUB_TOKEN``, ``GH_TOKEN``,
 or ``gh auth token``), loads the Nightly CI config, calls
@@ -96,6 +97,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="log download concurrency override (default: config log_max_workers)",
     )
+    nightly.add_argument(
+        "--max-log-jobs",
+        type=int,
+        default=None,
+        help=(
+            "bounded smoke/debug option: maximum selected job logs per line, "
+            "newest runs first (0 disables log fetching; default: all eligible); "
+            "lines with skipped logs are reported as degraded with a "
+            "LOG_FETCH_CAPPED warning"
+        ),
+    )
     return parser
 
 
@@ -136,6 +148,7 @@ def _run(args: argparse.Namespace) -> int:
         now,
         backfill_days=args.days,
         max_workers=args.max_workers,
+        max_log_jobs=args.max_log_jobs,
     )
     print(json.dumps(_summary_payload(summary), ensure_ascii=False))
     return 0

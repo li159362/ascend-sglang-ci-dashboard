@@ -52,6 +52,16 @@ and logs that only yield parse warnings are not treated as unparsed. Per-job
 parse findings (for example a Test Summary/TIMINGS mismatch warning) are
 attached to the job's ``parse_warnings``; they are consistency notes rather than
 fetch failures, so they neither add top-level warnings nor set ``degraded``.
+
+Bounded smoke/debug collection: ``max_log_jobs`` (CLI ``--max-log-jobs``) caps
+the number of selected job logs per line, preferring the newest runs first (see
+:func:`collector.nightly_ci.logs.select_log_jobs`); ``0`` disables log fetching.
+Cache hits count toward the cap, so repeated calls select the same jobs and
+reuse the cache. When the cap actually skips eligible jobs, the line records a
+``LOG_FETCH_CAPPED`` warning naming the cap, eligible and skipped counts, which
+sets ``degraded=True``; capped-away jobs keep their conclusions and Actions
+links, are not counted in ``missing_logs`` or ``unparsed_logs``, and keep
+unknown test fields (``None``, never ``0``).
 """
 
 from __future__ import annotations
@@ -69,7 +79,7 @@ from collector.nightly_ci import export
 from collector.nightly_ci.aggregate import build_health
 from collector.nightly_ci.config import NightlyConfig
 from collector.nightly_ci.logparse import parse_log
-from collector.nightly_ci.logs import LogStore, fetch_logs
+from collector.nightly_ci.logs import LogStore, fetch_logs, select_log_jobs
 from collector.nightly_ci.matrix import build_job_status_matrix
 from collector.nightly_ci.models import (
     LogFetchResult,
@@ -84,6 +94,7 @@ _LINE_FETCH_FAILED = "LINE_FETCH_FAILED"
 _JOB_FETCH_FAILED = "JOB_FETCH_FAILED"
 _LOG_FETCH_FAILED = "LOG_FETCH_FAILED"
 _LOG_UNPARSED = "LOG_UNPARSED"
+_LOG_FETCH_CAPPED = "LOG_FETCH_CAPPED"
 _RUN_ID_MISSING = "RUN_ID_MISSING"
 # Multi-node jobs are deliberately absent: spec 002 §8.6 allows multi-node logs
 # without a Test Summary, so an empty multi-node log is not an unparsed warning.
@@ -121,6 +132,7 @@ def collect_nightly(
     now: datetime,
     backfill_days: int | None = None,
     max_workers: int | None = None,
+    max_log_jobs: int | None = None,
 ) -> CollectSummary:
     """Collect, parse, aggregate, and export Nightly CI data for one run.
 
@@ -128,7 +140,10 @@ def collect_nightly(
     converted to UTC for timestamps). ``backfill_days`` overrides
     ``config.backfill_days`` and ``max_workers`` overrides
     ``config.log_max_workers``; both must be positive integers and are
-    validated before any network or filesystem work. The effective config
+    validated before any network or filesystem work. ``max_log_jobs`` (smoke/
+    debug bound) caps selected job logs per line and must be a non-negative
+    integer when given; see the module docstring for its warning and cache
+    semantics. The effective config
     exported to the status documents records the backfill actually applied
     (the override or config value, capped at the largest configured window), so
     published ``config.backfill_days`` matches what was fetched. See the module
@@ -154,6 +169,8 @@ def collect_nightly(
     workers = config.log_max_workers if max_workers is None else max_workers
     _require_positive_int("backfill_days", backfill)
     _require_positive_int("max_workers", workers)
+    if max_log_jobs is not None:
+        _require_non_negative_int("max_log_jobs", max_log_jobs)
 
     since_local = max(
         window_start, today_local - timedelta(days=backfill - 1)
@@ -230,7 +247,19 @@ def collect_nightly(
             line_jobs.extend(normalized)
 
         runs_by_id = {run.run_id: run for run in runs}
+        eligible_log_jobs: int | None = None
+        if max_log_jobs is not None:
+            eligible_log_jobs = len(
+                select_log_jobs(
+                    line_jobs,
+                    runs_by_id,
+                    now,
+                    config.file_level_recent_days,
+                    tz,
+                )
+            )
         log_result = LogFetchResult()
+        line_log_failed = False
         try:
             log_result = fetch_logs(
                 client,
@@ -242,8 +271,10 @@ def collect_nightly(
                 config.file_level_recent_days,
                 tz,
                 max_workers=workers,
+                max_jobs=max_log_jobs,
             )
         except Exception as exc:  # Unexpected line-level log failure.
+            line_log_failed = True
             warnings.append(
                 _warning(
                     _LOG_FETCH_FAILED,
@@ -266,6 +297,24 @@ def collect_nightly(
                     )
                 )
                 log_errors += 1
+        if (
+            not line_log_failed
+            and max_log_jobs is not None
+            and eligible_log_jobs is not None
+            and eligible_log_jobs > max_log_jobs
+        ):
+            skipped_log_jobs = eligible_log_jobs - max_log_jobs
+            warnings.append(
+                _warning(
+                    _LOG_FETCH_CAPPED,
+                    f"Log fetching was capped at {max_log_jobs} job(s) per line "
+                    f"for {line.id!r}: {skipped_log_jobs} of {eligible_log_jobs} "
+                    "eligible job logs were not fetched (--max-log-jobs); their "
+                    "test counts stay unknown",
+                    line.id,
+                    generated_at,
+                )
+            )
         logs_fetched += len(log_result.fetched)
         logs_cached += len(log_result.cached)
         parsed_logs = _parse_logs(log_result.logs)
@@ -457,4 +506,10 @@ def _require_aware(name: str, value: datetime) -> datetime:
 def _require_positive_int(name: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ValueError(f"{name} must be a positive integer; got {value!r}")
+    return value
+
+
+def _require_non_negative_int(name: str, value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer; got {value!r}")
     return value

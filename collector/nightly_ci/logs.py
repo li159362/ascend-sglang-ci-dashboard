@@ -11,6 +11,12 @@ atomically as exact UTF-8 text. :func:`fetch_logs` downloads cache misses
 through a bounded :class:`~concurrent.futures.ThreadPoolExecutor`, catches
 per-job exceptions into ``LogFetchResult.errors`` so other jobs continue, and
 returns ``logs``/``errors``/``fetched``/``cached`` in the input job order.
+
+:func:`select_log_jobs` also supports a bounded selection via ``max_jobs``: it
+keeps only that many eligible jobs, preferring the newest runs first. This backs
+the collector's ``--max-log-jobs`` smoke/debug option so a real fetch can be
+bounded to a handful of logs without fabricating data; jobs beyond the cap are
+simply absent from the result (never errors, never zero counts).
 """
 
 from __future__ import annotations
@@ -118,19 +124,25 @@ def fetch_logs(
     recent_days: int,
     tz: ZoneInfo,
     max_workers: int = 3,
+    max_jobs: int | None = None,
 ) -> LogFetchResult:
     """Select, fetch, and cache logs for ``jobs``.
 
     Jobs are selected with :func:`should_fetch_log`; jobs without a job id or
     whose run is missing from ``runs_by_id`` are skipped. Selected jobs are
-    deduplicated by job id. Cached logs are read from ``store`` and only cache
-    misses are downloaded through ``client.download_job_log(line.repo, job_id)``
-    and cached. A per-job exception (cache read, download, or cache write) is
-    recorded in ``errors[job_id]`` and does not stop the other jobs. ``logs``,
-    ``errors``, ``fetched``, and ``cached`` follow the input job order, so the
-    result is deterministic even when downloads finish out of order.
+    deduplicated by job id. When ``max_jobs`` is not ``None``, selection is
+    bounded by :func:`select_log_jobs` (newest runs first); unselected jobs are
+    absent from every result field and are not errors. Cached logs are read from
+    ``store`` and only cache misses are downloaded through
+    ``client.download_job_log(line.repo, job_id)`` and cached. A per-job
+    exception (cache read, download, or cache write) is recorded in
+    ``errors[job_id]`` and does not stop the other jobs. ``logs``, ``errors``,
+    ``fetched``, and ``cached`` follow the input job order, so the result is
+    deterministic even when downloads finish out of order.
     """
-    selected = _select_jobs(jobs, runs_by_id, now, recent_days, tz)
+    selected = select_log_jobs(
+        jobs, runs_by_id, now, recent_days, tz, max_jobs=max_jobs
+    )
     if not selected:
         return LogFetchResult()
 
@@ -164,15 +176,34 @@ def fetch_logs(
     return LogFetchResult(logs=logs, errors=errors, fetched=fetched, cached=cached)
 
 
-def _select_jobs(
+def select_log_jobs(
     jobs: Sequence[NormalizedJob],
     runs_by_id: Mapping[int, RunMeta],
     now: datetime,
     recent_days: int,
     tz: ZoneInfo,
+    max_jobs: int | None = None,
 ) -> list[int]:
-    """Return selected job ids in input order, deduplicated and skippable-free."""
+    """Return selected job ids in input order, deduplicated and skippable-free.
+
+    A job is selected when :func:`should_fetch_log` accepts it and its run is
+    present in ``runs_by_id``. When ``max_jobs`` is not ``None``, only the
+    ``max_jobs`` eligible jobs belonging to the newest runs are kept: runs are
+    ranked by ``created_at`` (falling back to ``run_started_at``), ties and
+    missing timestamps keep input order, and the kept ids are returned in input
+    order. ``max_jobs=0`` selects nothing. ``max_jobs`` must be a non-negative
+    integer; booleans and other types are rejected.
+    """
+    if max_jobs is not None and (
+        isinstance(max_jobs, bool)
+        or not isinstance(max_jobs, int)
+        or max_jobs < 0
+    ):
+        raise ValueError(
+            f"max_jobs must be a non-negative integer; got {max_jobs!r}"
+        )
     selected: list[int] = []
+    selected_jobs: dict[int, NormalizedJob] = {}
     seen: set[int] = set()
     for job in jobs:
         if job.job_id is None or job.job_id in seen:
@@ -181,7 +212,23 @@ def _select_jobs(
         run = runs_by_id.get(job.run_id)
         if run is not None and should_fetch_log(job, run, now, recent_days, tz):
             selected.append(job.job_id)
-    return selected
+            selected_jobs[job.job_id] = job
+    if max_jobs is None or len(selected) <= max_jobs:
+        return selected
+
+    positions = {job_id: index for index, job_id in enumerate(selected)}
+
+    def priority(job_id: int) -> tuple[bool, float, int]:
+        run = runs_by_id.get(selected_jobs[job_id].run_id)
+        timestamp = None if run is None else (run.created_at or run.run_started_at)
+        return (
+            timestamp is None,
+            -timestamp.timestamp() if timestamp is not None else 0.0,
+            positions[job_id],
+        )
+
+    chosen = sorted(selected, key=priority)[:max_jobs]
+    return sorted(chosen, key=positions.__getitem__)
 
 
 def _run_local_date(run: RunMeta, tz: ZoneInfo) -> date | None:

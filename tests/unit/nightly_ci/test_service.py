@@ -1439,6 +1439,132 @@ def test_unexpected_log_fetcher_failure_keeps_jobs_and_warns(
     assert all(job["tests_passed"] is None for job in detail["jobs"])
 
 
+# --- bounded log fetching (smoke/debug option) ------------------------------
+
+
+def test_max_log_jobs_caps_each_line_and_publishes_a_capped_warning(
+    config: NightlyConfig, tmp_path: Path
+) -> None:
+    client = make_client()
+
+    summary, site, data = run_collect(client, config, tmp_path, max_log_jobs=2)
+
+    assert summary.runs == 2
+    assert summary.jobs == 11
+    assert summary.logs_fetched == 2
+    assert summary.logs_cached == 0
+    assert summary.log_errors == 0
+    assert summary.degraded is True
+    assert [warning["code"] for warning in summary.warnings] == ["LOG_FETCH_CAPPED"]
+    warning = summary.warnings[0]
+    assert warning["source"] == "npu_nightly"
+    assert warning["at"] == NOW_ISO
+    assert "capped at 2 job(s) per line" in warning["message"]
+    assert "2 of 4 eligible job logs" in warning["message"]
+    # The newest run's eligible jobs win: the failed and successful test jobs.
+    assert client.downloads == [NPU_FAILED_JOB_ID, NPU_SUCCESS_JOB_ID]
+
+    status = status_for(site, 7)
+    assert status["degraded"] is True
+    assert status["warnings"] == [warning]
+    assert status["jobs_detail_coverage"] == {
+        "with_jobs": 2,
+        "completed": 2,
+        "failed_fetches": 0,
+        "missing_logs": 0,
+        "unparsed_logs": 0,
+        "logs_fetched": 2,
+        "logs_cached": 0,
+        "jobs_total": 11,
+    }
+    detail = jobs_by_id(run_detail_for(site, NPU_RUN_ID))
+    failed = detail[NPU_FAILED_JOB_ID]
+    assert failed["tests_passed"] == 9
+    assert failed["tests_total"] == 10
+    assert failed["failed_files"] == [
+        {"file": FAILED_TEST_FILE, "exit_code": 137, "timeout_seconds": None}
+    ]
+    assert detail[NPU_SUCCESS_JOB_ID]["tests_passed"] == 30
+    # Jobs beyond the cap are not warnings, not errors, and never become zero.
+    for job_id in (NPU_MULTI_NODE_JOB_ID, NPU_ACCURACY_EVEN_JOB_ID):
+        capped = detail[job_id]
+        assert capped["tests_passed"] is None
+        assert capped["tests_total"] is None
+        assert capped["failed_files"] == []
+        assert capped["log_available"] is False
+    assert "LOG_UNPARSED" not in json.dumps(status["warnings"])
+    daily = daily_for(status, "2026-12-23")["workflows"]["npu_nightly"]
+    assert daily["tests_passed"] == 39
+    assert daily["tests_total"] == 40
+    assert daily["tests_known_jobs"] == 2
+    assert daily["tests_unknown_jobs"] == 3
+
+    # The same cap selection is reused from cache on a second call; cache hits
+    # count toward the cap and the capped warning remains (the snapshot is still
+    # partial).
+    second = collect_nightly(client, config, site, data, NOW, max_log_jobs=2)
+    assert second.logs_fetched == 0
+    assert second.logs_cached == 2
+    assert second.log_errors == 0
+    assert second.degraded is True
+    assert [warning["code"] for warning in second.warnings] == ["LOG_FETCH_CAPPED"]
+    assert client.downloads == [NPU_FAILED_JOB_ID, NPU_SUCCESS_JOB_ID]
+    status2 = status_for(site, 7)
+    assert status2["jobs_detail_coverage"]["logs_fetched"] == 0
+    assert status2["jobs_detail_coverage"]["logs_cached"] == 2
+
+
+def test_max_log_jobs_zero_skips_all_logs_and_keeps_job_conclusions(
+    config: NightlyConfig, tmp_path: Path
+) -> None:
+    client = make_client()
+
+    summary, site, _ = run_collect(client, config, tmp_path, max_log_jobs=0)
+
+    assert client.downloads == []
+    assert summary.logs_fetched == 0
+    assert summary.logs_cached == 0
+    assert summary.log_errors == 0
+    assert summary.degraded is True
+    assert [warning["code"] for warning in summary.warnings] == ["LOG_FETCH_CAPPED"]
+    warning = summary.warnings[0]
+    assert "capped at 0 job(s) per line" in warning["message"]
+    assert "4 of 4 eligible job logs" in warning["message"]
+    assert warning["source"] == "npu_nightly"
+
+    status = status_for(site, 7)
+    assert status["degraded"] is True
+    assert status["jobs_detail_coverage"] == {
+        "with_jobs": 2,
+        "completed": 2,
+        "failed_fetches": 0,
+        "missing_logs": 0,
+        "unparsed_logs": 0,
+        "logs_fetched": 0,
+        "logs_cached": 0,
+        "jobs_total": 11,
+    }
+    detail = jobs_by_id(run_detail_for(site, NPU_RUN_ID))
+    assert detail[NPU_FAILED_JOB_ID]["conclusion"] == "failure"
+    assert detail[NPU_FAILED_JOB_ID]["html_url"] is not None
+    assert all(job["tests_passed"] is None for job in detail.values())
+    assert all(job["tests_total"] is None for job in detail.values())
+    assert "LOG_UNPARSED" not in json.dumps(status["warnings"])
+
+
+def test_max_log_jobs_at_or_above_eligible_count_is_not_degraded(
+    config: NightlyConfig, tmp_path: Path
+) -> None:
+    client = make_client()
+
+    summary, site, _ = run_collect(client, config, tmp_path, max_log_jobs=4)
+
+    assert summary.logs_fetched == 4
+    assert summary.degraded is False
+    assert summary.warnings == []
+    assert status_for(site, 7)["degraded"] is False
+
+
 # --- overrides and validation ------------------------------------------------
 
 
@@ -1470,6 +1596,7 @@ def test_overrides_control_backfill_since_and_log_workers(
         recent_days: int,
         tz: Any,
         max_workers: int = 3,
+        max_jobs: int | None = None,
     ) -> Any:
         captured.append(
             {
@@ -1478,6 +1605,7 @@ def test_overrides_control_backfill_since_and_log_workers(
                 "tz": tz,
                 "now": now,
                 "max_workers": max_workers,
+                "max_jobs": max_jobs,
             }
         )
         return real_fetch_logs(
@@ -1490,6 +1618,7 @@ def test_overrides_control_backfill_since_and_log_workers(
             recent_days,
             tz,
             max_workers=max_workers,
+            max_jobs=max_jobs,
         )
 
     monkeypatch.setattr(service, "fetch_logs", spy)
@@ -1502,6 +1631,7 @@ def test_overrides_control_backfill_since_and_log_workers(
     assert summary.warnings == []
     assert len(captured) == len(EXPECTED_LINES)
     assert {call["max_workers"] for call in captured} == {config.log_max_workers}
+    assert {call["max_jobs"] for call in captured} == {None}
     assert {call["recent_days"] for call in captured} == {
         config.file_level_recent_days
     }
@@ -1563,6 +1693,9 @@ def test_overrides_control_backfill_since_and_log_workers(
         ({"max_workers": 0}, "max_workers"),
         ({"max_workers": -3}, "max_workers"),
         ({"max_workers": False}, "max_workers"),
+        ({"max_log_jobs": -1}, "max_log_jobs"),
+        ({"max_log_jobs": True}, "max_log_jobs"),
+        ({"max_log_jobs": False}, "max_log_jobs"),
     ],
 )
 def test_invalid_overrides_are_rejected_before_any_fetch(

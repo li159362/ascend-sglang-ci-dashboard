@@ -101,6 +101,7 @@ def patch_collect_run(
         now: Any,
         backfill_days: int | None = None,
         max_workers: int | None = None,
+        max_log_jobs: int | None = None,
     ) -> CollectSummary:
         calls.update(
             client=client,
@@ -110,6 +111,7 @@ def patch_collect_run(
             now=now,
             backfill_days=backfill_days,
             max_workers=max_workers,
+            max_log_jobs=max_log_jobs,
         )
         return summary
 
@@ -132,6 +134,7 @@ def test_build_parser_nightly_ci_defaults() -> None:
     assert args.days is None
     assert args.now is None
     assert args.max_workers is None
+    assert args.max_log_jobs is None
 
 
 def test_build_parser_nightly_ci_overrides() -> None:
@@ -151,6 +154,8 @@ def test_build_parser_nightly_ci_overrides() -> None:
             "2026-12-24T12:00:00Z",
             "--max-workers",
             "5",
+            "--max-log-jobs",
+            "6",
         ]
     )
 
@@ -162,6 +167,8 @@ def test_build_parser_nightly_ci_overrides() -> None:
     assert isinstance(args.days, int)
     assert args.max_workers == 5
     assert isinstance(args.max_workers, int)
+    assert args.max_log_jobs == 6
+    assert isinstance(args.max_log_jobs, int)
 
 
 # --- success path ------------------------------------------------------------
@@ -196,6 +203,8 @@ def test_main_collects_and_prints_summary_with_overrides(
             "2026-12-24T12:00:00Z",
             "--max-workers",
             "5",
+            "--max-log-jobs",
+            "6",
         ]
     )
 
@@ -213,6 +222,7 @@ def test_main_collects_and_prints_summary_with_overrides(
     assert calls["now"].utcoffset() == timedelta(0)
     assert calls["backfill_days"] == 2
     assert calls["max_workers"] == 5
+    assert calls["max_log_jobs"] == 6
 
 
 def test_main_defaults_use_site_data_config_and_current_utc_time(
@@ -235,6 +245,7 @@ def test_main_defaults_use_site_data_config_and_current_utc_time(
     assert calls["data_dir"] == Path("data")
     assert calls["backfill_days"] is None
     assert calls["max_workers"] is None
+    assert calls["max_log_jobs"] is None
     now = calls["now"]
     assert isinstance(now, datetime)
     assert now.tzinfo == UTC
@@ -509,6 +520,14 @@ def test_python_m_collector_cli_help_works() -> None:
     )
 
     assert sub_result.returncode == 0, sub_result.stderr
-    for flag in ("--site", "--data", "--config", "--days", "--now", "--max-workers"):
+    for flag in (
+        "--site",
+        "--data",
+        "--config",
+        "--days",
+        "--now",
+        "--max-workers",
+        "--max-log-jobs",
+    ):
         assert flag in sub_result.stdout
     assert sub_result.stderr == ""

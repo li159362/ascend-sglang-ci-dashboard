@@ -10,8 +10,13 @@ import pytest
 from collector.common.github import GitHubApiError
 from collector.common.timeutil import SHANGHAI, parse_utc
 from collector.nightly_ci.config import LineConfig, SlotConfig
-from collector.nightly_ci.logs import LogStore, fetch_logs, should_fetch_log
-from collector.nightly_ci.models import NormalizedJob, RunMeta
+from collector.nightly_ci.logs import (
+    LogStore,
+    fetch_logs,
+    select_log_jobs,
+    should_fetch_log,
+)
+from collector.nightly_ci.models import LogFetchResult, NormalizedJob, RunMeta
 
 # 2026-12-24 20:00 in Asia/Shanghai; the recent 7 local dates are 12-18..12-24.
 NOW = parse_utc("2026-12-24T12:00:00Z")
@@ -148,6 +153,39 @@ def test_job_without_job_id_is_not_fetched() -> None:
     assert is_selected(make_job(None), recent_run()) is False
 
 
+# --- bounded selection ---
+
+
+def test_select_log_jobs_caps_to_newest_runs_and_returns_input_order() -> None:
+    runs = {100: recent_run(100, days_ago=2), 200: recent_run(200, days_ago=1)}
+    jobs = [
+        make_job(1, run_id=100),
+        make_job(2, run_id=200),
+        make_job(3, run_id=100, kind="gate"),
+        make_job(4, run_id=200),
+        make_job(5, run_id=100),
+        make_job(6, run_id=200, kind="perf"),
+    ]
+
+    assert select_log_jobs(jobs, runs, NOW, RECENT_DAYS, TZ) == [1, 2, 4, 5, 6]
+    # The newest run's eligible jobs win first; the kept ids stay in input order.
+    assert select_log_jobs(jobs, runs, NOW, RECENT_DAYS, TZ, max_jobs=2) == [2, 4]
+    assert select_log_jobs(jobs, runs, NOW, RECENT_DAYS, TZ, max_jobs=3) == [2, 4, 6]
+    assert select_log_jobs(jobs, runs, NOW, RECENT_DAYS, TZ, max_jobs=4) == [1, 2, 4, 6]
+    assert select_log_jobs(jobs, runs, NOW, RECENT_DAYS, TZ, max_jobs=0) == []
+    # A cap at or above the eligible count changes nothing.
+    assert select_log_jobs(jobs, runs, NOW, RECENT_DAYS, TZ, max_jobs=5) == [1, 2, 4, 5, 6]
+
+
+@pytest.mark.parametrize("bad", [-1, True, False, 1.5, "2"])
+def test_select_log_jobs_rejects_invalid_max_jobs(bad: object) -> None:
+    jobs = [make_job(1)]
+    runs = {100: recent_run()}
+
+    with pytest.raises(ValueError, match="max_jobs"):
+        select_log_jobs(jobs, runs, NOW, RECENT_DAYS, TZ, max_jobs=bad)  # type: ignore[arg-type]
+
+
 # --- cache store ---
 
 
@@ -168,6 +206,89 @@ def test_log_store_round_trips_exact_text_and_reports_missing(tmp_path: Path) ->
 
 
 # --- fetching ---
+
+
+def test_fetch_logs_max_jobs_downloads_newest_runs_and_reuses_cache_within_cap(
+    tmp_path: Path,
+) -> None:
+    store = LogStore(tmp_path / "logs")
+    line = make_line()
+    runs = {100: recent_run(100, days_ago=2), 200: recent_run(200, days_ago=1)}
+    jobs = [
+        make_job(1, run_id=100),
+        make_job(2, run_id=200),
+        make_job(3, run_id=100),
+        make_job(4, run_id=200),
+    ]
+    client = FakeLogClient()
+
+    first = fetch_logs(
+        client,
+        line,
+        jobs,
+        runs,
+        store,
+        NOW,
+        RECENT_DAYS,
+        TZ,
+        max_workers=1,
+        max_jobs=2,
+    )
+
+    assert client.calls == [(REPO, 2), (REPO, 4)]
+    assert first.logs == {2: "log 2", 4: "log 4"}
+    assert first.fetched == [2, 4]
+    assert first.cached == []
+    assert first.errors == {}
+    assert store.read(1) is None
+    assert store.read(3) is None
+
+    # Cache hits count toward the cap, so the same two jobs are selected and no
+    # additional uncached jobs are downloaded on the second call.
+    second = fetch_logs(
+        client,
+        line,
+        jobs,
+        runs,
+        store,
+        NOW,
+        RECENT_DAYS,
+        TZ,
+        max_workers=1,
+        max_jobs=2,
+    )
+
+    assert client.calls == [(REPO, 2), (REPO, 4)]
+    assert second.logs == {2: "log 2", 4: "log 4"}
+    assert second.fetched == []
+    assert second.cached == [2, 4]
+    assert second.errors == {}
+
+
+def test_fetch_logs_max_jobs_zero_selects_nothing(tmp_path: Path) -> None:
+    store = LogStore(tmp_path / "logs")
+    line = make_line()
+    runs = {100: recent_run()}
+    jobs = [make_job(1), make_job(2)]
+    client = FakeLogClient()
+
+    result = fetch_logs(
+        client,
+        line,
+        jobs,
+        runs,
+        store,
+        NOW,
+        RECENT_DAYS,
+        TZ,
+        max_workers=1,
+        max_jobs=0,
+    )
+
+    assert client.calls == []
+    assert result == LogFetchResult()
+    assert store.read(1) is None
+    assert store.read(2) is None
 
 
 def test_fetch_logs_downloads_only_selected_jobs_and_caches_them(tmp_path: Path) -> None:
