@@ -604,8 +604,9 @@ bucket: "month"
 - **headline**：`headline_metric = "enabled"`，`headline_unit = "files"`；公式 `NPU 可比 enabled / NVIDIA 可比 enabled`；**页面只展示 enabled 口径**，不展示 registered 主指标（registered 可在 JSON 保留供审计，页面不显示）。
 - **特殊项**：`multimodal_gen_included = true` 且单列；`full-*` 计入并标 `manual`；空 suite 多机测试单列 `unknown`，暂不进 headline/gap；`workflow_matrix_parsing = false`（v1 不解析 workflow matrix）。
 - **规则状态**：`rules.excluded.status = "pending"`（NQ-18 待业务，`npu_excluded = null`、`npu_gap = null`）；`rules.tiers.status = "pending"`（CUDA 命名规则已确认，NPU 映射待业务 NQ-19；输出 `tiers.cuda` 可用，`tiers.npu` 为 pending/unknown，`tiers.npu_status = "pending"`）；`source_config` 记上述 flags、`parser`、source commit、consistency。
-- **历史/趋势（NQ-17 选 D）**：回填 30/90 天并展示 `Coverage Trends (Last 30 Days)` / detail by day / Recently Added Tests；历史文件建议 `api/coverage/trends-days-30.json`、`api/coverage/trends-days-90.json`、`api/coverage/recently-added.json`；历史不足/失败时对应模块显示 pending/degraded，不伪造。
+- **历史/趋势（NQ-17 选 D）**：回填 30/90 天并展示 `Coverage Trends (Last 30 Days)` / detail by day / Recently Added Tests；历史文件 `api/coverage/trends-days-30.json`、`api/coverage/trends-days-90.json`、`api/coverage/recently-added.json`；`recently-added.json` 实际为带 `changes` 数组的 envelope（非 §2.5 的裸数组），页面按 envelope 消费；历史不足/失败时对应模块显示 pending/degraded，不伪造。
 - 采集器与页面必须能处理：`excluded`/`tiers` 仍 pending 的状态（显示空态/说明，不显示 0 误导；headline 可展示但注明 excluded 未扣）。
+- 框架 v1 实现：collector 位于 `collector/coverage/`，输出 `overview.json`、`trends-days-30/90.json`、`recently-added.json`；页面 `coverage.html/js/css`；CLI `collect coverage`。
 
 ### 8.2 NPU PRs（`api/npu-prs/`）
 
