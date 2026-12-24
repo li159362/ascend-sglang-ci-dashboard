@@ -1,0 +1,79 @@
+# Nightly CI line configuration.
+# Cron expressions are evaluated in each slot's timezone (UTC here).
+# `grace_minutes` is the default slot grace; a slot may override it.
+
+timezone: Asia/Shanghai
+grace_minutes: 240
+windows: [7, 14]
+backfill_days: 14
+file_level_recent_days: 7
+log_max_workers: 3
+
+lines:
+  - id: npu_nightly
+    label: Nightly Test (NPU)
+    vendor: npu
+    kind: test
+    repo: sgl-project/sglang
+    workflow_file: nightly-test-npu.yml
+    expected_slots:
+      - cron: "0 16 * * *"
+        tz: UTC
+    conditional_jobs:
+      - multi-node-poc-accuracy-odd-day
+      - multi-node-poc-accuracy-even-day
+
+  - id: npu_nightly_pr
+    label: Nightly PR Test (NPU)
+    vendor: npu
+    kind: test
+    repo: sgl-project/sglang
+    workflow_file: nightly-pr-test-npu.yml
+    expected_slots:
+      - cron: "0 8,20 * * *"
+        tz: UTC
+    conditional_jobs: []
+
+  - id: npu_image
+    label: Release Docker Images Nightly (NPU)
+    vendor: npu
+    kind: image_build
+    repo: sgl-project/sglang
+    workflow_file: release-docker-npu-nightly.yml
+    expected_slots:
+      - cron: "0 14 * * *"
+        tz: UTC
+    conditional_jobs: []
+
+  - id: nv_pr
+    label: PR Test Base
+    vendor: nvidia
+    kind: test
+    repo: sgl-project/sglang
+    workflow_file: pr-test.yml
+    expected_slots:
+      - cron: "0 11,23 * * *"
+        tz: UTC
+    conditional_jobs: []
+
+  - id: nv_nightly
+    label: Nightly Test (Nvidia)
+    vendor: nvidia
+    kind: test
+    repo: sgl-project/sglang
+    workflow_file: nightly-test-nvidia.yml
+    expected_slots:
+      - cron: "0 14 */2 * *"
+        tz: UTC
+    conditional_jobs: []
+
+  - id: nv_weekly
+    label: Weekly Test (Nvidia)
+    vendor: nvidia
+    kind: test
+    repo: sgl-project/sglang
+    workflow_file: weekly-test-nvidia.yml
+    expected_slots:
+      - cron: "0 0 * * 0"
+        tz: UTC
+    conditional_jobs: []
