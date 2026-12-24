@@ -32,10 +32,10 @@
 
 | ID | 优先级 | 需求 |
 |---|---|---|
-| FR-PLAT-01 | Must | 4 个页面共用顶栏导航：Coverage / Nightly CI / Day-0 / NPU PRs；当前页高亮；可回到站点首页（或首个页面）。 |
-| FR-PLAT-02 | Must | 每页显示 `generated_at` 对应的「Updated X ago」与绝对时间；显示数据快照说明（静态快照，非实时）。 |
-| FR-PLAT-03 | Must | 按 Q-E6 确认的时区显示时间；若确认支持切换（Local/Beijing/UTC），切换后本页所有时间同步更新且不重新请求数据。 |
-| FR-PLAT-04 | Must | 采集降级/部分缺失时：页面顶部显示提示条（可展开 warnings）；已有数据仍展示；不得整页失败。 |
+| FR-PLAT-01 | Must | 共用 AMD 同款顶栏导航（2026-12-24 起）：Summary / Coverage / Benchmarks / Nightly CI / Day-0 / Docker Images / Runner Health / NPU PRs（尚未实现的页面 disabled + Coming soon）；当前页高亮；可回到站点首页（或首个页面）；右侧 GitHub 下拉链接由快照动态填充。 |
+| FR-PLAT-02 | Must | 每页显示 `generated_at` 对应的 `Last Updated` 绝对时间（Asia/Shanghai）并将「Updated X ago」放在 hover title；显示数据快照说明（静态快照，非实时）。 |
+| FR-PLAT-03 | Must | 当前固定按 Asia/Shanghai 展示日期与时间，并显示固定时区徽章；时区切换（Local/Beijing/UTC）仍后置。 |
+| FR-PLAT-04 | Must | 采集降级/部分缺失时：页面顶部显示一个可展开的 Bootstrap `alert-warning`（warnings 明细）；已有数据仍展示；不得整页失败。 |
 | FR-PLAT-05 | Must | 规则未配置的模块显示「规则待业务确认，暂不计算」空状态（附问题编号/说明），不显示 0/猜测值。 |
 | FR-PLAT-06 | Must | 数据文件加载失败/404 时显示明确错误信息与刷新建议；不出现浏览器空白/未捕获异常。 |
 | FR-PLAT-07 | Must | 缺失值统一显示 `—` 并可通过提示获知原因（未采集/未解析/未接入/规则未定）。 |

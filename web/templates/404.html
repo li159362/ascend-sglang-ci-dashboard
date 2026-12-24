@@ -1,10 +1,16 @@
 {% extends "base.html" %}
 
 {% block content %}
-<section class="not-found" aria-labelledby="not-found-title">
-  <p class="eyebrow">404</p>
-  <h1 id="not-found-title">Page not found</h1>
-  <p class="not-found__text">The page you requested does not exist in this static snapshot. Check the address or return to the dashboard.</p>
-  <p><a class="button button--primary" href="{{ pages[0].href }}">Go to {{ pages[0].label }}</a></p>
-</section>
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <div class="card" id="not-found">
+      <div class="card-body text-center py-5">
+        <div class="display-6 mb-2"><i class="bi bi-compass"></i> Page not found</div>
+        <p class="text-muted mb-4">The page you requested does not exist in this static snapshot. Only the Nightly CI page is published here.</p>
+        <a class="btn btn-primary" href="{{ base_path }}/nightly-ci/"><i class="bi bi-moon-stars"></i> Open Nightly CI</a>
+        <a class="btn btn-outline-secondary" href="{{ base_path }}/"><i class="bi bi-house"></i> Dashboard home</a>
+      </div>
+    </div>
+  </div>
+</div>
 {% endblock %}

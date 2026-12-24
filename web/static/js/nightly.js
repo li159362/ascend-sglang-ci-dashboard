@@ -1,50 +1,68 @@
-/* Nightly CI page controller (Task 14).
+/* Nightly CI page controller.
  *
  * Reads window.APP_CONFIG (injected by base.html), fetches the published
  * static snapshot from `/api/nightly-ci/status-days-<days>.json`, renders the
- * modules through the pure helpers in nightly-render.js, and loads
+ * AMD-style modules through the pure helpers in nightly-render.js, and loads
  * `/api/nightly-ci/runs/<run_id>.json` on demand.
  *
  * State handled here:
- *   - 7d/14d window switch (all modules re-render from the selected file);
- *   - line selector, hardware filter, and only-failed toggle (filters apply to
- *     the job table and the matrix; the matrix is scoped to the selected line);
- *   - auto-selection of the latest valid scheduled run for the selected line;
+ *   - 7d/14d window switch and refresh (all modules re-render from the
+ *     selected snapshot file);
+ *   - line filter (All NPU lines + 3 lines) shared by the Daily Run Overview,
+ *     the trend and the Job Status Matrix (matrix buttons are synced);
+ *   - run selection: row click, run select, and auto-selection of the first
+ *     run row (newest date, line order) for the active line filter;
+ *   - Hardware and Only failed filters, shared by Test Results and the matrix
+ *     ("Show passing jobs" is the inverse of Only failed);
+ *   - Pass Rate / Duration trend toggle and Hide trend (localStorage);
  *   - loading, error (including a missing run detail file), empty, degraded /
  *     warning, and static-snapshot states;
- *   - local Chart.js pass-rate trend for test lines only (image build
- *     excluded).
+ *   - local Chart.js trend for test lines only (image build excluded).
  *
  * No external scripts or network calls: only same-origin static assets and
  * JSON under the configured base path. Snapshot and run JSON are fetched with
- * cache: "no-store" so window switches and Retry read the latest published files.
+ * cache: "no-store" so window switches, refresh and Retry read the latest
+ * published files.
  */
 
 import {
   applyFilters,
   escapeHtml,
-  formatConclusion,
   formatDateTime,
-  lineRuns,
-  pickLatestValidRun,
-  renderBanner,
-  renderDailyOverview,
-  renderExplanationLines,
-  renderLineChips,
-  renderMatrix,
-  renderOverviewKpis,
-  renderRunJobs,
-  renderRunSummary,
-  renderWarningStrip,
+  formatDuration,
+  githubMenuLinks,
+  hasAnyRuns,
+  jobFiltersNote,
+  jobsBadge,
+  lineOrder,
+  lineSelectOptions,
+  medianDurations,
+  passRateColor,
+  pickDefaultRun,
+  renderDailyOverviewRows,
+  renderErrorAlert,
+  renderJobRows,
+  renderMatrixHead,
+  renderMatrixRows,
+  renderMatrixSlotCoverage,
+  renderRunKpis,
+  renderRunMeta,
+  renderWarnings,
+  runSelectOptions,
+  runsForSelection,
   safeUrl,
-  trendColor,
+  shortLineLabel,
+  slowFactor,
+  trendColorFor,
   trendSeries,
+  workflowActionLinks,
 } from "./nightly-render.js";
 
 const config = (typeof window !== "undefined" && window.APP_CONFIG) || {};
 const WINDOW_OPTIONS = normalizeWindowOptions(config.window_options);
 const DEFAULT_WINDOW = pickDefaultWindow(config.default_window_days, WINDOW_OPTIONS);
 const DISPLAY_TIMEZONE = "Asia/Shanghai";
+const TREND_HIDDEN_KEY = "nightly_trend_hidden";
 
 const state = {
   days: DEFAULT_WINDOW,
@@ -55,6 +73,10 @@ const state = {
   onlyFailed: false,
   runDetail: null,
   runError: "",
+  loadingRunId: "",
+  trendMetric: "pass_rate",
+  trendHidden: false,
+  medians: {},
   statusRequest: 0,
   runRequest: 0,
 };
@@ -91,166 +113,354 @@ function setHtml(id, html) {
   return node;
 }
 
-function setBanner(kind, title, message, extraHtml) {
-  const node = el("page-state");
-  if (!node) return;
-  node.hidden = false;
-  node.className = "page-state";
-  node.innerHTML = renderBanner(kind, title, message, extraHtml || "");
+function errorMessage(error) {
+  return error && error.message ? error.message : "request failed";
 }
 
-function hideBanner() {
-  const node = el("page-state");
-  if (!node) return;
-  node.hidden = true;
-  node.innerHTML = "";
-  node.className = "page-state";
+/* --- status lookup ---------------------------------------------------------- */
+
+function workflowsOf(doc) {
+  return doc && doc.workflows && typeof doc.workflows === "object" ? doc.workflows : {};
 }
+
+function summaryOf(doc) {
+  return doc && doc.health && doc.health.summary && typeof doc.health.summary === "object"
+    ? doc.health.summary
+    : {};
+}
+
+function lineLabelFor(lineId) {
+  const doc = state.status;
+  if (!doc) return lineId || "";
+  const workflow = workflowsOf(doc)[lineId] || {};
+  const summary = summaryOf(doc)[lineId] || {};
+  return workflow.label || summary.label || lineId || "";
+}
+
+function isBuildLine(lineId) {
+  const doc = state.status;
+  if (!doc || !lineId) return false;
+  const workflow = workflowsOf(doc)[lineId] || {};
+  const summary = summaryOf(doc)[lineId] || {};
+  return (workflow.kind || summary.kind || "") === "image_build";
+}
+
+function lineLabelsMap(doc) {
+  const labels = {};
+  const workflows = workflowsOf(doc);
+  const summary = summaryOf(doc);
+  for (const lineId of lineOrder(doc)) {
+    labels[lineId] = (workflows[lineId] && workflows[lineId].label) || (summary[lineId] && summary[lineId].label) || lineId;
+  }
+  return labels;
+}
+
+function repoOf(doc) {
+  const raw = doc && doc.source && typeof doc.source.repo === "string" ? doc.source.repo.trim() : "";
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(raw) ? raw : "";
+}
+
+function selectedRun() {
+  if (!state.status || !state.selectedRunId) return null;
+  const runs = runsForSelection(state.status, "");
+  return runs.find((run) => String(run.run_id) === String(state.selectedRunId)) || null;
+}
+
+function blockForRun(run) {
+  if (!state.status || !run) return null;
+  const daily =
+    state.status.health && Array.isArray(state.status.health.daily)
+      ? state.status.health.daily
+      : [];
+  const entry = daily.find((item) => item && item.date === run.date);
+  return entry && entry.workflows && entry.workflows[run.lineId]
+    ? entry.workflows[run.lineId]
+    : null;
+}
+
+function runNumber(run) {
+  if (!run) return "";
+  const number = Number(run.run_number);
+  if (Number.isFinite(number) && number > 0) return String(number);
+  return run.run_id === null || run.run_id === undefined ? "" : String(run.run_id);
+}
+
+/* --- header and controls ---------------------------------------------------- */
 
 function syncWindowButtons(days) {
-  const buttons = document.querySelectorAll("#window-switch [data-window-days]");
-  for (const button of buttons) {
+  for (const button of document.querySelectorAll("#window-switch [data-window-days]")) {
     const active = Number(button.getAttribute("data-window-days")) === days;
-    button.classList.toggle("is-active", active);
+    button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", active ? "true" : "false");
   }
 }
 
-function updateWindowRange(doc) {
-  const node = el("window-range");
-  if (!node) return;
-  const daily = doc && doc.health && Array.isArray(doc.health.daily) ? doc.health.daily : [];
-  if (daily.length === 0) {
-    node.hidden = true;
-    node.textContent = "";
-    return;
+function syncTrendMetricButtons() {
+  for (const button of document.querySelectorAll("#trend-metric [data-metric]")) {
+    const active = button.getAttribute("data-metric") === state.trendMetric;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
   }
-  const timezone = doc.timezone || DISPLAY_TIMEZONE;
-  const first = daily[0] && daily[0].date ? daily[0].date : "";
-  const last = daily[daily.length - 1] && daily[daily.length - 1].date ? daily[daily.length - 1].date : "";
-  const generated = formatDateTime(doc.generated_at || "", timezone);
-  node.hidden = false;
-  node.textContent = `Window: ${daily.length} day${daily.length === 1 ? "" : "s"} · ${first} to ${last} (${timezone}) · Snapshot generated ${generated} (${timezone})`;
-}
-
-function lineOptionLabel(lineId, workflows, summary) {
-  const workflow = workflows[lineId] || {};
-  const info = summary[lineId] || {};
-  const label = workflow.label || info.label || lineId;
-  const kind = workflow.kind || info.kind || "";
-  return label + (kind === "image_build" ? " · Image build" : "");
-}
-
-function currentLineLabel() {
-  const doc = state.status;
-  if (!doc) return "";
-  const workflows = doc.workflows && typeof doc.workflows === "object" ? doc.workflows : {};
-  const summary = doc.health && doc.health.summary && typeof doc.health.summary === "object" ? doc.health.summary : {};
-  const workflow = workflows[state.selectedLine] || {};
-  const info = summary[state.selectedLine] || {};
-  return workflow.label || info.label || state.selectedLine;
-}
-
-function currentRun() {
-  if (!state.status || !state.selectedLine || !state.selectedRunId) return null;
-  const runs = lineRuns(state.status, state.selectedLine);
-  return runs.find((run) => String(run.run_id) === String(state.selectedRunId)) || null;
-}
-
-function hasAnyRuns(status) {
-  const summary = status && status.health && status.health.summary ? status.health.summary : {};
-  if (Object.values(summary).some((entry) => entry && Number(entry.total_runs) > 0)) return true;
-  const daily = status && status.health && Array.isArray(status.health.daily) ? status.health.daily : [];
-  return daily.some((entry) => {
-    const blocks = entry && entry.workflows ? Object.values(entry.workflows) : [];
-    return blocks.some((block) => block && Number(block.run_count) > 0);
-  });
-}
-
-/* --- presentation helpers ---------------------------------------------------- */
-
-function setActionLink(node, url, label) {
-  if (!node) return;
-  if (url) {
-    node.href = url;
-    node.hidden = false;
-    node.setAttribute("aria-label", label);
-    node.title = label;
-  } else {
-    node.hidden = true;
-    node.removeAttribute("href");
-    node.removeAttribute("aria-label");
-    node.removeAttribute("title");
+  const title = el("trend-title");
+  if (title) {
+    title.textContent =
+      state.trendMetric === "duration" ? "Total Duration Trend" : "Pass Rate Trend";
   }
 }
 
-/** Point the page/overview Actions at the selected workflow and the Test
- * Results Actions at the selected run (falling back to the workflow). */
-function updateActionLinks() {
-  const doc = state.status;
-  const headerActions = el("header-actions");
-  const overviewActions = el("overview-actions");
-  const runActions = el("run-actions");
-  if (!doc) {
-    setActionLink(headerActions, "", "");
-    setActionLink(overviewActions, "", "");
-    setActionLink(runActions, "", "");
-    return;
+function syncFilterControls() {
+  const hardware = el("hardware-filter");
+  if (hardware) hardware.value = state.hardware;
+  const matrixHardware = el("matrix-hardware-filter");
+  if (matrixHardware) matrixHardware.value = state.hardware;
+  const onlyFailed = el("only-failed");
+  if (onlyFailed) onlyFailed.checked = state.onlyFailed;
+  const showPassing = el("show-passing-jobs");
+  if (showPassing) showPassing.checked = !state.onlyFailed;
+}
+
+function updateHeader(doc) {
+  if (window.AppShell && typeof window.AppShell.setUpdatedAt === "function") {
+    window.AppShell.setUpdatedAt(doc.generated_at || "");
   }
-  const workflows = doc.workflows && typeof doc.workflows === "object" ? doc.workflows : {};
-  const summary = doc.health && doc.health.summary && typeof doc.health.summary === "object" ? doc.health.summary : {};
-  const workflow = workflows[state.selectedLine] || {};
-  const info = summary[state.selectedLine] || {};
-  const lineLabel = currentLineLabel() || state.selectedLine;
-  const workflowUrl = safeUrl(workflow.html_url || info.url);
-  const workflowLabel = `Open ${lineLabel || "the selected workflow"} on GitHub (opens in a new tab)`;
-  setActionLink(headerActions, workflowUrl, workflowLabel);
-  setActionLink(overviewActions, workflowUrl, workflowLabel);
-  const run = currentRun();
-  const runUrl = safeUrl(run && run.html_url);
-  if (runUrl && run) {
-    setActionLink(runActions, runUrl, `Open run ${run.run_id} on GitHub (opens in a new tab)`);
-  } else {
-    setActionLink(runActions, workflowUrl, workflowLabel);
+  const links = githubMenuLinks(doc);
+  if (window.AppShell && typeof window.AppShell.setGithubLinks === "function") {
+    window.AppShell.setGithubLinks(links);
+  }
+  const actionLinks = workflowActionLinks(doc);
+  for (const anchor of document.querySelectorAll("[data-workflow-action]")) {
+    const key = anchor.getAttribute("data-workflow-action") || "";
+    const url = safeUrl(actionLinks[key]);
+    if (url) {
+      anchor.href = url;
+      anchor.hidden = false;
+      anchor.removeAttribute("aria-disabled");
+      anchor.removeAttribute("tabindex");
+    } else {
+      anchor.removeAttribute("href");
+      anchor.hidden = true;
+      anchor.setAttribute("aria-disabled", "true");
+      anchor.setAttribute("tabindex", "-1");
+    }
+  }
+  const daily =
+    doc.health && Array.isArray(doc.health.daily) ? doc.health.daily.filter(Boolean) : [];
+  const rangeNode = el("window-range");
+  if (rangeNode) {
+    const dates = daily.map((entry) => entry && entry.date).filter(Boolean).sort();
+    if (dates.length > 0) {
+      const timezone = doc.timezone || DISPLAY_TIMEZONE;
+      rangeNode.textContent = `Window: ${doc.days || state.days} days \u00b7 ${dates[0]} \u2192 ${dates[dates.length - 1]} (${timezone})`;
+      rangeNode.hidden = false;
+    } else {
+      rangeNode.textContent = "";
+      rangeNode.hidden = true;
+    }
+  }
+  const rangeLabel = el("range-label");
+  if (rangeLabel) rangeLabel.textContent = String(doc.days || state.days);
+  syncWindowButtons(state.days);
+  syncTrendMetricButtons();
+}
+
+function renderLineControls(doc) {
+  const ids = lineOrder(doc);
+  const select = el("line-select");
+  if (select) {
+    select.innerHTML = lineSelectOptions(doc);
+    select.value = ids.includes(state.selectedLine) ? state.selectedLine : "";
+    select.disabled = ids.length === 0;
+  }
+  const buttons = el("matrix-line-filter");
+  if (buttons) {
+    const items = [
+      `<button type="button" class="btn btn-outline-secondary${state.selectedLine === "" ? " active" : ""}" data-matrix-line="" aria-pressed="${state.selectedLine === "" ? "true" : "false"}">All NPU lines</button>`,
+    ];
+    for (const lineId of ids) {
+      const active = state.selectedLine === lineId;
+      items.push(
+        `<button type="button" class="btn btn-outline-secondary${active ? " active" : ""}" data-matrix-line="${escapeHtml(lineId)}" aria-pressed="${active ? "true" : "false"}">${escapeHtml(shortLineLabel(lineId, doc))}</button>`,
+      );
+    }
+    buttons.innerHTML = items.join("");
   }
 }
 
-function renderLineHealthSection() {
+/* --- section renderers ------------------------------------------------------ */
+
+function renderDailySection() {
   if (!state.status) return;
-  const doc = state.status;
-  const workflows = doc.workflows && typeof doc.workflows === "object" ? doc.workflows : {};
-  const summary = doc.health && doc.health.summary && typeof doc.health.summary === "object" ? doc.health.summary : {};
-  const matrix = doc.job_status_matrix && typeof doc.job_status_matrix === "object"
-    ? doc.job_status_matrix
-    : { window_days: 0, columns: [], rows: [] };
   setHtml(
-    "line-cards",
-    renderLineChips(summary, { workflows, matrix, selectedLine: state.selectedLine }),
+    "daily-rows",
+    renderDailyOverviewRows(state.status, {
+      selectedLine: state.selectedLine,
+      selectedRunId: state.selectedRunId,
+      medians: state.medians,
+      now: Date.now(),
+    }),
   );
 }
 
 function renderKpiSection() {
   if (!state.status) return;
-  setHtml("overview-kpis", renderOverviewKpis(state.status, state.selectedLine));
+  const run = selectedRun();
+  const label = el("selected-run-label");
+  if (!run) {
+    if (label) {
+      label.textContent = "\u2014";
+      label.removeAttribute("title");
+    }
+    setHtml("selected-run-summary", renderRunKpis(null));
+    return;
+  }
+  const runs = runsForSelection(state.status, "");
+  const record = runs.find((item) => String(item.run_id) === String(run.run_id)) || run;
+  const name = runNumber(record);
+  if (label) {
+    label.textContent = `${record.date || "\u2014"} \u00b7 ${lineLabelFor(record.lineId)} \u00b7 #${name}`;
+    label.title = `Selected run ${record.run_id}${record.valid === false ? " (no valid jobs)" : ""}`;
+  }
+  setHtml(
+    "selected-run-summary",
+    renderRunKpis(record, {
+      block: blockForRun(record),
+      isBuild: isBuildLine(record.lineId),
+      lineId: record.lineId,
+      lineLabel: lineLabelFor(record.lineId),
+      median: state.medians[record.lineId],
+      now: Date.now(),
+    }),
+  );
 }
 
-function renderDailySection() {
-  if (!state.status) return;
-  setHtml("daily-table", renderDailyOverview(state.status, { selectedLine: state.selectedLine }));
+function renderRunActions() {
+  const anchor = el("run-actions");
+  if (!anchor) return;
+  const run = selectedRun();
+  const url = safeUrl(run && run.html_url);
+  if (url) {
+    anchor.href = url;
+    anchor.hidden = false;
+    anchor.title = `Open run ${run.run_id} on GitHub (opens in a new tab)`;
+  } else {
+    anchor.removeAttribute("href");
+    anchor.hidden = true;
+    anchor.removeAttribute("title");
+  }
 }
 
-/** Keep the selected chip and daily rows visually in sync without
- * re-rendering the tables (so scroll positions survive a selection). */
-function syncLineSelection() {
-  for (const chip of document.querySelectorAll("#line-cards [data-line-chip]")) {
-    const active = chip.getAttribute("data-line-id") === state.selectedLine;
-    chip.classList.toggle("is-selected", active);
-    chip.setAttribute("aria-pressed", active ? "true" : "false");
+function renderTestResults() {
+  const run = selectedRun();
+  const placeholder = el("jobs-placeholder");
+  const content = el("jobs-content");
+  const label = el("selected-jobs-label");
+  renderRunActions();
+
+  if (!run) {
+    let message = "Click a row in Daily Run Overview to see job details";
+    if (state.status && !hasAnyRuns(state.status)) {
+      message = "No scheduled runs in this window.";
+    } else if (
+      state.status &&
+      state.selectedLine &&
+      runsForSelection(state.status, state.selectedLine).length === 0
+    ) {
+      message = "No scheduled runs for the selected line in this window.";
+    }
+    if (placeholder) {
+      placeholder.classList.remove("d-none");
+      placeholder.innerHTML = `<i class="bi bi-arrow-left-circle" style="font-size: 2rem;"></i><p class="mt-2 mb-0">${escapeHtml(message)}</p>`;
+    }
+    if (content) content.classList.add("d-none");
+    if (label) label.textContent = "Select a run";
+    return;
   }
-  for (const row of document.querySelectorAll("#daily-table [data-daily-line]")) {
-    row.classList.toggle("is-selected", row.getAttribute("data-daily-line") === state.selectedLine);
+
+  const block = blockForRun(run);
+  if (label) {
+    label.textContent = jobsBadge(run, state.runDetail, {
+      block,
+      isBuild: isBuildLine(run.lineId),
+    });
   }
-  updateActionLinks();
+
+  if (state.runError) {
+    if (placeholder) {
+      placeholder.classList.remove("d-none");
+      placeholder.innerHTML = renderErrorAlert(
+        `Run ${run.run_id} detail unavailable`,
+        state.runError,
+        { retryAttr: "data-retry-run", retryLabel: "Retry run detail" },
+      );
+    }
+    if (content) content.classList.add("d-none");
+    return;
+  }
+
+  if (!state.runDetail) {
+    if (placeholder) {
+      placeholder.classList.remove("d-none");
+      placeholder.innerHTML = `<div class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></div><p class="mt-2 mb-0">Loading run ${escapeHtml(String(run.run_id))} details\u2026</p>`;
+    }
+    if (content) content.classList.add("d-none");
+    return;
+  }
+
+  const detail = state.runDetail;
+  if (placeholder) placeholder.classList.add("d-none");
+  if (content) content.classList.remove("d-none");
+  const allJobs = Array.isArray(detail.jobs) ? detail.jobs.filter(Boolean) : [];
+  const filters = { hardware: state.hardware, onlyFailed: state.onlyFailed };
+  const shown = applyFilters(allJobs, filters).length;
+  const note = jobFiltersNote(allJobs.length, shown, filters);
+  const noteNode = el("jobs-note");
+  if (noteNode) {
+    noteNode.textContent = note;
+    noteNode.hidden = !note;
+  }
+  const metaNode = el("run-meta");
+  if (metaNode) metaNode.innerHTML = renderRunMeta(run, detail, { now: Date.now() });
+  setHtml("job-rows", renderJobRows(detail, filters));
+}
+
+function renderMatrixSection() {
+  const doc = state.status;
+  if (!doc) return;
+  const matrix =
+    doc.job_status_matrix && typeof doc.job_status_matrix === "object"
+      ? doc.job_status_matrix
+      : { window_days: 0, columns: [], rows: [], slot_coverage: {} };
+  const headNode = el("matrix-head");
+  if (headNode) headNode.innerHTML = renderMatrixHead(matrix);
+  const allRows = Array.isArray(matrix.rows) ? matrix.rows.filter(Boolean) : [];
+  const filters = {
+    line: state.selectedLine,
+    hardware: state.hardware,
+    onlyFailed: state.onlyFailed,
+  };
+  const shownRows = applyFilters(allRows, filters);
+  let emptyMessage = "No job rows are available for this window yet.";
+  if (state.selectedLine && !allRows.some((row) => row.line_id === state.selectedLine)) {
+    emptyMessage = "No job rows for the selected line in this window yet.";
+  } else if (allRows.length > 0 && shownRows.length === 0) {
+    emptyMessage = "No job rows match the current line / hardware / only-failed filters.";
+  }
+  const bodyNode = el("matrix-body");
+  if (bodyNode) {
+    bodyNode.innerHTML = renderMatrixRows(matrix, {
+      filters,
+      lineOrder: lineOrder(doc),
+      lineLabels: lineLabelsMap(doc),
+      repo: repoOf(doc),
+      emptyMessage,
+    });
+  }
+  const coverageNode = el("matrix-slot-coverage");
+  if (coverageNode) {
+    coverageNode.innerHTML = renderMatrixSlotCoverage(matrix, doc, {
+      selectedLine: state.selectedLine,
+    });
+  }
 }
 
 /* --- trend chart ------------------------------------------------------------ */
@@ -260,9 +470,9 @@ function readChartColors() {
     const styles = getComputedStyle(document.documentElement);
     const read = (name, fallback) => (styles.getPropertyValue(name) || "").trim() || fallback;
     return {
-      text: read("--text", "#212529"),
-      muted: read("--text-muted", "#6c757d"),
-      grid: read("--border", "#dee2e6"),
+      text: read("--bs-body-color", "#212529"),
+      muted: read("--bs-secondary-color", "#6c757d"),
+      grid: read("--bs-border-color", "#dee2e6"),
     };
   } catch (error) {
     return { text: "#212529", muted: "#6c757d", grid: "#dee2e6" };
@@ -280,45 +490,80 @@ function destroyTrendChart() {
   trendChart = null;
 }
 
-function setTrendPlaceholder(message, tone) {
+function setTrendPlaceholder(message) {
+  destroyTrendChart();
   const placeholder = el("trend-placeholder");
   if (placeholder) {
     placeholder.hidden = false;
-    placeholder.className = `chart-placeholder state state--${tone || "empty"}`;
     placeholder.textContent = message;
   }
   const canvas = el("trend-chart");
-  if (canvas) canvas.setAttribute("aria-label", message);
+  if (canvas) {
+    canvas.hidden = true;
+    canvas.setAttribute("aria-label", message);
+  }
 }
 
-function renderTrend(doc) {
+function renderTrend() {
+  if (!state.status || state.trendHidden) return;
   destroyTrendChart();
-  const placeholder = el("trend-placeholder");
   const canvas = el("trend-chart");
-  if (typeof window.Chart !== "function") {
-    setTrendPlaceholder("Trend chart unavailable — the local Chart.js bundle did not load.", "error");
+  const placeholder = el("trend-placeholder");
+  if (state.selectedLine && isBuildLine(state.selectedLine)) {
+    setTrendPlaceholder(
+      "The image build line has no test pass-rate trend. Select All NPU lines or a test line to see it.",
+    );
     return;
   }
-  const trend = trendSeries(doc);
+  if (!canvas || typeof window.Chart !== "function") {
+    setTrendPlaceholder("Trend chart unavailable \u2014 the local Chart.js bundle did not load.");
+    return;
+  }
+  const trend = trendSeries(state.status, {
+    metric: state.trendMetric,
+    lineId: state.selectedLine,
+  });
   const hasData = trend.series.some((item) => item.data.some((value) => value !== null));
-  if (!canvas || !hasData) {
-    setTrendPlaceholder("No pass-rate data for test lines in this window yet.", "empty");
+  if (!hasData) {
+    setTrendPlaceholder(
+      state.trendMetric === "duration"
+        ? "No test-line duration data in this window yet."
+        : "No pass-rate data for test lines in this window yet.",
+    );
     return;
   }
   const colors = readChartColors();
-  const datasets = trend.series.map((item, index) => ({
-    label: item.label,
-    data: item.data,
-    borderColor: trendColor(index),
-    backgroundColor: trendColor(index),
-    pointBackgroundColor: trendColor(index),
-    borderWidth: 2,
-    pointRadius: 3,
-    pointHoverRadius: 5,
-    spanGaps: false,
-    tension: 0.25,
-    runCounts: item.counts,
-  }));
+  const duration = state.trendMetric === "duration";
+  const datasets = trend.series.map((item, index) => {
+    const baseColor = trendColorFor(item.line_id, index);
+    const pointColors = item.data.map((value, pointIndex) => {
+      if (value === null || value === undefined) return "#adb5bd";
+      if (duration) {
+        const counts = item.counts[pointIndex] || {};
+        return slowFactor(state.medians[item.line_id], Number(counts.minutes) || 0)
+          ? "#fd7e14"
+          : baseColor;
+      }
+      return passRateColor(value);
+    });
+    return {
+      label: item.label,
+      lineId: item.line_id,
+      data: item.data,
+      borderColor: baseColor,
+      backgroundColor: baseColor,
+      pointBackgroundColor: pointColors,
+      pointBorderColor: pointColors,
+      borderWidth: 2,
+      pointRadius: 4,
+      pointHoverRadius: 6,
+      fill: false,
+      tension: 0.2,
+      spanGaps: true,
+      runCounts: item.counts,
+      durationMode: duration,
+    };
+  });
   try {
     trendChart = new window.Chart(canvas.getContext("2d"), {
       type: "line",
@@ -328,17 +573,26 @@ function renderTrend(doc) {
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         scales: {
-          y: {
-            min: 0,
-            max: 100,
-            ticks: {
-              stepSize: 25,
-              color: colors.muted,
-              callback: (value) => `${value}%`,
-            },
-            grid: { color: colors.grid },
-            border: { color: colors.grid },
-          },
+          y: duration
+            ? {
+                min: 0,
+                ticks: { color: colors.muted, callback: (value) => `${value}h` },
+                grid: { color: colors.grid },
+                border: { color: colors.grid },
+                title: { display: true, text: "Total Duration (hours)", color: colors.muted },
+              }
+            : {
+                min: 0,
+                max: 105,
+                ticks: {
+                  stepSize: 20,
+                  color: colors.muted,
+                  callback: (value) => `${value}%`,
+                },
+                grid: { color: colors.grid },
+                border: { color: colors.grid },
+                title: { display: true, text: "Test Pass Rate %", color: colors.muted },
+              },
           x: {
             ticks: { color: colors.muted, maxRotation: 0, autoSkip: true, autoSkipPadding: 14 },
             grid: { display: false },
@@ -346,23 +600,32 @@ function renderTrend(doc) {
         },
         plugins: {
           legend: {
-            position: "bottom",
-            labels: { color: colors.text, usePointStyle: true, boxWidth: 8, padding: 14 },
+            labels: {
+              usePointStyle: true,
+              pointStyle: "circle",
+              font: { size: 11 },
+              color: colors.text,
+            },
           },
           tooltip: {
             callbacks: {
               label(context) {
-                const value = context.parsed ? context.parsed.y : null;
-                const counts = context.dataset.runCounts
-                  ? context.dataset.runCounts[context.dataIndex]
+                const raw = context.parsed ? context.parsed.y : null;
+                const dataset = context.dataset;
+                const counts = dataset.runCounts
+                  ? dataset.runCounts[context.dataIndex]
                   : null;
-                if (value === null || value === undefined) {
-                  return `${context.dataset.label}: no completed valid runs`;
+                if (raw === null || raw === undefined) {
+                  return `${dataset.label}: N/A`;
                 }
-                const percent = Number(value).toFixed(1);
-                const total = counts ? counts.passed + counts.failed : 0;
-                if (!counts || total === 0) return `${context.dataset.label}: ${percent}%`;
-                return `${context.dataset.label}: ${percent}% (${counts.passed}/${total} runs passed)`;
+                if (dataset.durationMode) {
+                  const minutes = counts && counts.minutes !== undefined ? Number(counts.minutes) : raw * 60;
+                  const factor = slowFactor(state.medians[dataset.lineId], minutes);
+                  return `${dataset.label}: ${formatDuration(minutes)}${factor ? ` (${factor.toFixed(1)}\u00d7 median)` : ""}`;
+                }
+                const total = counts ? counts.total : 0;
+                if (!counts || total === 0) return `${dataset.label}: ${raw}%`;
+                return `${dataset.label}: ${raw}% (${counts.passed}/${total} runs passed)`;
               },
             },
           },
@@ -370,453 +633,189 @@ function renderTrend(doc) {
       },
     });
   } catch (error) {
-    destroyTrendChart();
-    setTrendPlaceholder("Trend chart could not be rendered in this browser.", "error");
+    setTrendPlaceholder("Trend chart could not be rendered in this browser.");
     return;
   }
   if (placeholder) placeholder.hidden = true;
+  canvas.hidden = false;
   canvas.setAttribute(
     "aria-label",
-    `Pass rate trend for test lines: ${trend.series.map((item) => item.label).join(", ")}. Days without completed valid runs are gaps, not zero.`,
+    duration
+      ? `Total duration trend for test lines: ${trend.series.map((item) => item.label).join(", ")}. Days without completed valid runs are gaps, not zero.`
+      : `Pass rate trend for test lines: ${trend.series.map((item) => item.label).join(", ")}. Days without completed valid runs are gaps, not zero.`,
   );
 }
 
-/* --- page sections ---------------------------------------------------------- */
+function applyTrendVisibility(hidden) {
+  state.trendHidden = Boolean(hidden);
+  const card = el("trend-card");
+  if (card) card.classList.toggle("d-none", state.trendHidden);
+  const overview = el("overview-card");
+  if (overview) overview.classList.toggle("mb-3", !state.trendHidden);
+  const button = el("trend-toggle");
+  if (button) {
+    const span = button.querySelector("span");
+    if (span) span.textContent = state.trendHidden ? "Show trend" : "Hide trend";
+    button.setAttribute("aria-expanded", state.trendHidden ? "false" : "true");
+  }
+  if (state.trendHidden) destroyTrendChart();
+  else renderTrend();
+}
+
+function toggleTrend() {
+  const next = !state.trendHidden;
+  try {
+    localStorage.setItem(TREND_HIDDEN_KEY, next ? "1" : "");
+  } catch (error) {
+    /* private mode: the preference just does not persist */
+  }
+  applyTrendVisibility(next);
+}
+
+function changeTrendMetric(metric) {
+  if (metric !== "pass_rate" && metric !== "duration") return;
+  state.trendMetric = metric;
+  syncTrendMetricButtons();
+  renderTrend();
+}
+
+/* --- status loading --------------------------------------------------------- */
+
+function populateRunSelect() {
+  const doc = state.status;
+  const select = el("run-select");
+  if (!select || !doc) return;
+  const runs = runsForSelection(doc, state.selectedLine);
+  if (runs.length === 0) {
+    select.disabled = true;
+    select.innerHTML = '<option value="">No runs in window</option>';
+    return;
+  }
+  select.disabled = false;
+  select.innerHTML = runSelectOptions(doc, { selectedLine: state.selectedLine });
+  select.value = state.selectedRunId || "";
+}
 
 function renderWarningsSection(doc) {
   const warnings = Array.isArray(doc.warnings) ? doc.warnings : [];
   const degraded = Boolean(doc.degraded || warnings.length > 0);
-  const generated = formatDateTime(doc.generated_at || "");
-  const warningNode = el("warnings");
-  if (warningNode) {
-    const html = degraded
-      ? renderWarningStrip(warnings, {
-          degraded: true,
-          generatedAt: generated,
-          timezone: DISPLAY_TIMEZONE,
-        })
-      : "";
-    warningNode.innerHTML = html;
-    warningNode.hidden = !html;
-  }
-  if (degraded) {
-    // Single compact warning strip above carries the degraded messaging.
-    hideBanner();
-  } else if (!hasAnyRuns(doc)) {
-    setBanner(
-      "info",
-      "No runs in this window",
-      `The ${doc.days ?? state.days}-day snapshot was generated at ${generated} ${DISPLAY_TIMEZONE}, but it contains no scheduled runs. This page is a static snapshot; run the collector to publish data.`,
-    );
-  } else {
-    hideBanner();
-  }
-}
-
-function renderMatrixSection() {
-  const container = el("matrix-table");
-  if (!container || !state.status) return;
-  const doc = state.status;
-  const matrix = doc.job_status_matrix && typeof doc.job_status_matrix === "object"
-    ? doc.job_status_matrix
-    : { window_days: 0, columns: [], rows: [] };
-  const allRows = Array.isArray(matrix.rows) ? matrix.rows.filter(Boolean) : [];
-  const scopedRows = state.selectedLine
-    ? allRows.filter((row) => row.line_id === state.selectedLine)
-    : allRows;
-  const rows = applyFilters(scopedRows, {
-    hardware: state.hardware,
-    onlyFailed: state.onlyFailed,
+  const html = renderWarnings(warnings, {
+    degraded,
+    timezone: doc.timezone || DISPLAY_TIMEZONE,
   });
-  const workflows = doc.workflows && typeof doc.workflows === "object" ? doc.workflows : {};
-  const lineLabels = {};
-  for (const [lineId, workflow] of Object.entries(workflows)) {
-    lineLabels[lineId] = (workflow && workflow.label) || lineId;
+  const node = el("warnings");
+  if (node) {
+    node.innerHTML = html;
+    node.hidden = !html;
   }
-  let emptyMessage = "No job rows for the selected line in this window yet.";
-  if (scopedRows.length > 0 && rows.length === 0) {
-    emptyMessage = "No job rows match the current hardware / only-failed filters.";
-  }
-  container.innerHTML = renderMatrix(
-    { ...matrix, rows },
-    { lineLabels, emptyMessage },
-  );
-}
-
-function renderRunSection() {
-  if (!state.status) return;
-  const detail = state.runDetail;
-  const run = currentRun();
-  const lineLabel = currentLineLabel();
-  const summaryNode = el("run-summary");
-  const jobsNode = el("run-jobs");
-  if (summaryNode) {
-    if (state.runError) {
-      summaryNode.innerHTML = run
-        ? renderRunSummary(null, run, { lineLabel })
-        : `<p class="state state--empty">Run ${escapeHtml(state.selectedRunId || "")} is unavailable.</p>`;
-    } else if (detail) {
-      summaryNode.innerHTML = renderRunSummary(detail, run, { lineLabel });
-    } else if (run) {
-      summaryNode.innerHTML = renderRunSummary(null, run, { lineLabel });
+  const empty = el("empty-state");
+  if (empty) {
+    if (!hasAnyRuns(doc)) {
+      empty.classList.remove("d-none");
+      empty.innerHTML = `<i class="bi bi-info-circle me-1"></i> No scheduled runs in this ${doc.days || state.days}-day window. This page is a static snapshot; run the collector to publish data.`;
     } else {
-      summaryNode.innerHTML = `<p class="state state--empty">Select a run to view its jobs.</p>`;
+      empty.classList.add("d-none");
+      empty.innerHTML = "";
     }
   }
-  if (jobsNode) {
-    if (state.runError) {
-      jobsNode.innerHTML = `<p class="state state--error">${escapeHtml(state.runError)} <button type="button" class="button" data-retry-run>Retry run detail</button></p>`;
-    } else if (detail) {
-      jobsNode.innerHTML = renderRunJobs(detail, {
-        hardware: state.hardware,
-        onlyFailed: state.onlyFailed,
-      });
-    } else if (run) {
-      jobsNode.innerHTML = `<p class="state state--empty">Run detail has not been loaded yet.</p>`;
-    } else {
-      jobsNode.innerHTML = `<p class="state state--empty">No run selected.</p>`;
-    }
-  }
-  updateActionLinks();
 }
 
-function setRunEmpty(message) {
-  state.runDetail = null;
-  state.runError = "";
-  const summaryNode = el("run-summary");
-  if (summaryNode) summaryNode.innerHTML = `<p class="state state--empty">${escapeHtml(message)}</p>`;
-  const jobsNode = el("run-jobs");
-  if (jobsNode) jobsNode.innerHTML = `<p class="state state--empty">${escapeHtml(message)}</p>`;
-}
-
-function runOptionLabel(run) {
-  const bits = [
-    formatDateTime(run.created_at),
-    `run ${run.run_id}`,
-    run.status === "completed" ? formatConclusion(run.conclusion) : "running",
-  ];
-  if (run.valid === false) bits.push("no valid jobs");
-  return bits.join(" · ");
-}
-
-function populateRunSelect() {
-  const doc = state.status;
-  if (!doc) return;
-  const runSelect = el("run-select");
-  const runs = lineRuns(doc, state.selectedLine);
-  if (runs.length === 0) {
-    if (runSelect) {
-      runSelect.disabled = true;
-      runSelect.innerHTML = '<option value="">No runs in window</option>';
-    }
-    state.selectedRunId = "";
-    setRunEmpty(`No scheduled runs for this line in the ${doc.days ?? state.days}-day window.`);
-    updateActionLinks();
-    return;
-  }
-  if (runSelect) {
-    runSelect.disabled = false;
-    runSelect.innerHTML = runs
-      .map((run) => `<option value="${escapeHtml(String(run.run_id ?? ""))}">${escapeHtml(runOptionLabel(run))}</option>`)
-      .join("");
-  }
-  const latestValid = pickLatestValidRun(runs);
-  let target = "";
-  if (state.selectedRunId && runs.some((run) => String(run.run_id) === String(state.selectedRunId))) {
-    target = state.selectedRunId;
-  } else if (latestValid) {
-    target = String(latestValid.run_id);
-  }
-  state.selectedRunId = target;
-  if (runSelect) runSelect.value = target;
-  updateActionLinks();
-  if (target) {
-    loadRun(target);
-    return;
-  }
-  setRunEmpty(
-    "No valid scheduled run for this line in the current window. Pick a run from the list to inspect its jobs.",
-  );
-}
-
-function selectLine(lineId, preferredRunId) {
-  if (!state.status || !lineId) return;
-  const desiredRun = preferredRunId === null || preferredRunId === undefined ? "" : String(preferredRunId);
-  if (state.selectedLine === lineId && !desiredRun) {
-    syncLineSelection();
-    renderMatrixSection();
-    return;
-  }
-  state.selectedLine = lineId;
-  state.selectedRunId = desiredRun;
-  state.runDetail = null;
-  state.runError = "";
-  const lineSelect = el("line-select");
-  if (lineSelect && lineSelect.value !== lineId) lineSelect.value = lineId;
-  syncLineSelection();
-  renderKpiSection();
-  renderMatrixSection();
-  populateRunSelect();
-}
-
-function selectRun(runId) {
-  const value = runId === null || runId === undefined ? "" : String(runId);
-  state.selectedRunId = value;
-  const runSelect = el("run-select");
-  if (runSelect && runSelect.value !== value) runSelect.value = value;
-  updateActionLinks();
-  if (!value) {
-    setRunEmpty("Select a run to view its jobs.");
-    return;
-  }
-  loadRun(value);
-}
-
-async function loadRun(runId) {
-  state.runRequest += 1;
-  const requestId = state.runRequest;
-  state.runDetail = null;
-  state.runError = "";
-  setHtml("run-summary", `<p class="state state--loading">Loading run ${escapeHtml(runId)} details…</p>`);
-  setHtml("run-jobs", `<p class="state state--loading">Loading job results…</p>`);
-  updateActionLinks();
-  const url = apiUrl(`/api/nightly-ci/runs/${encodeURIComponent(runId)}.json`);
-  let response;
-  try {
-    response = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
-  } catch (error) {
-    if (requestId !== state.runRequest) return;
-    showRunError(
-      `Network error while loading run ${runId} detail: ${error && error.message ? error.message : "request failed"}`,
-    );
-    return;
-  }
-  if (requestId !== state.runRequest) return;
-  if (!response.ok) {
-    showRunError(
-      response.status === 404
-        ? `Run detail for run ${runId} is not available in this snapshot (HTTP 404). The snapshot may have been published without this run file; pick another run or rebuild the snapshot.`
-        : `Run detail for run ${runId} could not be loaded (HTTP ${response.status}).`,
-    );
-    return;
-  }
-  let detail;
-  try {
-    detail = await response.json();
-  } catch (error) {
-    if (requestId !== state.runRequest) return;
-    showRunError(`Run detail for run ${runId} is not valid JSON.`);
-    return;
-  }
-  if (requestId !== state.runRequest) return;
-  if (!detail || typeof detail !== "object" || !Array.isArray(detail.jobs)) {
-    showRunError(`Run detail for run ${runId} has an unexpected shape (missing jobs list).`);
-    return;
-  }
-  state.runDetail = detail;
-  state.runError = "";
-  renderRunSection();
-}
-
-function showRunError(message) {
-  state.runDetail = null;
-  state.runError = message;
-  renderRunSection();
-}
-
-/* --- top-level status loading ----------------------------------------------- */
-
-function setRunControlsDisabled(disabled) {
-  for (const id of ["hardware-filter", "only-failed"]) {
-    const node = el(id);
-    if (node) node.disabled = disabled;
-  }
-}
-
-function setStatusLoading(days) {
-  state.selectedRunId = "";
-  state.runDetail = null;
-  state.runError = "";
+function showStatusLoading(days) {
   syncWindowButtons(days);
-  setBanner(
-    "loading",
-    `Loading ${days}-day snapshot`,
-    "Fetching the published static snapshot and rendering its modules…",
-  );
-  const warningNode = el("warnings");
-  if (warningNode) {
-    warningNode.hidden = true;
-    warningNode.innerHTML = "";
+  syncTrendMetricButtons();
+  const loading = el("main-loading");
+  if (loading) loading.classList.remove("d-none");
+  const error = el("main-error");
+  if (error) {
+    error.classList.add("d-none");
+    error.innerHTML = "";
   }
-  setHtml("line-cards", `<p class="state state--loading">Loading line health…</p>`);
-  setHtml("overview-kpis", `<p class="state state--loading">Loading KPIs…</p>`);
-  setHtml("daily-table", `<p class="state state--loading">Loading daily overview…</p>`);
-  setHtml("matrix-table", `<p class="state state--loading">Loading status matrix…</p>`);
-  setTrendPlaceholder("Loading trend data…", "loading");
-  setHtml("run-summary", `<p class="state state--loading">Loading run…</p>`);
-  setHtml("run-jobs", `<p class="state state--loading">Loading job results…</p>`);
-  updateActionLinks();
-  setRunControlsDisabled(true);
-  const lineSelect = el("line-select");
-  if (lineSelect) {
-    lineSelect.disabled = true;
-    lineSelect.innerHTML = '<option value="">Loading lines…</option>';
-  }
-  const runSelect = el("run-select");
-  if (runSelect) {
-    runSelect.disabled = true;
-    runSelect.innerHTML = '<option value="">Loading runs…</option>';
-  }
+  const dashboard = el("dashboard");
+  if (dashboard) dashboard.classList.add("d-none");
   const range = el("window-range");
   if (range) {
     range.hidden = true;
     range.textContent = "";
   }
-  const explanation = el("explanation-lines");
-  if (explanation) {
-    explanation.hidden = true;
-    explanation.innerHTML = "";
+  const rangeLabel = el("range-label");
+  if (rangeLabel) rangeLabel.textContent = String(days);
+  const warnings = el("warnings");
+  if (warnings) {
+    warnings.hidden = true;
+    warnings.innerHTML = "";
   }
+  const empty = el("empty-state");
+  if (empty) empty.classList.add("d-none");
+  const placeholder = el("jobs-placeholder");
+  if (placeholder) {
+    placeholder.classList.remove("d-none");
+    placeholder.innerHTML = '<div class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></div><p class="mt-2 mb-0">Loading run details\u2026</p>';
+  }
+  const content = el("jobs-content");
+  if (content) content.classList.add("d-none");
+  destroyTrendChart();
+}
+
+function hideStatusLoading() {
+  const loading = el("main-loading");
+  if (loading) loading.classList.add("d-none");
+  const error = el("main-error");
+  if (error) {
+    error.classList.add("d-none");
+    error.innerHTML = "";
+  }
+  const dashboard = el("dashboard");
+  if (dashboard) dashboard.classList.remove("d-none");
 }
 
 function showStatusError(days, message) {
   state.status = null;
+  state.selectedRunId = "";
   state.runDetail = null;
   state.runError = message;
-  state.selectedRunId = "";
+  state.loadingRunId = "";
+  state.medians = {};
   syncWindowButtons(days);
-  setBanner(
-    "error",
-    `${days}-day snapshot unavailable`,
-    message,
-    `<span class="banner__actions"><button type="button" class="button" data-retry-status>Retry</button></span>`,
-  );
-  const warningNode = el("warnings");
-  if (warningNode) {
-    warningNode.hidden = true;
-    warningNode.innerHTML = "";
-  }
-  setHtml("line-cards", `<p class="state state--error">Line health is unavailable because the snapshot could not be loaded.</p>`);
-  setHtml("overview-kpis", `<p class="state state--error">KPIs are unavailable because the snapshot could not be loaded.</p>`);
-  setHtml("daily-table", `<p class="state state--error">Daily overview is unavailable because the snapshot could not be loaded.</p>`);
-  setHtml("matrix-table", `<p class="state state--error">Status matrix is unavailable because the snapshot could not be loaded.</p>`);
-  setHtml("run-summary", `<p class="state state--error">Run details are unavailable.</p>`);
-  setHtml("run-jobs", `<p class="state state--error">Job results are unavailable.</p>`);
-  updateActionLinks();
-  setRunControlsDisabled(true);
-  const lineSelect = el("line-select");
-  if (lineSelect) {
-    lineSelect.disabled = true;
-    lineSelect.innerHTML = '<option value="">Unavailable</option>';
-  }
-  const runSelect = el("run-select");
-  if (runSelect) {
-    runSelect.disabled = true;
-    runSelect.innerHTML = '<option value="">Unavailable</option>';
-  }
-  const range = el("window-range");
-  if (range) {
-    range.hidden = true;
-    range.textContent = "";
-  }
-  const explanation = el("explanation-lines");
-  if (explanation) {
-    explanation.hidden = true;
-    explanation.innerHTML = "";
-  }
   destroyTrendChart();
-  setTrendPlaceholder(
-    "Trend chart is unavailable because the snapshot could not be loaded.",
-    "error",
-  );
+  const loading = el("main-loading");
+  if (loading) loading.classList.add("d-none");
+  const dashboard = el("dashboard");
+  if (dashboard) dashboard.classList.add("d-none");
+  const errorNode = el("main-error");
+  if (errorNode) {
+    errorNode.classList.remove("d-none");
+    errorNode.innerHTML = renderErrorAlert(
+      `${days}-day snapshot unavailable`,
+      message,
+      { retryAttr: "data-retry-status", retryLabel: "Retry" },
+    );
+  }
 }
 
-function renderStatus(doc) {
-  const workflows = doc.workflows && typeof doc.workflows === "object" ? doc.workflows : {};
-  const summary = doc.health && doc.health.summary && typeof doc.health.summary === "object"
-    ? doc.health.summary
-    : {};
-
-  if (window.AppShell && typeof window.AppShell.setUpdatedAt === "function") {
-    window.AppShell.setUpdatedAt(doc.generated_at || "");
-  }
-  const explanation = el("explanation-lines");
-  if (explanation) {
-    const html = renderExplanationLines(workflows);
-    explanation.innerHTML = html;
-    explanation.hidden = !html;
-  }
-  updateWindowRange(doc);
-  renderWarningsSection(doc);
-  setRunControlsDisabled(false);
-  const onlyFailed = el("only-failed");
-  if (onlyFailed) onlyFailed.checked = state.onlyFailed;
-
-  const lineIds = Object.keys(workflows).length > 0 ? Object.keys(workflows) : Object.keys(summary);
-  const lineSelect = el("line-select");
-  if (lineIds.length === 0) {
-    state.selectedLine = "";
-    state.selectedRunId = "";
-    if (lineSelect) {
-      lineSelect.disabled = true;
-      lineSelect.innerHTML = '<option value="">No lines configured</option>';
-    }
-    const runSelect = el("run-select");
-    if (runSelect) {
-      runSelect.disabled = true;
-      runSelect.innerHTML = '<option value="">No runs</option>';
-    }
-    if (explanation) {
-      explanation.hidden = true;
-      explanation.innerHTML = "";
-    }
-    renderLineHealthSection();
-    renderKpiSection();
-    renderDailySection();
-    setRunEmpty("No configured workflow lines are present in this snapshot.");
-    renderMatrixSection();
-    renderTrend(doc);
-    updateActionLinks();
-    return;
-  }
-
-  const selected = lineIds.includes(state.selectedLine) ? state.selectedLine : lineIds[0];
-  state.selectedLine = selected;
-  if (lineSelect) {
-    lineSelect.disabled = false;
-    lineSelect.innerHTML = lineIds
-      .map((lineId) => `<option value="${escapeHtml(lineId)}">${escapeHtml(lineOptionLabel(lineId, workflows, summary))}</option>`)
-      .join("");
-    lineSelect.value = selected;
-  }
-  renderLineHealthSection();
-  renderKpiSection();
-  renderDailySection();
-  renderTrend(doc);
-  renderMatrixSection();
-  populateRunSelect();
-  syncLineSelection();
-}
-
-async function loadStatus(days) {
+async function loadStatus(days, options = {}) {
   state.days = days;
+  state.statusRequest += 1;
+  const requestId = state.statusRequest;
+  state.runRequest += 1;
   state.status = null;
-  state.selectedRunId = "";
   state.runDetail = null;
   state.runError = "";
-  state.statusRequest += 1;
-  state.runRequest += 1;
-  const requestId = state.statusRequest;
-  setStatusLoading(days);
+  state.loadingRunId = "";
+  state.medians = {};
+  showStatusLoading(days);
+
   const url = apiUrl(`/api/nightly-ci/status-days-${days}.json`);
   let response;
   try {
-    response = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
+    response = await fetch(url, {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
   } catch (error) {
     if (requestId !== state.statusRequest) return;
     showStatusError(
       days,
-      `Network error while loading the ${days}-day snapshot: ${error && error.message ? error.message : "request failed"}. Check that the site is served and the snapshot exists, then retry.`,
+      `Network error while loading the ${days}-day snapshot: ${errorMessage(error)}. Check that the site is served and the snapshot exists, then retry.`,
     );
     return;
   }
@@ -847,15 +846,196 @@ async function loadStatus(days) {
     );
     return;
   }
-  state.status = doc;
   try {
-    renderStatus(doc);
+    renderStatus(doc, { refetchRun: true });
   } catch (error) {
     showStatusError(
       days,
-      `The ${days}-day snapshot could not be rendered: ${error && error.message ? error.message : "unexpected error"}.`,
+      `The ${days}-day snapshot could not be rendered: ${errorMessage(error)}.`,
     );
   }
+}
+
+function renderStatus(doc, options = {}) {
+  state.status = doc;
+  state.medians = medianDurations(doc);
+  const ids = lineOrder(doc);
+  if (state.selectedLine && !ids.includes(state.selectedLine)) {
+    state.selectedLine = "";
+  }
+  updateHeader(doc);
+  renderLineControls(doc);
+
+  const allRuns = runsForSelection(doc, "");
+  let target = state.selectedRunId
+    ? allRuns.find((run) => String(run.run_id) === String(state.selectedRunId))
+    : null;
+  if (target && state.selectedLine && target.lineId !== state.selectedLine) {
+    target = null;
+  }
+  if (!target) {
+    target = pickDefaultRun(doc, state.selectedLine);
+  }
+  const nextRunId = target ? String(target.run_id) : "";
+  const runChanged = nextRunId !== String(state.selectedRunId || "");
+  state.selectedRunId = nextRunId;
+  if (runChanged || options.refetchRun) {
+    state.runDetail = null;
+    state.runError = "";
+    state.loadingRunId = "";
+  }
+
+  syncFilterControls();
+  renderWarningsSection(doc);
+  renderDailySection();
+  renderKpiSection();
+  renderMatrixSection();
+  populateRunSelect();
+  renderTestResults();
+  renderTrend();
+  hideStatusLoading();
+  if (state.selectedRunId && (runChanged || options.refetchRun)) {
+    loadRun(state.selectedRunId);
+  }
+}
+
+/* --- run details ------------------------------------------------------------ */
+
+function showRunError(message) {
+  state.runDetail = null;
+  state.runError = message;
+  state.loadingRunId = "";
+  renderTestResults();
+}
+
+async function loadRun(runId) {
+  if (!state.status || !state.selectedRunId) {
+    renderTestResults();
+    return;
+  }
+  if (String(state.selectedRunId) !== String(runId)) return;
+  state.runRequest += 1;
+  const requestId = state.runRequest;
+  state.runDetail = null;
+  state.runError = "";
+  state.loadingRunId = String(runId);
+  renderTestResults();
+
+  const url = apiUrl(`/api/nightly-ci/runs/${encodeURIComponent(runId)}.json`);
+  let response;
+  try {
+    response = await fetch(url, {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+  } catch (error) {
+    if (requestId !== state.runRequest || String(state.selectedRunId) !== String(runId)) return;
+    showRunError(
+      `Network error while loading run ${runId} detail: ${errorMessage(error)}.`,
+    );
+    return;
+  }
+  if (requestId !== state.runRequest || String(state.selectedRunId) !== String(runId)) return;
+  if (!response.ok) {
+    showRunError(
+      response.status === 404
+        ? `Run detail for run ${runId} is not available in this snapshot (HTTP 404). The snapshot may have been published without this run file; pick another run or rebuild the snapshot.`
+        : `Run detail for run ${runId} could not be loaded (HTTP ${response.status}).`,
+    );
+    return;
+  }
+  let detail;
+  try {
+    detail = await response.json();
+  } catch (error) {
+    if (requestId !== state.runRequest || String(state.selectedRunId) !== String(runId)) return;
+    showRunError(`Run detail for run ${runId} is not valid JSON.`);
+    return;
+  }
+  if (requestId !== state.runRequest || String(state.selectedRunId) !== String(runId)) return;
+  if (!detail || typeof detail !== "object" || !Array.isArray(detail.jobs)) {
+    showRunError(
+      `Run detail for run ${runId} has an unexpected shape (missing jobs list).`,
+    );
+    return;
+  }
+  state.runDetail = detail;
+  state.runError = "";
+  state.loadingRunId = "";
+  renderTestResults();
+}
+
+function selectRun(runId) {
+  if (!state.status) return;
+  const value = runId === null || runId === undefined ? "" : String(runId);
+  const previous = String(state.selectedRunId || "");
+  const sameLoaded =
+    value !== "" &&
+    value === previous &&
+    (state.runDetail !== null || state.loadingRunId === value);
+  if (sameLoaded) {
+    renderKpiSection();
+    renderDailySection();
+    renderTestResults();
+    return;
+  }
+  state.selectedRunId = value;
+  state.runDetail = null;
+  state.runError = "";
+  state.loadingRunId = "";
+  const select = el("run-select");
+  if (select && select.value !== value) select.value = value;
+  renderKpiSection();
+  renderDailySection();
+  renderTestResults();
+  if (!value) return;
+  loadRun(value);
+}
+
+function selectLine(lineId) {
+  if (!state.status) return;
+  const next = lineId ? String(lineId) : "";
+  if (state.selectedLine === next) return;
+  state.selectedLine = next;
+  const current = selectedRun();
+  let targetRunId = current ? String(current.run_id) : "";
+  if (next && (!current || current.lineId !== next)) {
+    const fallback = pickDefaultRun(state.status, next);
+    targetRunId = fallback ? String(fallback.run_id) : "";
+  } else if (!next && !current) {
+    const fallback = pickDefaultRun(state.status, next);
+    targetRunId = fallback ? String(fallback.run_id) : "";
+  }
+  const changed = targetRunId !== String(state.selectedRunId || "");
+  state.selectedRunId = targetRunId;
+  if (changed) {
+    state.runDetail = null;
+    state.runError = "";
+    state.loadingRunId = "";
+  }
+  renderLineControls(state.status);
+  syncFilterControls();
+  renderDailySection();
+  renderKpiSection();
+  renderMatrixSection();
+  populateRunSelect();
+  renderTestResults();
+  renderTrend();
+  if (changed && targetRunId) loadRun(targetRunId);
+}
+
+function setHardware(value) {
+  state.hardware = value || "";
+  syncFilterControls();
+  renderMatrixSection();
+  renderTestResults();
+}
+
+function setOnlyFailed(value) {
+  state.onlyFailed = Boolean(value);
+  syncFilterControls();
+  renderMatrixSection();
+  renderTestResults();
 }
 
 /* --- events and boot -------------------------------------------------------- */
@@ -863,54 +1043,61 @@ async function loadStatus(days) {
 function handleDocumentClick(event) {
   const target = event.target;
   if (!(target instanceof Element)) return;
-  const retryStatus = target.closest("[data-retry-status]");
-  if (retryStatus) {
+  if (target.closest("[data-retry-status]")) {
     loadStatus(state.days);
     return;
   }
-  const retryRun = target.closest("[data-retry-run]");
-  if (retryRun) {
+  if (target.closest("[data-retry-run]")) {
     if (state.selectedRunId) loadRun(state.selectedRunId);
     return;
   }
-  const chip = target.closest("[data-line-chip]");
-  if (chip) {
-    const lineId = chip.getAttribute("data-line-id") || "";
-    if (lineId) selectLine(lineId);
+  if (target.closest("#refresh-button")) {
+    loadStatus(state.days);
     return;
   }
-  const runButton = target.closest("[data-select-run]");
-  if (runButton) {
-    const lineId = runButton.getAttribute("data-select-line") || state.selectedLine;
-    const runId = runButton.getAttribute("data-select-run") || "";
-    if (lineId) selectLine(lineId, runId);
-    else selectRun(runId);
-    const section = el("test-results");
-    if (section && typeof section.scrollIntoView === "function") {
-      section.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (target.closest("#trend-toggle")) {
+    toggleTrend();
+    return;
+  }
+  const metricButton = target.closest("[data-metric]");
+  if (metricButton) {
+    changeTrendMetric(metricButton.getAttribute("data-metric") || "");
+    return;
+  }
+  const windowButton = target.closest("#window-switch [data-window-days]");
+  if (windowButton) {
+    const days = Number(windowButton.getAttribute("data-window-days"));
+    if (Number.isFinite(days) && (days !== state.days || !state.status)) {
+      loadStatus(days);
     }
     return;
   }
-  const lineButton = target.closest("[data-select-line]");
-  if (lineButton) {
-    const lineId = lineButton.getAttribute("data-select-line") || "";
-    if (lineId) selectLine(lineId);
+  const matrixLine = target.closest("[data-matrix-line]");
+  if (matrixLine) {
+    selectLine(matrixLine.getAttribute("data-matrix-line") || "");
+    return;
+  }
+  const row = target.closest("tr.run-row[data-run-id]");
+  if (row) {
+    if (target.closest("a")) return;
+    const runId = row.getAttribute("data-run-id") || "";
+    if (runId) selectRun(runId);
   }
 }
 
+function handleKeyDown(event) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const row = target.closest("tr.run-row[data-run-id]");
+  if (!row) return;
+  if (target.closest("a, button, input, select, textarea")) return;
+  event.preventDefault();
+  const runId = row.getAttribute("data-run-id") || "";
+  if (runId) selectRun(runId);
+}
+
 function bindEvents() {
-  const windowSwitch = el("window-switch");
-  if (windowSwitch) {
-    windowSwitch.addEventListener("click", (event) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const button = target.closest("[data-window-days]");
-      if (!button || button.disabled) return;
-      const days = Number(button.getAttribute("data-window-days"));
-      if (!Number.isFinite(days) || days === state.days) return;
-      loadStatus(days);
-    });
-  }
   const lineSelect = el("line-select");
   if (lineSelect) {
     lineSelect.addEventListener("change", (event) => {
@@ -926,25 +1113,42 @@ function bindEvents() {
   const hardware = el("hardware-filter");
   if (hardware) {
     hardware.addEventListener("change", (event) => {
-      state.hardware = event.target.value || "";
-      renderMatrixSection();
-      renderRunSection();
+      setHardware(event.target.value);
+    });
+  }
+  const matrixHardware = el("matrix-hardware-filter");
+  if (matrixHardware) {
+    matrixHardware.addEventListener("change", (event) => {
+      setHardware(event.target.value);
     });
   }
   const onlyFailed = el("only-failed");
   if (onlyFailed) {
     onlyFailed.addEventListener("change", (event) => {
-      state.onlyFailed = Boolean(event.target.checked);
-      renderMatrixSection();
-      renderRunSection();
+      setOnlyFailed(event.target.checked);
+    });
+  }
+  const showPassing = el("show-passing-jobs");
+  if (showPassing) {
+    showPassing.addEventListener("change", (event) => {
+      setOnlyFailed(!event.target.checked);
     });
   }
   document.addEventListener("click", handleDocumentClick);
+  document.addEventListener("keydown", handleKeyDown);
 }
 
 function init() {
+  let hidden = false;
+  try {
+    hidden = localStorage.getItem(TREND_HIDDEN_KEY) === "1";
+  } catch (error) {
+    hidden = false;
+  }
   syncWindowButtons(state.days);
+  syncTrendMetricButtons();
   bindEvents();
+  applyTrendVisibility(hidden);
   loadStatus(state.days);
 }
 

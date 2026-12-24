@@ -1,0 +1,729 @@
+/* Nightly CI page styles.
+ *
+ * Adapted from the AMD Nightly CI page's inline <style> block
+ * (dashboard-mirror/sglang-ci/nightly-ci/index.html), plus the NPU-specific
+ * additions the page needs: matrix symbols, expandable job file details, the
+ * single warning alert, KPI wrapping at phone widths and the build-line tag.
+ * AMD's global stylesheet is vendored as amd-style.css.
+ */
+
+/* --- Status badges (AMD .status-badge palette) --------------------------- */
+
+.status-badge {
+  text-transform: capitalize;
+}
+
+.status-badge.passed,
+.status-badge.pass,
+.status-badge.success {
+  background-color: #d1e7dd;
+  color: #0f5132;
+}
+
+.status-badge.failed,
+.status-badge.fail,
+.status-badge.failure,
+.status-badge.timed_out,
+.status-badge.startup_failure {
+  background-color: #f8d7da;
+  color: #842029;
+}
+
+.status-badge.skipped,
+.status-badge.neutral {
+  background-color: #e2e3e5;
+  color: #41464b;
+}
+
+.status-badge.cancelled {
+  background-color: #fff3cd;
+  color: #664d03;
+}
+
+.status-badge.running,
+.status-badge.in_progress,
+.status-badge.queued,
+.status-badge.in-progress {
+  background-color: #cfe2ff;
+  color: #084298;
+}
+
+.status-badge.scheduled {
+  background-color: #ede7f6;
+  color: #4527a0;
+}
+
+.status-badge.unknown {
+  background-color: #e2e3e5;
+  color: #41464b;
+}
+
+/* --- Daily Run Overview --------------------------------------------------- */
+
+.run-row {
+  cursor: pointer;
+}
+
+.run-row:hover {
+  background-color: rgba(var(--bs-primary-rgb), 0.04);
+}
+
+.run-row.selected {
+  background-color: rgba(var(--bs-primary-rgb), 0.08);
+}
+
+.run-row:focus-visible {
+  outline: 2px solid var(--bs-primary);
+  outline-offset: -2px;
+}
+
+.overview-table > tbody > tr.run-row:hover > td {
+  background-color: rgba(var(--bs-primary-rgb), 0.04);
+}
+
+.overview-table > tbody > tr.run-row.selected > td {
+  background-color: rgba(var(--bs-primary-rgb), 0.08);
+}
+
+.overview-table td.overview-date {
+  vertical-align: top;
+}
+
+.run-row--invalid {
+  color: var(--bs-secondary-color);
+}
+
+.run-row--placeholder {
+  color: var(--bs-secondary-color);
+}
+
+.run-row--placeholder:hover {
+  background-color: transparent;
+}
+
+.duration-cell {
+  white-space: nowrap;
+}
+
+/* The run overview shares the row with Test Results, so on a laptop screen
+   it gets about 660px for eight columns. Tighter type and side padding keep
+   it inside that without a horizontal scrollbar. */
+.overview-table {
+  font-size: 0.8rem;
+}
+
+.overview-table > :not(caption) > * > * {
+  padding-left: 0.125rem;
+  padding-right: 0.125rem;
+}
+
+.overview-table .badge {
+  padding: 0.3em 0.45em;
+}
+
+.overview-table .overview-date {
+  white-space: nowrap;
+}
+
+.overview-table .run-status {
+  margin-left: 0.25rem;
+  white-space: nowrap;
+}
+
+.overview-table .run-link {
+  text-decoration: none;
+}
+
+.overview-table .run-link:hover {
+  text-decoration: underline;
+}
+
+.overview-table td,
+.overview-table th {
+  vertical-align: middle;
+}
+
+/* Bootstrap's yellow-600: plain text-warning is unreadable on white, and
+   text-warning-emphasis reads as brown rather than yellow. */
+.pass-rate-warn {
+  color: #cc9a06 !important;
+}
+
+/* Six stat cards share the same half-width header: one size down and
+   unwrapped, so "13m" and "104/104" stay on one line. */
+#selected-run-summary .fs-4 {
+  font-size: 1.2rem !important;
+  white-space: nowrap;
+}
+
+#selected-run-summary .kpi-sub {
+  font-size: 0.68rem;
+  line-height: 1.2;
+}
+
+.image-build-tag {
+  font-size: 0.65rem;
+  font-weight: 600;
+  vertical-align: baseline;
+}
+
+.badge--missed {
+  background-color: #fff3cd;
+  color: #664d03;
+  border: 1px solid #ffe69c;
+}
+
+.badge--pending {
+  background-color: #e7f1ff;
+  color: #084298;
+  border: 1px solid #b6d4fe;
+}
+
+/* --- Trend chart ---------------------------------------------------------- */
+
+.chart-container {
+  position: relative;
+  height: 180px;
+}
+
+.chart-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0 1rem;
+  text-align: center;
+  color: var(--bs-secondary-color);
+  font-size: 0.85rem;
+}
+
+/* --- Test Results --------------------------------------------------------- */
+
+.table-responsive.jobs-scroll {
+  max-height: 700px;
+  overflow-y: auto;
+}
+
+.results-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.results-table td {
+  overflow-wrap: anywhere;
+}
+
+.results-table td,
+.results-table th {
+  vertical-align: top;
+}
+
+.results-table td.text-center,
+.results-table th.text-center {
+  vertical-align: middle;
+}
+
+.results-table .status-badge {
+  white-space: nowrap;
+}
+
+.jobs-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f8f9fa;
+  box-shadow: inset 0 -1px 0 var(--bs-border-color);
+}
+
+.results-table > tbody > tr.job-row-fail > td {
+  background-color: #fff5f5;
+}
+
+/* Test Results ends where the left column does (the Pass Rate Trend card,
+   or the run overview when the trend is hidden) instead of running past it:
+   on wide screens the card is pinned to the column the row stretched to the
+   left side's height, and its job list scrolls inside. Stacked on narrow
+   screens it keeps a fixed cap. */
+@media (min-width: 992px) {
+  .results-col {
+    position: relative;
+    min-height: 420px;
+  }
+
+  .results-col > .card {
+    position: absolute;
+    inset: 0 calc(var(--bs-gutter-x) * 0.5);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .results-col > .card > .card-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .results-col #jobs-content {
+    height: 100%;
+  }
+
+  .results-col .table-responsive.jobs-scroll {
+    max-height: none;
+    height: 100%;
+  }
+}
+
+/* Job name and metadata */
+.job-name__main {
+  display: block;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.job-name__meta {
+  display: block;
+  margin-top: 0.1rem;
+  color: var(--bs-secondary-color);
+  font-size: 0.7rem;
+  line-height: 1.4;
+}
+
+.job-name__meta > span {
+  margin-right: 0.35rem;
+}
+
+.meta-badge {
+  display: inline-block;
+  font-size: 0.65rem;
+  font-weight: 600;
+  line-height: 1.5;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.meta-badge--hw {
+  background: #e7f1ff;
+  color: #084298;
+  border-color: #b6d4fe;
+}
+
+.meta-badge--kind {
+  background: #eef2f4;
+  color: #41464b;
+  border-color: #d3d9de;
+}
+
+.meta-badge--conditional {
+  background: #f3eefc;
+  color: #4527a0;
+  border-color: #d6c9f0;
+}
+
+/* Expandable failed-file / test-file details */
+.job-files {
+  font-size: 0.74rem;
+}
+
+.job-files__details > summary {
+  cursor: pointer;
+  color: var(--bs-secondary-color);
+  line-height: 1.4;
+}
+
+.job-files__details[open] > summary {
+  color: var(--bs-body-color);
+  font-weight: 500;
+}
+
+.job-files__details--failed > summary {
+  color: #b02a37;
+  font-weight: 600;
+}
+
+.job-files__section {
+  margin-top: 0.3rem;
+}
+
+.job-files__heading {
+  display: block;
+  margin-bottom: 0.1rem;
+  color: var(--bs-secondary-color);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.file-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem;
+  padding: 0.1rem 0;
+  border-top: 1px dashed var(--bs-border-color);
+}
+
+.file-list li:first-child {
+  border-top: 0;
+}
+
+.failed-file {
+  color: #b02a37;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.exit-code {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #f8d7da;
+  color: #842029;
+  font-size: 0.66rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.job-files__flags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.job-files__hint {
+  color: var(--bs-secondary-color);
+  font-size: 0.68rem;
+}
+
+.parse-warnings {
+  margin: 0.1rem 0 0;
+  padding-left: 1rem;
+  color: #997404;
+}
+
+/* --- Job Status Matrix ---------------------------------------------------- */
+
+#matrix-table .matrix-task {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #fff;
+  min-width: 220px;
+  max-width: 340px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+#matrix-head th {
+  background: #f8f9fa;
+}
+
+#matrix-head .matrix-task {
+  background: #f8f9fa;
+  z-index: 3;
+}
+
+#matrix-body tr.wf-section-header > td {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: #f0f1f3;
+  font-weight: 600;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+#matrix-table td,
+#matrix-table th {
+  vertical-align: middle;
+}
+
+.matrix-row__suite {
+  font-weight: 500;
+}
+
+.matrix-row__case {
+  display: block;
+  color: var(--bs-body-color);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.matrix-row__meta {
+  display: block;
+  color: var(--bs-secondary-color);
+  font-size: 0.68rem;
+}
+
+.matrix-row--persistent > td,
+.matrix-row--persistent > td.matrix-task {
+  background-color: #fff8e1 !important;
+}
+
+.matrix-cell-wrap {
+  padding: 0.28rem 0.15rem !important;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.matrix-cell-wrap .matrix-cell__tests {
+  display: block;
+  color: var(--bs-secondary-color);
+  font-size: 0.62rem;
+  line-height: 1.1;
+}
+
+.matrix-cell {
+  display: inline-block;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.cell--pass {
+  color: #198754;
+}
+
+.cell--fail {
+  color: #dc3545;
+}
+
+.cell--skip {
+  color: #6c757d;
+  font-weight: 400;
+}
+
+.cell--missing {
+  color: #b26a00;
+}
+
+.cell--not-scheduled {
+  color: #adb5bd;
+  font-weight: 400;
+}
+
+.cell--conditional {
+  color: #0d6efd;
+}
+
+.cell--running {
+  color: #0aa2c0;
+}
+
+.cell--unknown {
+  color: #adb5bd;
+}
+
+.matrix-fail-link {
+  color: #dc3545;
+  text-decoration: none;
+  font-weight: 800;
+}
+
+.matrix-fail-link:hover {
+  text-decoration: underline;
+}
+
+.badge--persistent {
+  background-color: #fff3cd;
+  color: #664d03;
+  border: 1px solid #ffe69c;
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.matrix-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.85rem;
+  line-height: 1.5;
+}
+
+.matrix-legend__label {
+  font-weight: 600;
+}
+
+.matrix-legend .matrix-cell {
+  font-size: 0.85rem;
+}
+
+.matrix-slot-coverage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+}
+
+.slot-coverage__item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.slot-coverage__label {
+  font-weight: 600;
+  color: var(--bs-body-color);
+}
+
+/* --- Warning alert -------------------------------------------------------- */
+
+.warning-alert {
+  font-size: 0.85rem;
+}
+
+.warning-alert > summary {
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.warning-alert .warning-list {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.warning-alert .warning-item {
+  margin-bottom: 0.25rem;
+}
+
+.warning-alert .warning-code {
+  margin-right: 0.25rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.warning-alert .warning-meta {
+  display: block;
+  color: var(--bs-secondary-color);
+  font-size: 0.72rem;
+}
+
+/* --- Error / empty states ------------------------------------------------- */
+
+#main-error .alert,
+#jobs-placeholder .alert {
+  text-align: left;
+}
+
+#main-error {
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+/* On a phone six fixed columns leave the job name about 40px, so each job
+   becomes a block: its name on a line of its own, then status, duration,
+   tests, files and log. The badges name themselves, so the column headers
+   go, and so does an empty cell's dash. Mirrors the AMD page's phone rules. */
+@media (max-width: 575.98px) {
+  .results-table,
+  .results-table tbody {
+    display: block;
+  }
+
+  .results-table thead {
+    display: none;
+  }
+
+  .results-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.6rem;
+    padding: 0.45rem 0.6rem;
+    border-bottom: 1px solid var(--bs-border-color);
+  }
+
+  .results-table > tbody > tr > td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    text-align: left !important;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .results-table td:first-child {
+    flex: 0 0 100%;
+    font-weight: 500;
+  }
+
+  .results-table td:empty,
+  .results-table td:has(> .text-muted:only-child):not(:has(.job-files__hint)) {
+    display: none;
+  }
+
+  .results-table tr.table-empty-row {
+    display: block;
+  }
+
+  .results-table tr.table-empty-row > td {
+    display: block !important;
+    flex: 0 0 100%;
+  }
+
+  .results-col .table-responsive.jobs-scroll {
+    max-height: 70vh;
+  }
+
+  /* The matrix's job names stay pinned while the dates scroll under them,
+     so at full length they covered the whole screen and no date was ever
+     visible. Capped, they wrap and leave the dates room. */
+  #matrix-table .matrix-task {
+    width: 40vw;
+    min-width: 40vw !important;
+    max-width: 40vw;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+
+  #matrix-table .wf-section-header > td {
+    white-space: normal;
+  }
+
+  #selected-run-summary > [class*="col"] {
+    flex: 0 0 33.3333%;
+    max-width: 33.3333%;
+  }
+
+  #selected-run-summary .fs-4 {
+    font-size: 1rem !important;
+  }
+
+  .overview-table {
+    font-size: 0.75rem;
+  }
+}
+
+/* Run selector fits beside the compact Hardware / Only failed controls. */
+#run-select {
+  max-width: 340px;
+}
+
+.matrix-row__meta-text {
+  margin-right: 0.2rem;
+}
+
+.matrix-row__meta > * {
+  margin-right: 0.15rem;
+}
+
+#run-meta span {
+  white-space: nowrap;
+}

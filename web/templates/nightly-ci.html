@@ -1,184 +1,207 @@
 {% extends "base.html" %}
 
+{% block head %}
+<link rel="stylesheet" href="{{ base_path }}/static/css/nightly-ci.css">
+{% endblock %}
+
 {% block content %}
-<div class="page-head">
-  <div class="page-head__text">
-    <h1 class="page-title">
-      <span class="page-title__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/><path d="M17 4v2M16 5h2"/></svg></span>
-      Nightly CI Health
-    </h1>
-    <p class="page-head__lede">Upstream nightly test pass/fail tracking — scheduled runs on <code>main</code>, NPU with NVIDIA alongside for comparison.</p>
-  </div>
-  <div class="page-head__actions">
-    <a class="btn btn-outline-primary" id="header-actions" target="_blank" rel="noopener" hidden>Actions</a>
-    <div class="window-switch" id="window-switch" role="group" aria-label="Time window">
-      <span class="window-switch__label" aria-hidden="true">Window</span>
-      {% for days in window_options %}
-      <button type="button" class="window-btn{% if days == default_window_days %} is-active{% endif %}" data-window-days="{{ days }}" aria-pressed="{{ 'true' if days == default_window_days else 'false' }}">{{ days }}d</button>
-      {% endfor %}
+<div class="row mb-3" id="nightly-header">
+  <div class="col">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <div>
+        <h1 class="display-6"><i class="bi bi-moon-stars"></i> Nightly CI Health</h1>
+        <p class="text-muted mb-0">Upstream nightly test pass/fail tracking — scheduled runs on <code>main</code>, Ascend NPU workflows</p>
+      </div>
+      <div class="d-flex gap-2 align-items-center flex-wrap" id="nightly-actions">
+        <small class="text-muted" id="window-range"></small>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="refresh-button" title="Refresh from the published snapshot" aria-label="Refresh from the published snapshot">
+          <i class="bi bi-arrow-clockwise"></i>
+        </button>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Time window" id="window-switch">
+          {% for days in window_options %}
+          <button type="button" class="btn btn-outline-secondary{% if days == default_window_days %} active{% endif %}" data-window-days="{{ days }}" aria-pressed="{{ 'true' if days == default_window_days else 'false' }}">{{ days }}d</button>
+          {% endfor %}
+        </div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="NPU workflow actions" id="workflow-actions">
+          <a href="#" class="btn btn-outline-info" id="action-pr-test" data-workflow-action="npu_nightly_pr" target="_blank" rel="noopener" title="Open the Nightly PR Test (NPU) workflow on GitHub" hidden><i class="bi bi-github"></i> PR Test</a>
+          <a href="#" class="btn btn-outline-primary" id="action-nightly" data-workflow-action="npu_nightly" target="_blank" rel="noopener" title="Open the Nightly Test (NPU) workflow on GitHub" hidden><i class="bi bi-github"></i> Nightly</a>
+          <a href="#" class="btn btn-outline-primary" id="action-image" data-workflow-action="npu_image" target="_blank" rel="noopener" title="Open the Release Docker Images Nightly (NPU) workflow on GitHub" hidden><i class="bi bi-github"></i> Release Docker Images</a>
+        </div>
+      </div>
     </div>
   </div>
 </div>
 
-<div id="page-state" class="page-state" role="status" aria-live="polite" hidden></div>
-<div id="warnings" class="warnings" aria-live="polite" hidden></div>
+<div id="main-loading" class="text-center py-5">
+  <div class="spinner-border text-primary" role="status" aria-hidden="true"></div>
+  <p class="mt-2 text-muted">Loading nightly CI data from the published snapshot…</p>
+</div>
+<div id="main-error" class="d-none" role="alert"></div>
 
-<section class="line-strip" id="health" aria-label="Line health">
-  <span class="line-strip__label">Line health</span>
-  <div class="line-cards" id="line-cards" aria-live="polite">
-    <p class="state state--loading">Loading line health…</p>
-  </div>
-</section>
+<div id="dashboard" class="d-none">
+  <div id="warnings" aria-live="polite"></div>
+  <div id="empty-state" class="alert alert-info d-none" role="status"></div>
 
-<div class="dashboard-row" id="dashboard">
-  <div class="col-lg-7">
-    <section class="card" id="overview-card" aria-labelledby="daily-title">
-      <div class="card-header">
-        <div class="card-header__row">
-          <h2 class="card-title" id="daily-title">Daily Run Overview</h2>
-          <a class="btn btn-outline-secondary" id="overview-actions" target="_blank" rel="noopener" hidden>Actions</a>
+  <div class="row g-4 mb-4" id="nightly-top">
+    <div class="col-lg-6">
+      <div class="card mb-3" id="overview-card">
+        <div class="card-header">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <h5 class="mb-0 text-nowrap">Daily Run Overview</h5>
+            <div class="d-flex flex-wrap justify-content-end align-items-center gap-2">
+              <select class="form-select form-select-sm py-0" id="line-select" style="width: auto;" aria-label="Workflow line filter" title="Which workflow lines to show in Daily Run Overview, the trend and the matrix.">
+                <option value="">All NPU lines</option>
+              </select>
+              <button type="button" class="btn btn-outline-secondary btn-sm py-0 text-nowrap" id="trend-toggle" aria-expanded="true" title="Show or hide the Pass Rate / Duration trend chart">
+                <i class="bi bi-graph-up"></i> <span>Hide trend</span>
+              </button>
+              <span class="badge bg-secondary" id="selected-run-label">—</span>
+            </div>
+          </div>
+          <div id="selected-run-summary" class="row g-2 text-center"></div>
         </div>
-        <div class="overview-controls">
-          <label class="control control--inline">
-            <span class="control__label">Line</span>
-            <select id="line-select" aria-label="Workflow line">
-              <option value="">Loading lines…</option>
-            </select>
-          </label>
-          <p class="overview-range" id="window-range" hidden></p>
+        <div class="card-body p-0">
+          <div class="table-responsive" style="max-height: 550px;">
+            <table class="table table-hover table-sm mb-0 overview-table" id="overview-table">
+              <thead class="table-light">
+                <tr>
+                  <th>Date</th>
+                  <th>Workflow</th>
+                  <th class="text-center">Jobs Passed</th>
+                  <th class="text-center">Failed</th>
+                  <th class="text-center" title="Jobs skipped or cancelled">Skip/<wbr>Cncl</th>
+                  <th class="text-center" title="Tests passed / total, from parsed job logs">Tests Passed</th>
+                  <th class="text-center">Pass Rate</th>
+                  <th class="text-center">Duration</th>
+                </tr>
+              </thead>
+              <tbody id="daily-rows"></tbody>
+            </table>
+          </div>
         </div>
       </div>
-      <div class="card-body">
-        <div id="overview-kpis" class="kpi-wrap" aria-live="polite">
-          <p class="state state--loading">Loading KPIs…</p>
-        </div>
-        <div class="table-scroll daily-scroll" id="daily-table" aria-live="polite">
-          <p class="state state--loading">Loading daily overview…</p>
-        </div>
-      </div>
-    </section>
 
-    <section class="card" id="trend-card" aria-labelledby="trend-title">
-      <div class="card-header card-header__row">
-        <h2 class="card-title" id="trend-title">Pass Rate Trend</h2>
-        <span class="muted card-note">Test lines only</span>
-      </div>
-      <div class="card-body">
-        <div class="chart-frame">
-          <canvas id="trend-chart" role="img" aria-label="Pass rate trend for test lines"></canvas>
-          <p id="trend-placeholder" class="chart-placeholder state state--empty">Loading trend data…</p>
+      <div class="card" id="trend-card">
+        <div class="card-header d-flex justify-content-between align-items-center py-2 flex-wrap gap-2">
+          <h6 class="mb-0" id="trend-title">Pass Rate Trend</h6>
+          <div class="d-flex gap-2 align-items-center flex-wrap">
+            <div class="btn-group btn-group-sm" role="group" aria-label="Trend metric" id="trend-metric">
+              <button type="button" class="btn btn-outline-secondary active" data-metric="pass_rate" aria-pressed="true">Pass Rate</button>
+              <button type="button" class="btn btn-outline-secondary" data-metric="duration" aria-pressed="false">Duration</button>
+            </div>
+            <span class="text-muted small"><i class="bi bi-calendar3"></i> Last <span id="range-label">{{ default_window_days }}</span> days</span>
+          </div>
+        </div>
+        <div class="card-body py-2">
+          <div class="chart-container">
+            <canvas id="trend-chart" role="img" aria-label="Pass rate trend for NPU test lines"></canvas>
+            <p id="trend-placeholder" class="chart-placeholder state state--empty">Loading trend data…</p>
+          </div>
         </div>
       </div>
-    </section>
-  </div>
+    </div>
 
-  <div class="col-lg-5">
-    <section class="card results-card" id="test-results" aria-labelledby="test-results-title">
-      <div class="card-header">
-        <div class="card-header__row">
-          <h2 class="card-title" id="test-results-title">Test Results</h2>
-          <a class="btn btn-outline-secondary" id="run-actions" target="_blank" rel="noopener" hidden>Actions</a>
-        </div>
-        <div class="toolbar toolbar--compact" id="job-filters">
-          <label class="control control--inline control--run">
-            <span class="control__label">Run</span>
-            <select id="run-select" aria-label="Run">
-              <option value="">Loading runs…</option>
-            </select>
-          </label>
-          <label class="control control--inline control--hw">
-            <span class="control__label">Hardware</span>
-            <select id="hardware-filter" aria-label="Hardware filter">
+    <div class="col-lg-6 results-col">
+      <div class="card" id="test-results">
+        <div class="card-header">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h5 class="mb-0">Test Results</h5>
+            <div class="d-flex gap-2 align-items-center flex-wrap">
+              <a class="btn btn-outline-secondary btn-sm" id="run-actions" href="#" target="_blank" rel="noopener" title="Open the selected run on GitHub" hidden><i class="bi bi-github"></i> Actions</a>
+              <span class="badge bg-light text-dark" id="selected-jobs-label">Select a run</span>
+            </div>
+          </div>
+          <div class="d-flex flex-wrap align-items-center gap-2 mt-2" id="job-filters">
+            <select class="form-select form-select-sm py-0" id="run-select" style="width: auto; max-width: 100%;" aria-label="Run"><option value="">Loading runs…</option></select>
+            <select class="form-select form-select-sm py-0" id="hardware-filter" style="width: auto;" aria-label="Hardware filter">
               <option value="">All hardware</option>
               <option value="a3">A3</option>
               <option value="a5">A5</option>
               <option value="950">950</option>
             </select>
-          </label>
-          <label class="control control--checkbox">
-            <input type="checkbox" id="only-failed">
-            <span>Only failed</span>
-          </label>
+            <div class="form-check mb-0">
+              <input class="form-check-input" type="checkbox" id="only-failed" title="Show only failed/abnormal jobs; synced with the matrix Show passing jobs switch">
+              <label class="form-check-label small" for="only-failed">Only failed</label>
+            </div>
+          </div>
+        </div>
+        <div class="card-body p-0">
+          <div id="jobs-placeholder" class="text-center text-muted py-4">
+            <i class="bi bi-arrow-left-circle" style="font-size: 2rem;"></i>
+            <p class="mt-2 mb-0">Click a row in Daily Run Overview to see job details</p>
+          </div>
+          <div id="jobs-content" class="d-none">
+            <p id="run-meta" class="small text-muted px-3 pt-2 mb-0"></p>
+            <p id="jobs-note" class="small text-muted px-3 py-1 mb-0" hidden></p>
+            <div class="table-responsive jobs-scroll">
+              <table class="table table-sm table-hover table-wrap mb-0 results-table" style="font-size: 0.82rem;">
+                <thead class="table-light">
+                  <tr>
+                    <th>Job Name</th>
+                    <th class="text-center" style="width: 68px;">Status</th>
+                    <th class="text-center" style="width: 64px;">Duration</th>
+                    <th class="text-center" style="width: 56px;">Tests</th>
+                    <th class="text-center" style="width: 124px;">Files</th>
+                    <th class="text-center" style="width: 38px;">Log</th>
+                  </tr>
+                </thead>
+                <tbody id="job-rows"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </div>
-      <div class="card-body card-body--flush">
-        <div id="run-summary" class="run-summary" aria-live="polite">
-          <p class="state">Select a run to view its jobs.</p>
+    </div>
+  </div>
+
+  <div class="card mb-4" id="matrix-card">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <h5 class="mb-0"><i class="bi bi-table"></i> Job Status Matrix</h5>
+      <div class="d-flex gap-2 align-items-center flex-wrap">
+        <div class="form-check form-switch mb-0">
+          <input class="form-check-input" type="checkbox" id="show-passing-jobs" checked title="Show passing matrix rows; synced with Only failed (unchecked = only failed/abnormal rows)">
+          <label class="form-check-label small" for="show-passing-jobs">Show passing jobs</label>
         </div>
-        <div class="table-scroll run-jobs-scroll" id="run-jobs" aria-live="polite">
-          <p class="state state--loading">Loading job results…</p>
+        <div class="d-flex align-items-center gap-1">
+          <label class="small text-muted mb-0" for="matrix-hardware-filter">Hardware</label>
+          <select class="form-select form-select-sm" id="matrix-hardware-filter" style="width: auto;" aria-label="Matrix hardware filter">
+            <option value="">All</option>
+            <option value="a3">A3</option>
+            <option value="a5">A5</option>
+            <option value="950">950</option>
+          </select>
+        </div>
+        <div class="btn-group btn-group-sm flex-wrap" role="group" aria-label="NPU lines" id="matrix-line-filter">
+          <button type="button" class="btn btn-outline-secondary active" data-matrix-line="" aria-pressed="true">All NPU lines</button>
         </div>
       </div>
-    </section>
+    </div>
+    <div class="card-body p-0">
+      <div class="table-responsive matrix-scroll" id="matrix-scroll" style="max-height: 600px; overflow: auto;">
+        <table class="table table-sm table-striped mb-0 small" id="matrix-table">
+          <thead class="table-light" id="matrix-head"></thead>
+          <tbody id="matrix-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card-footer bg-white px-3 py-2">
+      <div class="matrix-legend small text-muted" id="matrix-legend">
+        <span class="matrix-legend__label">Cells:</span>
+        <span class="matrix-legend__item"><span class="matrix-cell cell--pass">✓</span> Pass</span>
+        <span class="matrix-legend__item"><span class="matrix-cell cell--fail">✗</span> Fail</span>
+        <span class="matrix-legend__item"><span class="matrix-cell cell--skip">○</span> Skip</span>
+        <span class="matrix-legend__item"><span class="matrix-cell cell--missing">⊘</span> Missing</span>
+        <span class="matrix-legend__item"><span class="matrix-cell cell--not-scheduled">·</span> Not scheduled</span>
+        <span class="matrix-legend__item"><span class="matrix-cell cell--conditional">◐</span> Conditional</span>
+        <span class="matrix-legend__item"><span class="matrix-cell cell--running">⧖</span> Running</span>
+        <span class="matrix-legend__item"><span class="matrix-cell cell--unknown">?</span> Unknown</span>
+        <span class="matrix-legend__item"><span class="badge badge--persistent">Persistent failure (N fails)</span> ≥3 failed days or latest 2 consecutive</span>
+        <span class="matrix-legend__item">Tests under a cell are parsed Test Summary counts when known; otherwise hover for —.</span>
+      </div>
+      <div class="matrix-slot-coverage small text-muted mt-1" id="matrix-slot-coverage"></div>
+    </div>
   </div>
 </div>
-
-<section class="card matrix-card" id="matrix" aria-labelledby="matrix-title">
-  <div class="card-header">
-    <div class="card-header__row">
-      <h2 class="card-title" id="matrix-title">Job Status Matrix</h2>
-      <span class="muted card-note">Selected line · Hardware and Only failed filters above apply</span>
-    </div>
-  </div>
-  <div class="card-body card-body--flush">
-    <div class="table-scroll matrix-scroll" id="matrix-table" aria-live="polite">
-      <p class="state state--loading">Loading status matrix…</p>
-    </div>
-  </div>
-</section>
-
-<section class="card explanation-card" id="explanation" aria-labelledby="explanation-title">
-  <details class="explanation-details">
-    <summary class="explanation-summary">
-      <span class="explanation-summary__title" id="explanation-title">How to read this page</span>
-      <span class="muted explanation-summary__hint">Definitions used for every number on this page. Click to expand.</span>
-    </summary>
-    <div class="explanation-body">
-      <dl class="explanation-list">
-        <div class="explanation-row">
-          <dt>Lines</dt>
-          <dd>All configured workflow lines are shown as compact line-health chips above: NPU nightly, NPU nightly PR, NPU image build, and the NVIDIA comparison lines. The NPU image build line is the only build line.<ul class="explanation-lines" id="explanation-lines" hidden></ul></dd>
-        </div>
-        <div class="explanation-row">
-          <dt>Event filter</dt>
-          <dd>Only scheduled runs (<code>event=schedule</code>) count toward line health, pass rates, the trend, and the matrix. <code>pull_request</code> and <code>workflow_dispatch</code> runs are excluded.</dd>
-        </div>
-        <div class="explanation-row">
-          <dt>Slots and grace</dt>
-          <dd>Expected slots come from each line's cron schedule. A slot is marked <code>missed</code> after its expected time plus the 4-hour grace period passes with no valid scheduled run; slots whose grace has not passed are <code>pending</code>. Every line-health chip, daily row, and matrix reports expected/met/missed/pending slot coverage (<code>slot_coverage</code>), and missed slots are listed with their local time. Days without an expected slot are <code>not_scheduled</code>. Conditional jobs are marked <code>conditional</code> when absent on a valid-run day; a missed line slot still shows <code>missing</code> (and the line's missed slot coverage is surfaced on the chip and in the daily overview).</dd>
-        </div>
-        <div class="explanation-row">
-          <dt>Persistent failure</dt>
-          <dd>A matrix row is tagged <code>Persistent failure (N fails)</code> when it has at least 3 failed days in the window or at least 2 consecutive failed cells ending at the newest date. The row is also highlighted; this summarises observed cell states and is not a root-cause judgement.</dd>
-        </div>
-        <div class="explanation-row">
-          <dt>Excluded jobs</dt>
-          <dd>Failure-analysis, cross-reference recommendation, and test-recommendation jobs are never collected, counted, or displayed in line-health chips, daily counts, Test Results, run detail, or the matrix (their exact names are documented in the README and data contract). Gate, build, and configuration jobs such as <code>check-all-jobs</code>, <code>pr-gate</code>, <code>build</code>, <code>merge</code>, <code>check-changes</code>, and <code>set-image-config</code> remain.</dd>
-        </div>
-        <div class="explanation-row">
-          <dt>Windows</dt>
-          <dd>The 7-day and 14-day windows both end today in <code>Asia/Shanghai</code>. Changing the window updates the line-health chips, KPIs, daily overview, trend, and matrix together.</dd>
-        </div>
-        <div class="explanation-row">
-          <dt>Timezone</dt>
-          <dd>Run dates are grouped by start date in <code>Asia/Shanghai</code>. Raw timestamps are stored in UTC.</dd>
-        </div>
-        <div class="explanation-row">
-          <dt>Pass rate</dt>
-          <dd>Completed valid scheduled runs only: <code>passed / (passed + failed)</code>. In-progress and cancelled runs are excluded from the denominator. Image build runs never enter test pass rates; the image build line shows its build success rate separately.</dd>
-        </div>
-        <div class="explanation-row">
-          <dt>Build line</dt>
-          <dd><code>npu_image</code> (Release Docker Images Nightly) shows build and merge jobs only. It has no test counts and is excluded from test pass rates and the trend.</dd>
-        </div>
-        <div class="explanation-row">
-          <dt>Logs and missing data</dt>
-          <dd>Test counts come from job logs (<code>Test Summary</code> and <code>TIMINGS</code>). A job whose log was never fetched shows <code>log unavailable</code>; a fetched log with no parseable markers shows <code>log fetched; no Test Summary/TIMINGS</code>. Missing or unparsed values display as <code>—</code> and are never counted as 0; job conclusions and Actions links are kept. A day with runs but no fetched job list shows <code>—</code> for job counts. Logs may come from cache or an earlier collection, and this page is a static snapshot.</dd>
-        </div>
-      </dl>
-    </div>
-  </details>
-</section>
 {% endblock %}
 
 {% block scripts %}

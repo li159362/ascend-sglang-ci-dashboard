@@ -1,0 +1,10 @@
+bootstrap-icons@1.11.0 (npm package, https://www.npmjs.com/package/bootstrap-icons)
+Vendored from cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0:
+  - bootstrap-icons.min.css  (85875 bytes, sha256 42cc7996b4ad1d9c91f5112a85417c890b7bdd7d3a73c2c62143f3a4e87046b2)
+  - fonts/bootstrap-icons.woff2
+  - fonts/bootstrap-icons.woff
+  - LICENSE (MIT)
+
+Note: the upstream 1.11.0 CSS header comment still reads "Bootstrap Icons v1.10.5";
+the file contents match the 1.11.0 npm package exactly (see the sha256 above). The
+fonts are served locally from fonts/ via the CSS url() references.

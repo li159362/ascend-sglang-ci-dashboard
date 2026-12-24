@@ -95,12 +95,12 @@
 | ID | 优先级 | 需求 |
 |---|---|---|
 | FR-NC-01 | Must | 顶部提供 7d/14d 切换（默认 7d）；切换后所有模块同步；窗口长度/日期范围可见。 |
-| FR-NC-02 | Must | 3 条 NPU 线路健康卡：状态徽章、最新 scheduled 有效 run 的结论/时间/链接、窗口通过率（含分子/分母）、streak、是否 running；构建线显示构建成败（不显示测试通过率）；点击跳转 Actions。 |
-| FR-NC-03 | Must | Daily Run Overview：日期（Asia/Shanghai）× 线路展示 run 数、job 通过/失败/跳过、测试项通过/总数（测试线）、进行中标记；构建线不显示测试数；点击某天可定位/切换到该天 run。 |
-| FR-NC-04 | Must | Pass Rate Trend：测试线路按 run/按日通过率折线（hover 数值/链接）；无数据日不伪造 0；构建线不进入测试通过率趋势。 |
-| FR-NC-05 | Must | Test Results：支持选择线路与 run；默认自动选「最新 scheduled 有效 run」；测试线展示 job 表（suite/partition/hardware/状态/耗时/tests passed-total/日志或 Actions 链接）并可展开文件级 TIMINGS；构建线展示 build/merge job 表（无 tests 列/显示 `—`）。 |
-| FR-NC-06 | Must | Job Status Matrix：按 suite/job × 最近 N 个 run/天展示 pass/fail/skip/missing/not_scheduled/conditional/running；支持线路、硬件、仅失败/仅异常筛选；持续失败显著标识；条件 job 不判 missing。 |
-| FR-NC-07 | Must | 严格区分 `not_scheduled`（该日/槽位本就不应跑）、`missed`（应跑超过宽限仍无有效 run）、`conditional`（条件 job 本轮不应跑/未出现）；无法判断 → `unknown`；口径说明可见。 |
+| FR-NC-02 | Must | 页面头部：`Nightly CI Health` + 说明、7d/14d、刷新、3 个 NPU workflow Actions（PR Test / Nightly / Release Docker Images）；Daily Run Overview 头部展示选中 run 的 6 张 KPI 卡（Jobs Passed / Failed / Skip/Cncl / Tests Passed / Pass Rate 或 Build Rate / Total Duration），随选中 run 更新；构建线不显示测试数。线路槽位覆盖、missed/pending 与状态由日报行、矩阵底部 slot coverage 与 warning 暴露（2026-12-24 起不再有独立 line cards）。 |
+| FR-NC-03 | Must | Daily Run Overview：按日期分组（rowspan）、每条 scheduled run 一行（Date / Workflow / Jobs Passed / Failed / Skip/Cncl / Tests Passed / Pass Rate / Duration）；构建线标注 Image build 且无测试数；槽位 missed/pending 徽章与无 run 日的 `Scheduled` 占位行可见；点击行选中该 run（键盘 Enter/Space 同样可选中）；无数据 `—`。 |
+| FR-NC-04 | Must | Pass Rate Trend：测试线路按日 run 通过率折线，支持 Pass Rate / Duration 切换（Duration = 当日完成有效 run 的 duration 合计，单位小时）；hover 显示数值、run 数与时长；无数据日为断点不伪造 0；构建线不进入趋势；支持隐藏趋势（localStorage 记忆）。 |
+| FR-NC-05 | Must | Test Results：run 选择器（按线路分组）+ Hardware / Only failed 筛选；默认自动选当前线路过滤下的首条 run；job 表列 Job Name / Status / Duration / Tests / Files / Log；失败优先排序；文件级 TIMINGS 与失败文件/exit code/timeout/parse warnings 收在可展开 `<details>`；`log_available`/`log_parsed` 提示保留；构建线 build/merge job 的 tests 显示 `—`。 |
+| FR-NC-06 | Must | Job Status Matrix：按 suite/job × 日期（新→旧）展示 pass/fail/skip/missing/not_scheduled/conditional/running/unknown 符号 + 图例 + tooltip；行按线路分组；支持 Show passing jobs（与 Only failed 互逆联动）、Hardware、线路按钮筛选；持续失败行 `Persistent failure (N fails)` 徽章 + 高亮；条件 job 不判 missing；已解析测试数显示在单元格符号下（未知在 tooltip 为 `—`）；底部展示矩阵顶层 slot coverage。 |
+| FR-NC-07 | Must | 严格区分 `not_scheduled`（该日/槽位本就不应跑）、`missed`（应跑超过宽限仍无有效 run）、`conditional`（条件 job 本轮不应跑/未出现）；无法判断 → `unknown`；口径写入 README、矩阵图例与 tooltip（2026-12-24 起不再保留旧底部说明区）。 |
 | FR-NC-08 | Must | running：有 queued/in_progress 的 scheduled run（含昨日开始今日未完）时显示 running，不得用昨天结果误标；跨天 run 按开始日期归属并标注 ongoing。 |
 | FR-NC-09 | Must | 所有 job/run 提供 Actions 链接（及可用时日志链接）；无链接记录明确显示（如已删除/无权访问），不空白。 |
 | FR-NC-10 | Must | 数据降级：日志缺失/获取失败/部分 job 未解析时显示 warning，测试数显示 `—`，不按 0 计；保留可用的 job 级结论。 |
@@ -108,20 +108,22 @@
 | FR-NC-12 | Should | 过滤：线路、硬件（A3/A5/950）、状态、仅失败；run 选择器可按日期/run 号搜索。 |
 | FR-NC-13 | Must | 仅 NPU 线路：配置、数据与页面只包含 NPU 线路（当前 `npu_nightly`、`npu_nightly_pr`、`npu_image`）；`npu_image` 保持独立构建线；新线路须先改配置/契约/文档再展示。 |
 | FR-NC-14 | Must | 失败展示：失败状态 + 失败 job 名/链接 + 文件级失败（TIMINGS passed=false / FAILED 行）+ exit code/日志链接；`exit code 137` 只作事实；不做根因/分类/AI/人工备注。 |
-| FR-NC-15 | Must | 页面说明区写清线路、事件过滤、槽位/宽限、窗口、时区、通过率定义、构建线口径、日志来源与缺失说明。 |
+| FR-NC-15 | Must | 口径说明写入 README（UI 与 How the numbers are computed）、矩阵图例、tooltip 与 warning 文案；页面按 AMD Nightly CI 克隆，不再保留旧的底部 `How to read this page` 说明区。 |
 | FR-NC-16 | Must | 构建线 `npu_image`：作为独立线路展示 build/merge job 状态/耗时/链接；不参与测试通过率/测试数；与测试线视觉上区分（如 “Image build” 标签）。 |
-| FR-NC-17 | Must | UI 英文（对齐 AMD 术语）；公共壳含静态快照提示、Updated X ago、空/错/降级、404、资源本地化；Copy/CSV/GitHub Status/时区切换后置。 |
+| FR-NC-17 | Must | UI 英文（对齐 AMD 术语）；公共壳含静态快照提示、Last Updated（Asia/Shanghai 绝对时间）、固定时区徽章、GitHub 下拉链接、loading/空/错/降级、404、资源全部本地化（Bootstrap 5.3.0 / Bootstrap Icons 1.11.0 / AMD style.css / Chart.js 4.6.3）；Copy/CSV、时区切换、live GitHub 状态点、AI 报告区后置。 |
 
 ## 7. 界面线框（英文 UI）
 
-- Header：`Nightly CI`；window switch `7d / 14d`；`Updated X ago`；static snapshot note；timezone label `Asia/Shanghai`.
-- Line cards：3 张（NPU Nightly、NPU Nightly PR、NPU Nightly Image）；每张含状态、latest run、pass rate（构建线为 build success rate，明确标注）、streak、running。
-- Daily Run Overview：date × line 表格；构建线列只显示 build job pass/fail，无 tests。
-- Pass Rate Trend：测试线路；构建线不纳入。
-- Test Results：line/run selector；job 表；展开文件级失败/耗时；构建线仅 job。
-- Job Status Matrix：rows = suite/job；cells = pass/fail/skip/missing/not_scheduled/conditional/running；构建线 rows build/merge。
-- 失败区与 AI 区：**不提供** AI/失败分析；可保留最小扩展位但不显示假功能；失败信息在 Test Results / 矩阵中展示。
-- 状态以颜色 + 文字/图标双编码；统计卡 tooltip 或说明显示分子/分母/范围。
+> **2026-12-24 更新（用户标准见根 `AGENTS.md`）**：Nightly CI 页面按 AMD Nightly CI 1:1 克隆——Bootstrap 5.3.0 + Bootstrap Icons 1.11.0 + AMD `style.css`（light-only 适配）与本地 Chart.js 4.6.3；NPU 数据与 3 条 NPU 线路。旧的自定义 Line cards、底部 `How to read this page` 说明区与旧 warning strip 已移除；AI 报告区（Cause & Fix PRs / CI Monitor Daily Report / CI Failures by PR Author）因上游报告未采集而整体缺省，不伪造。以下为当前线框。
+
+- 公共壳（AMD 同款）：蓝色 `navbar navbar-expand-lg navbar-dark bg-primary`（`SGLang Dashboard` + `NPU` 徽章；Summary / Coverage / Benchmarks / Nightly CI[active] / Day-0 / Docker Images / Runner Health / NPU PRs，未来页 disabled + Coming soon；右侧 GitHub 下拉：3 个 NPU workflow + SGLang Repo + GitHub Status，链接由快照动态填充）；`static-banner`；右侧 `Last Updated: YYYY-MM-DD HH:MM:SS (Asia/Shanghai)` + 固定时区徽章；footer；404 卡片。
+- Header：`Nightly CI Health`（moon icon）+ `Upstream nightly test pass/fail tracking — scheduled runs on main, Ascend NPU workflows`；window range；refresh；`7d / 14d`；workflow Actions `PR Test`（info）/ `Nightly` / `Release Docker Images`；无 NV/AMD 专用按钮。
+- Daily Run Overview（左 `col-lg-6`）：头部 `line-select`（`All NPU lines` + 3 条线路）、`Hide trend`、selected-run 徽章（`date · line · #run`）与选中 run 的 6 张 KPI 卡（Jobs Passed / Failed / Skip/Cncl / Tests Passed / Pass Rate 或 Build Rate / Total Duration）；表格 `table table-hover table-sm overview-table`（max-height 550px）：Date / Workflow / Jobs Passed / Failed / Skip/Cncl / Tests Passed / Pass Rate / Duration；日期 rowspan 分组、每条 scheduled run 一行；行内 run 状态图标 + `#run_number` GitHub 链接；`Image build` 标签且无测试数；missed/pending 徽章；无 run 日按 slot coverage 显示 `Scheduled`（下一槽位时间）或 missed 占位行；`—` 表示未知；点击行/键盘选中该 run，选中行高亮；行 Pass Rate 为该 run 的 run-based 成败（100.0% / 0.0% / running / `—`）。
+- Pass Rate Trend（左下方）：`Pass Rate` / `Duration` 切换、`Last N days`、180px Chart.js；仅测试线（构建线排除）；无完成有效 run 的日期为断点（null，不画 0）；Pass Rate 为当日 `passed / (passed + failed)`（valid scheduled completed runs）；Duration 为当日完成有效 run 的 duration 合计（小时）；点按线色 + 通过率区间/慢 run 点色。
+- Test Results（右 `col-lg-6 results-col`）：头部 `Test Results` + run Actions + 选中 jobs 徽章（`passed/total passed`）+ `run-select`（按线路分组）+ Hardware + Only failed；job 表 `results-table`（固定布局）：Job Name / Status / Duration / Tests / Files / Log；失败优先排序；Files 内为可展开 `<details>`（失败文件 + exit code/timeout、测试文件 + 耗时、parse warnings）；从未取日志显示 `log unavailable`，取到未解析显示 `log fetched; no Test Summary/TIMINGS`；构建线 tests `—`；`run-meta` 行显示 run id / created / head / attempt / duration。
+- Job Status Matrix（全宽）：`Show passing jobs` 开关（与 Only failed 互逆联动）、Hardware、线路按钮组（All NPU lines / Nightly Test / PR Test / Docker Images，与 Overview line filter 同步）；`Task` 列 sticky；每线路分组标题；日期列新→旧；单元格符号 ✓ / ✗ / ○ / ⊘ / · / ◐ / ⧖ / ? + tooltip（run/job id、tests `—` 或数值）；已知测试数显示在符号下；失败格链到 job 日志；持续失败 `Persistent failure (N fails)` 徽章 + 行高亮；底部图例 + 每线路 slot coverage（met/expected、missed 徽章 + 本地时间、pending 徽章 + 下一槽位）。
+- 警告/状态：`warnings` 为一个折叠的 Bootstrap `alert alert-warning`（degraded 摘要 + 展开后逐条 code/message/source/time）；`main-loading` 居中 spinner；`main-error` Bootstrap danger alert + Retry；运行详情 404 在 Test Results 内给出 error + Retry，同时保留 run-record 的 KPI/徽章；空快照显示 `empty-state` alert-info、KPI `—`、空表/空矩阵/趋势占位、禁用选择器；404 页面使用公共 Bootstrap 壳。
+- 状态双编码：颜色 + 文字/图标/符号；KPI 与表格 tooltip 给出分子/分母/未知原因；口径详见 README。
 
 ## 8. 边界情况
 

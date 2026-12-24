@@ -1,6 +1,6 @@
 # Ascend SGLang CI Dashboard · Handoff
 
-> 最后更新：2026-12-24（Nightly CI 实现、验收与全分支评审修复完成；同日按用户新标准移除 NVIDIA 线路，NPU 3 线路快照已重采；当前状态见 §3.1）
+> 最后更新：2026-12-24（Nightly CI 实现、验收与全分支评审修复完成；同日按用户新标准移除 NVIDIA 线路，NPU 3 线路快照已重采；同日按用户「1:1 照抄 AMD」标准完成 Nightly CI 页面 AMD 克隆并通过真实快照浏览器冒烟；当前状态见 §3.1）
 > 目的：切换 DSH 工作区后，新 session 不依赖旧聊天历史，也能按当前状态继续。
 
 ## 1. 先做什么
@@ -17,10 +17,13 @@
 > （`fb055e5` + 后续文档提交；见 `docs/design/04-review-log.md` §3.9 与 `.superpowers/sdd/2026-12-24-nightly-ci/final-fix-report.md`）。
 > **同日后续修订**：按用户新标准（根 `AGENTS.md`），NPU 看板只展示 NPU 线路；NVIDIA 对照线已从配置、采集、契约、测试与页面移除，
 > 当前线路为 `npu_nightly`、`npu_nightly_pr`、`npu_image`，真实快照已按 3 线路重采（见 §3.1）。
-> 新 session 请先读 `README.md`（安装/采集/构建/预览/测试命令）、本文件 §3.1（当前状态、真机结果、限制与下一步）以及
+> **同日 UI 克隆**：按用户新标准（根 `AGENTS.md`；用户原话「直接照抄 AMD 这个页面都行，不需要你发挥」），Nightly CI 页面已 1:1 克隆 AMD Nightly CI 页面：
+> 本地化 Bootstrap 5.3.0 / Bootstrap Icons 1.11.0 / AMD `style.css` / Chart.js 4.6.3；旧 line cards、旧 warning strip、底部 `How to read this page` 说明区已移除；AI 报告区（Cause & Fix / CI Monitor Daily Report / CI Failures by PR Author）因上游未采集而缺省；NPU 3 线路，无 NVIDIA。
+> 验证：pytest **673 passed, 2 skipped**；Node **42 passed**；真实快照 headless Chrome 冒烟 **80/80**；证据见 `.superpowers/sdd/2026-12-24-nightly-ci/ui-clone-amd-report.md`、`ui-clone-smoke.txt` 与 `ui-clone-amd-*.png`（gitignored）。
+> 新 session 请先读 `README.md`（安装/采集/构建/预览/测试命令 + UI 说明）、本文件 §3.1（当前状态、真机结果、限制与下一步）以及
 > `docs/design/04-review-log.md` 的 §3 验收记录（6 线路历史证据，已加注含 §3.9 更正）。`NEXT_SESSION_PROMPT.md` 是调研阶段的启动提示，仅作历史参考。
 
-当前阶段：**Nightly CI 已实现、验收并完成最终全分支评审修复（分支 `feat/nightly-ci`）；其他页面（Coverage / Day-0 / NPU PRs）仍待业务确认。**
+当前阶段：**Nightly CI 已实现、验收、完成最终全分支评审修复，并按 AMD Nightly CI 1:1 克隆 UI（分支 `feat/nightly-ci`）；其他页面（Coverage / Day-0 / NPU PRs）仍待业务确认（导航中为 disabled / Coming soon）。**
 
 ## 2. 项目范围
 
@@ -81,21 +84,28 @@ http://127.0.0.1:8899/sglang-ci/
   [docs/plans/2026-12-24-nightly-ci.md](docs/plans/2026-12-24-nightly-ci.md)。
 - 验收证据：`docs/design/04-review-log.md` §3（6 线路历史验收，已加注）；3 线路快照验证记录在
   `.superpowers/sdd/2026-12-24-nightly-ci/remove-nvidia-report.md`（gitignored）。
-- 测试基线（2026-12-24，移除 NVIDIA 线路后）：`python -m pytest -q` → **665 passed, 2 skipped**（2 个 skip 为 Windows 上跳过的
-  POSIX 文件权限测试）；`node --test tests/js/nightly-render.test.mjs` → **26 passed**（Node 为 dev-only）。e2e 用 fixture + loopback HTTP，
-  不访问外网。干净副本 + 新 venv 已验证 `pip install -e ".[dev]"`、`import collector`、裸 `pytest`。
+- 测试基线（2026-12-24，AMD UI 克隆后）：`python -m pytest -q` → **673 passed, 2 skipped**（2 个 skip 为 Windows 上跳过的
+  POSIX 文件权限测试）；`node --test tests/js/nightly-render.test.mjs` → **42 passed**（Node 为 dev-only）；真实快照 headless Chrome
+  冒烟 **80/80**（本地证据 `ui-clone-smoke.txt`）。e2e 用 fixture + loopback HTTP，不访问外网。干净副本 + 新 venv 已验证
+  `pip install -e ".[dev]"`、`import collector`、裸 `pytest`。
+- UI 克隆提交：`style: clone AMD Nightly CI page for NPU dashboard`（`feat/nightly-ci`）；文档更新：README（UI/口径/构建/限制）、
+  `docs/specs/002-nightly-ci/spec.md` §7（界面线框）、`docs/design/01-architecture.md`（Nightly 线框）、`docs/design/05-decisions.md` §6。
 
 **已实现范围**
 
 - 3 条 NPU 线路：`npu_nightly`（test）、`npu_nightly_pr`（test）、`npu_image`（独立 `image_build` 线，仅 build/merge job，
   无测试数，不进测试通过率/趋势）；只统计 `event=schedule`；配置/状态/矩阵/run 详情均不含 NVIDIA 线路。
-- 7d/14d 窗口；线路健康卡（含 `slot_coverage` expected/met/missed/pending 与 missed 槽位本地时间；有 missed 槽位时徽章至少
-  `warn`，无有效 run 且 missed → `missed`，仅 pending/无期望槽位 → `not_scheduled`）；Daily Run Overview（含每日 missed
-  slots；job 列表获取失败时 job 计数显示 `—` 而非 0）；Pass Rate Trend（测试线）；Test Results（自动选最新 scheduled
-  有效 run、job 表、文件级 TIMINGS、失败文件 + exit code、Actions 链接、`log_available`/`log_parsed`）；Job Status Matrix
-  （pass/fail/skip/missing/not_scheduled/conditional/running，行级 `Persistent failure (N fails)` 标记/高亮：≥3 个 fail 日
-  或最新连续 ≥2 fail）；说明区（含条件 job 与 missed 优先级、slot 覆盖、持续失败、排除 job、日志状态）；loading / error /
-  empty / degraded / static-snapshot 状态；英文界面；资源本地化（Chart.js 4.6.3）。
+- UI（AMD Nightly CI 1:1 克隆，2026-12-24）：本地化 Bootstrap 5.3.0 CSS/JS + Bootstrap Icons 1.11.0 CSS/字体 + AMD `style.css`
+  （light-only 适配）+ 本地 Chart.js 4.6.3；蓝色 navbar（NPU 等价页签，未来页 disabled + Coming soon；GitHub 下拉动态链接）、
+  static-banner、Last Updated（Asia/Shanghai 绝对时间）+ 固定时区徽章、`Nightly CI Health` header + 7d/14d + refresh + 3 个
+  NPU workflow Actions（PR Test / Nightly / Release Docker Images）。左 `col-lg-6`：Daily Run Overview（line filter / Hide trend /
+  selected-run 徽章 / 选中 run 的 6 KPI / 每条 scheduled run 一行并按日期 rowspan 分组 / run 链接 / Image build 标签 /
+  missed-pending 徽章 / Scheduled 占位行 / 行点击与键盘选中）+ Pass Rate Trend（Pass Rate/Duration 切换、Last N days、180px、
+  仅测试线）；右 `col-lg-6`：Test Results（run-select / Hardware / Only failed / job 表 Job Name-Status-Duration-Tests-Files-Log /
+  可展开文件详情 / 日志状态提示 / run meta / run 404 + Retry）。全宽 Job Status Matrix（Show passing jobs 与 Only failed 互逆
+  联动、Hardware、线路按钮、sticky Task、分组头、8 种符号 + 图例 + tooltip、测试数、`Persistent failure (N fails)` 高亮、
+  fail 格链 job 日志、底部 slot coverage 条）。警告为一个折叠 Bootstrap `alert-warning`；loading/error/empty/degraded/404；
+  英文界面；无外部 CDN/外链资源。旧 line cards、旧 warning strip、底部说明区与 AI 报告区均已移除/缺省。
 - 采集：run 列表服务端按 `event=schedule` + `created>=窗口起点` 过滤；job 级结果与日志解析（Test Summary、TIMINGS、FAILED、
   exit code 仅作事实）；日志缓存 `data/cache/nightly-ci/logs/`（发布 JSON 与日志缓存替换前 `chmod 0644`）；限并发 + 重试；
   单 job 解析异常隔离为 `LOG_PARSE_FAILED`；失败写 warning，不写 0；未知用 `null`/`—`；`log_available`（已取到原始日志）
@@ -131,8 +141,8 @@ http://127.0.0.1:8899/sglang-ci/
 - **槽位覆盖（14d，真实）**：`npu_nightly` 14/14/0/0；`npu_nightly_pr` **28 期望 / 26 met / 2 missed / 0 pending**
   （missed 本地 2026-12-11 04:00、2026-12-12 04:00）；`npu_image` 14/13/0/1（pending 本地 2026-12-24 22:00）。
   7d：`npu_nightly` 7/7/0/0；`npu_nightly_pr` 14/14/0/0；`npu_image` 7/6/0/1。矩阵 14d `missing` 单元为 0，
-  因为两个 missed 槽位所在日期另有另一槽位的 run（矩阵 cell 表示 run/job 结果，不覆盖）；missed 由线路卡
-  （`Missed slots: 2`）、日报（12-11/12-12 `Missed slots: 1`）和矩阵顶层 `slot_coverage` 暴露。当天 16:00 本地槽位已被新
+  因为两个 missed 槽位所在日期另有另一槽位的 run（矩阵 cell 表示 run/job 结果，不覆盖）；missed 由矩阵底部 slot coverage
+  （`Missed slots: 2` + 本地时间）与 overview 行（12-11/12-12 `Missed slots: 1`）暴露。当天 16:00 本地槽位已被新
   `npu_nightly_pr` run `51542955395` 满足，故不再有 pending。
 - **矩阵/持续失败**：48 行（`npu_nightly` 29、`npu_nightly_pr` 13、`npu_image` 6）；14d 单元 pass 485 / fail 87 / skip 41 /
   conditional 26 / not_scheduled 33；7d pass 235 / fail 60 / skip 21 / conditional 14 / not_scheduled 6；
@@ -155,8 +165,11 @@ http://127.0.0.1:8899/sglang-ci/
     89/89、`extra-b-test-2-npu-a3` 6/6、`extra-b-test-8-npu-a3` 2/2、`extra-b-test-1-npu-a3` 4/4 与 3/3），Tests 合计
     104/104；3 个 Summary/TIMINGS mismatch warnings（6/6 vs 8/8、4/4 vs 17/17、3/3 vs 16/16）；1 个日志获取失败（见上）。
   - `npu_image` 最新 run `51352399681`：6 个 build/merge job（4 build + 2 merge），14d 13/13 builds success；无测试数。
-- 浏览器冒烟：移除 NVIDIA 线路**之前**的最终评审修复 smoke 为 **23/23** 通过（详见 review log §3.9，历史证据）；当前 3 线路快照由
-  采集、pytest/JS 测试与快照一致性检查验证。页面 Bootstrap 布局对齐 AMD 的 UI 任务将另行执行并补新浏览器冒烟。
+- 浏览器冒烟：AMD 克隆后用真实 3 线路 7d/14d 快照跑 headless Chrome 冒烟 **80/80** 通过（`ui_clone_smoke.py`，本地证据
+  `ui-clone-smoke.txt`、`ui-clone-amd-*.png`）：行点击/键盘选择 + KPI、line filter、run select、trend Pass Rate/Duration、
+  Hide trend（localStorage 跨刷新）、矩阵 Show passing/Only failed/Hardware/线路按钮、警告展开、14d missed slots（行徽章 +
+  slot coverage 26/28 + 2026-12-11/12 04:00）、500px 无横向溢出、loading/error/empty/404、无 console error、DOM 无 NVIDIA/NV。
+  移除 NVIDIA 线路前的最终评审修复 smoke 23/23 为历史证据（review log §3.9）。
 - **未做 / 后置**：完整 14 天**全量日志**回填（本次 11 个已取日志：5 新下载 + 6 缓存 + 1 失败；默认无 cap 回填预计数小时）。
   其余限制见 README「Known limitations and deferred work」与 review log §3.7/§3.9。
 
@@ -164,29 +177,33 @@ http://127.0.0.1:8899/sglang-ci/
 
 - 1 个 `npu_nightly_pr` 日志获取失败（blob 存储读超时，重试 4 次后仍失败）：保持未知并记 `LOG_FETCH_FAILED`，不写 0；
   再次运行会复用已有缓存并只重试该日志。
-- 线路状态：有 `slot_coverage` 时，missed → `Missed`、仅 pending/无期望槽位 → `Not scheduled`，不再显示 `Unknown`；矩阵仍只为观察到
-  job 的线路建行；无 `slot_coverage` 且无矩阵行的旧/残缺快照才显示 `Unknown`。
-- 矩阵中尚未到期的槽位仍显示 `not_scheduled`（矩阵无 `pending` cell 状态）；卡片显示 `N slot(s) pending`，矩阵顶层 `slot_coverage`
-  计入 pending。
-- 真实 job 列表获取失败未在本次采集出现；`run_count > 0 && jobs_total == 0` 时每日计数显示 `—`、`JOB_FETCH_FAILED` warning 保留，
-  由 JS/unit 测试覆盖。
+- 线路状态：旧 line-chip 状态（Good/Warn/Failed/Missed/Not scheduled）随 AMD 克隆移除；槽位 `slot_coverage` 由 overview 行 /
+  `Scheduled` 或 missed 占位行 / 矩阵底部 slot coverage 条呈现；矩阵仍只为观察到 job 的线路建行；无 cell/日程证据时矩阵 cell 才显示
+  `unknown`。
+- 矩阵中尚未到期的槽位仍显示 `not_scheduled`（矩阵无 `pending` cell 状态）；overview 显示 `Scheduled` 占位行（下一槽位时间 /
+  `N slot(s) pending` 徽章），矩阵底部计入 pending。
+- 真实 job 列表获取失败未在本次采集出现；`run_count > 0 && jobs_total == 0` 时 run 行/KPI 的 job 计数显示 `—`、
+  `JOB_FETCH_FAILED` warning 保留，由 JS/unit 测试覆盖。
 - 真实 running 仍未命中（采集时刻无 in_progress run）；missed 槽位已真实命中（`npu_nightly_pr` 2 个）；`missing` 矩阵单元仍为 0
   （missed 槽位所在日期另有 run，覆盖对象见上）。
 - `site/api/nightly-ci/runs/` 不会自动清理旧快照遗留的 run 文件：移除线路后本次手动删除了 36 个 NVIDIA run 文件；后续可考虑在
   exporter 增加按当前 snapshot 清理/裁剪旧 run 文件（未在本次范围）。
-- 后置 UI/范围：run 搜索/状态筛选、趋势图 hover 链接、30d、Copy/CSV、时区切换、GitHub Status、localStorage；`base_path` 非空
-  仅 builder 单测、未做浏览器冒烟；仅本地预览，未做部署/定时/专用 token/CI workflow。
-- 浏览器冒烟为本地未提交证据（`.superpowers/` gitignored）；提交内的覆盖是 pytest + JS 单测 + loopback e2e。
+- 后置 UI/范围：Copy as image、30d、Copy/CSV、时区切换（页面固定 Asia/Shanghai）、趋势 hover 链接、run 搜索/状态筛选、
+  AI 报告区（Cause & Fix PRs / CI Monitor Daily Report / CI Failures by PR Author，上游未采集）；GitHub 下拉/页脚链接已加（由快照
+  动态填充）、Hide trend 已用 localStorage；`base_path` 非空仅 builder 单测、未做浏览器冒烟；仅本地预览，未做部署/定时/专用 token/
+  CI workflow。
+- 浏览器冒烟为本地未提交证据（`.superpowers/` gitignored）；提交内的覆盖是 pytest + JS 单测 + loopback e2e。AMD 克隆冒烟与截图
+  在 `.superpowers/sdd/2026-12-24-nightly-ci/`（`ui-clone-amd-report.md`、`ui-clone-smoke.txt`、`ui-clone-amd-*.png`）。
 
 **下一步建议**
 
 1. 在网络允许时分批跑完整 14 天全量日志回填（或提高 `--max-log-jobs`/按线路分批，利用缓存续跑），核对 `jobs_detail_coverage`。
-2. 按 `AGENTS.md` 的 UI/功能标准完成页面 Bootstrap 布局对齐 AMD Nightly CI 的任务（含新 3 线路快照的浏览器冒烟/截图）；本文件/README
-   只记录数据与配置现状。
+2. ~~按 `AGENTS.md` 的 UI/功能标准完成 Nightly CI 页面 AMD 克隆~~ **已完成（2026-12-24）**；剩余后置项：Copy as image、时区切换、
+   趋势 hover 链接、AI 报告区（上游未采集）、run 搜索/状态筛选、非空 `base_path` 浏览器冒烟。
 3. 决定生产部署/定时刷新/专用 token 方案，并验证非空 `base_path` 托管。
-4. 其他页面（Coverage / Day-0 / NPU PRs）等业务规则确认后按同一采集/静态页模式推进。
-5. 可选改进：矩阵 `pending` cell 状态、run 搜索/状态筛选、`source.commit` 如未来需要可按 run 汇总、exporter 清理旧 run 文件；
-   线路级日程状态已由 `slot_coverage` 实现。
+4. 其他页面（Coverage / Day-0 / NPU PRs）等业务规则确认后按同一采集/静态页模式推进（导航中已 disabled / Coming soon）。
+5. 可选改进：矩阵 `pending` cell 状态、`source.commit` 如未来需要可按 run 汇总、exporter 清理旧 run 文件；矩阵 slot coverage 已暴露
+   线路级 missed/pending。
 
 ## 4. 已确认的表结构和判断口径
 

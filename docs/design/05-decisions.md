@@ -56,3 +56,15 @@
 - 落地：`config/nightly_ci.yml` 只保留 `npu_nightly`、`npu_nightly_pr`、`npu_image`；采集输出、数据契约、测试、当前文档与真实快照同步为 3 条 NPU 线路；`npu_image` 仍为独立 `image_build` 线路。
 - 历史 6 线路决策/验收记录保留在 §1 原决策背景与 `04-review-log.md`（均已加注），不作为当前范围。
 - 定稿提交：`refactor: remove NVIDIA lines from NPU dashboard`（`feat/nightly-ci`）。
+
+## 6. 2026-12-24 UI 1:1 克隆 AMD Nightly CI（Nightly 页面）
+
+- 用户新标准（根 `AGENTS.md`）：NPU 看板在功能、展示、布局、控件与视觉风格上**完整镜像 AMD SGLang CI 看板**，只有数据/管线是 NPU；用户明确表示「直接照抄 AMD 这个页面都行，不需要发挥」。
+- 落地：本地化 AMD 的 UI 栈——Bootstrap 5.3.0 CSS/JS、Bootstrap Icons 1.11.0 CSS + 字体、AMD `style.css`（`web/static/css/amd-style.css`，light-only 适配、移除未用 flatpickr）、本地 Chart.js 4.6.3；页面专属样式 `web/static/css/nightly-ci.css` 取自 AMD Nightly 页内联样式；所有资源本地，无 CDN/外链。
+- 公共壳：AMD 同款蓝色 navbar（NPU 等价页签，未来页 disabled + Coming soon）、static-banner、Last Updated（Asia/Shanghai 绝对时间）+ 固定时区徽章、footer、Bootstrap 404；GitHub 下拉与 workflow Actions 链接由快照动态填充（静态 HTML 无外链）。
+- 页面结构：`Nightly CI Health` header + 7d/14d + refresh + 3 个 NPU workflow Actions；左 `col-lg-6` Daily Run Overview（line filter / Hide trend / selected-run 徽章 / 6 KPI / 行点击选择 / 槽位 missed-pending / Scheduled 占位）+ Pass Rate Trend（Pass Rate/Duration 切换、Last N days、本地 Chart.js、仅测试线）；右 `col-lg-6` Test Results（run-select / Hardware / Only failed / job 表 / 可展开文件详情 / 日志提示）；全宽 Job Status Matrix（Show passing jobs 与 Only failed 联动、Hardware、线路按钮、符号 + 图例、tooltip、测试数、持续失败徽章、slot coverage）。
+- **Daily Run Overview 以「每条 scheduled run 一行」呈现**（日期 rowspan 分组；多槽位线路同一天可有多行），使选中行与「selected-run KPI」描述同一 run；行 Pass Rate 保留 run-based 口径（完成有效 scheduled run 的 `passed/(passed+failed)`；单 run 即 100.0%/0.0%，running 显示 running，cancelled/invalid 显示 `—`）；趋势仍按日聚合 run，Duration = 当日完成有效 run 的 duration 合计（小时）。不修改后端/数据契约。
+- 保留的 NPU 数据能力：槽位覆盖（行/占位/矩阵底部，missed 本地时间）、持续失败标记、`log_available`/`log_parsed` 提示、排除 job（采集侧）、测试数 `—` 规则、构建线无测试数且不进趋势、run 详情 404 + Retry、loading/error/empty/degraded、`base_path` 构建。
+- 按 AMD 结构移除：旧 line-health cards、旧 warning strip、底部 `How to read this page` 说明区；口径改写入 README、矩阵图例、tooltip 与 warning 文案。AI 报告区（Cause & Fix PRs / CI Monitor Daily Report / CI Failures by PR Author）因上游报告未采集而整体缺省，不伪造。
+- 时区切换、Copy as image、Copy/CSV、run 搜索/状态筛选、30d、live GitHub 状态点仍后置；固定展示 Asia/Shanghai。
+- 验证：pytest `673 passed, 2 skipped`；Node JS 渲染测试 `42 passed`；真实 3 线路快照 headless Chrome 冒烟 `80/80` 通过，截图 `ui-clone-amd-*.png`、报告 `ui-clone-amd-report.md`（`.superpowers/sdd/2026-12-24-nightly-ci/`，gitignored）。

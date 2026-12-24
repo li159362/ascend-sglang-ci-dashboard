@@ -1,4 +1,9 @@
-"""Tests for the static site shell and build script (Task 13)."""
+"""Tests for the static site shell and build script.
+
+The shell mirrors the AMD SGLang CI dashboard: Bootstrap 5.3.0 and Bootstrap
+Icons 1.11.0 are vendored locally, AMD's style.css is copied/adapted, and the
+Nightly CI page is a NPU-only clone of AMD's Nightly CI page.
+"""
 
 from __future__ import annotations
 
@@ -24,8 +29,19 @@ from scripts.build_site import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WEB_DIR = REPO_ROOT / "web"
 APP_CONFIG_PATH = REPO_ROOT / "config" / "app.yml"
-VENDOR_CHART = WEB_DIR / "static" / "vendor" / "chart.umd.min.js"
-VENDOR_LICENSE = WEB_DIR / "static" / "vendor" / "Chart.js.LICENSE.md"
+STATIC_DIR = WEB_DIR / "static"
+VENDOR_DIR = STATIC_DIR / "vendor"
+VENDOR_CHART = VENDOR_DIR / "chart.umd.min.js"
+VENDOR_CHART_LICENSE = VENDOR_DIR / "Chart.js.LICENSE.md"
+VENDOR_BOOTSTRAP_CSS = VENDOR_DIR / "bootstrap" / "bootstrap.min.css"
+VENDOR_BOOTSTRAP_JS = VENDOR_DIR / "bootstrap" / "bootstrap.bundle.min.js"
+VENDOR_BOOTSTRAP_LICENSE = VENDOR_DIR / "bootstrap" / "LICENSE"
+VENDOR_ICONS_CSS = VENDOR_DIR / "bootstrap-icons" / "bootstrap-icons.min.css"
+VENDOR_ICONS_FONTS = VENDOR_DIR / "bootstrap-icons" / "fonts"
+VENDOR_ICONS_LICENSE = VENDOR_DIR / "bootstrap-icons" / "LICENSE"
+AMD_STYLE_CSS = STATIC_DIR / "css" / "amd-style.css"
+APP_CSS = STATIC_DIR / "css" / "app.css"
+NIGHTLY_CSS = STATIC_DIR / "css" / "nightly-ci.css"
 
 EXPECTED_RENDERED_FILES = (
     "nightly-ci/index.html",
@@ -33,35 +49,106 @@ EXPECTED_RENDERED_FILES = (
     "404.html",
 )
 EXPECTED_STATIC_FILES = (
+    "css/amd-style.css",
     "css/app.css",
+    "css/nightly-ci.css",
     "js/app.js",
     "js/nightly.js",
+    "js/nightly-render.js",
+    "vendor/bootstrap/bootstrap.min.css",
+    "vendor/bootstrap/bootstrap.bundle.min.js",
+    "vendor/bootstrap/LICENSE",
+    "vendor/bootstrap/VERSION",
+    "vendor/bootstrap-icons/bootstrap-icons.min.css",
+    "vendor/bootstrap-icons/fonts/bootstrap-icons.woff2",
+    "vendor/bootstrap-icons/fonts/bootstrap-icons.woff",
+    "vendor/bootstrap-icons/LICENSE",
+    "vendor/bootstrap-icons/VERSION",
     "vendor/chart.umd.min.js",
     "vendor/Chart.js.LICENSE.md",
 )
 REQUIRED_NIGHTLY_IDS = (
+    "nightly-header",
+    "refresh-button",
     "window-switch",
-    "line-cards",
-    "daily-table",
+    "workflow-actions",
+    "action-pr-test",
+    "action-nightly",
+    "action-image",
+    "main-loading",
+    "main-error",
+    "dashboard",
+    "warnings",
+    "empty-state",
+    "overview-card",
+    "line-select",
+    "trend-toggle",
+    "selected-run-label",
+    "selected-run-summary",
+    "overview-table",
+    "daily-rows",
+    "trend-card",
+    "trend-title",
+    "trend-metric",
+    "range-label",
     "trend-chart",
     "trend-placeholder",
     "test-results",
-    "line-select",
+    "run-actions",
+    "selected-jobs-label",
     "run-select",
     "hardware-filter",
     "only-failed",
-    "run-jobs",
+    "jobs-placeholder",
+    "jobs-content",
+    "run-meta",
+    "jobs-note",
+    "job-rows",
+    "matrix-card",
+    "show-passing-jobs",
+    "matrix-hardware-filter",
+    "matrix-line-filter",
+    "matrix-scroll",
     "matrix-table",
-    "explanation",
-    "page-state",
-    "warnings",
-    "updated-at",
+    "matrix-head",
+    "matrix-body",
+    "matrix-legend",
+    "matrix-slot-coverage",
     "window-range",
-    "explanation-lines",
-    "run-summary",
-    "overview-kpis",
-    "header-actions",
-    "run-actions",
+    "updated-at",
+    "timezone-label",
+)
+FORBIDDEN_MARKERS = (
+    "nvidia",
+    "pr-test-nvidia",
+    "nightly-test-nvidia",
+    "weekly-test-nvidia",
+    "nv pr",
+    "nv nightly",
+    "nv weekly",
+    "aiter",
+    "miles",
+    "amd bot",
+    "amd prs",
+    "ci monitor daily report",
+    "cause & fix",
+    "ci failures by pr author",
+    "how to read this page",
+    "explanation-details",
+    "warning-strip",
+    "line-health",
+    "line-card",
+    "line-chip",
+)
+EXPECTED_NAV_TABS = (
+    "Summary",
+    "Coverage",
+    "Benchmarks",
+    "Nightly CI",
+    "Day-0",
+    "Docker Images",
+    "Runner Health",
+    "NPU PRs",
 )
 
 
@@ -97,6 +184,11 @@ def script_sources(html: str) -> list[str]:
     return re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', html)
 
 
+def link_hrefs(html: str) -> list[str]:
+    """Return the ``href`` values of all stylesheet link tags in order."""
+    return re.findall(r'<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"', html)
+
+
 def resource_urls(html: str) -> list[str]:
     """Return resource URLs referenced by script/link/img tags."""
     return re.findall(
@@ -127,11 +219,49 @@ def window_button(html: str, days: int) -> str:
     return match.group(0)
 
 
+def nav_items(html: str) -> list[str]:
+    """Return the visible text of each primary navbar tab, in order."""
+    block_match = re.search(
+        r'<ul class="navbar-nav me-auto">([\s\S]*?)</ul>', html
+    )
+    assert block_match is not None, "primary nav list missing"
+    items = re.findall(r'<li class="nav-item">([\s\S]*?)</li>', block_match.group(1))
+    labels: list[str] = []
+    for item in items:
+        item = re.sub(r'<span class="visually-hidden">[\s\S]*?</span>', "", item)
+        inner = re.search(r"<(?:a|span)\b[^>]*>([\s\S]*?)</(?:a|span)>", item)
+        assert inner is not None, f"unrecognized nav item: {item!r}"
+        text = re.sub(r"<[^>]+>", " ", inner.group(1))
+        labels.append(" ".join(text.split()))
+    return labels
+
+
+def table_headers(html: str, table_id: str) -> list[str]:
+    """Return stripped ``<th>`` heading texts for the table with ``table_id``."""
+    match = re.search(
+        rf'<table\b[^>]*\bid="{re.escape(table_id)}"[^>]*>([\s\S]*?)</table>',
+        html,
+    )
+    assert match is not None, f"table {table_id} missing"
+    thead = re.search(r"<thead[^>]*>([\s\S]*?)</thead>", match.group(1))
+    assert thead is not None, f"table {table_id} has no thead"
+    cells = re.findall(r"<th\b[^>]*>([\s\S]*?)</th>", thead.group(1))
+    return [" ".join(re.sub(r"<[^>]+>", "", cell).split()) for cell in cells]
+
+
 @pytest.fixture(scope="module")
 def built_site(tmp_path_factory: pytest.TempPathFactory) -> Path:
     site_dir = tmp_path_factory.mktemp("built_site")
     build_site(WEB_DIR, site_dir, load_app_config(APP_CONFIG_PATH))
     return site_dir
+
+
+@pytest.fixture(scope="module")
+def nightly_html(built_site: Path) -> str:
+    return (built_site / "nightly-ci" / "index.html").read_text(encoding="utf-8")
+
+
+# --- config and builder ------------------------------------------------------
 
 
 def test_repo_app_config_declares_site_shell() -> None:
@@ -202,201 +332,505 @@ def test_build_site_writes_pages_and_copies_static_assets(built_site: Path) -> N
         assert path.is_file(), f"missing built file: static/{relative}"
         assert path.stat().st_size > 0, f"empty built file: static/{relative}"
 
-    source_static = WEB_DIR / "static"
-    built_static = built_site / "static"
     source_files = {
-        p.relative_to(source_static) for p in source_static.rglob("*") if p.is_file()
+        p.relative_to(STATIC_DIR) for p in STATIC_DIR.rglob("*") if p.is_file()
     }
+    built_static = built_site / "static"
     built_files = {
         p.relative_to(built_static) for p in built_static.rglob("*") if p.is_file()
     }
     assert built_files == source_files
     for relative in source_files:
         assert (built_static / relative).read_bytes() == (
-            source_static / relative
+            STATIC_DIR / relative
         ).read_bytes(), f"static file differs after copy: {relative}"
 
 
-def test_nightly_page_is_strict_local_shell_with_js_hooks(built_site: Path) -> None:
-    page_path = built_site / "nightly-ci" / "index.html"
-    html = page_path.read_text(encoding="utf-8")
+# --- shell / navbar ----------------------------------------------------------
 
-    assert "<title>SGLang CI · Ascend NPU</title>" in html
-    assert '<html lang="en">' in html
-    assert 'aria-label="Primary"' in html
-    assert "Nightly CI</a>" in html
+
+def test_shell_mirrors_amd_navbar_banner_and_updated_bar(nightly_html: str) -> None:
+    html = nightly_html
+    assert '<nav class="navbar navbar-expand-lg navbar-dark bg-primary" aria-label="Primary">' in html
+    assert '<i class="bi bi-graph-up"></i> SGLang Dashboard' in html
+    assert '<span class="navbar-brand__tag">NPU</span>' in html
+    assert nav_items(html) == list(EXPECTED_NAV_TABS)
+    assert 'href="/nightly-ci/"' in html
     assert 'aria-current="page"' in html
-    assert "Static snapshot" in html
-    assert "Updated" in html
+    assert html.count('aria-disabled="true"') >= 7
+    assert "Coming soon" in html
+
+    # AMD-style static banner and the right-aligned Last Updated / timezone bar.
+    banner = re.search(r'<div class="static-banner"[^>]*>([\s\S]*?)</div>', html)
+    assert banner is not None
+    assert "static snapshot" in banner.group(1).lower()
+    assert "bi-clock-history" in banner.group(1)
+    assert 'id="page-updated-bar"' in html
+    assert "Last Updated:" in html
+    assert 'id="updated-at" data-updated-at' in html
     assert "Asia/Shanghai" in html
+    assert 'id="timezone-label"' in html
 
-    for element_id in REQUIRED_NIGHTLY_IDS:
-        assert f'id="{element_id}"' in html, f"missing id={element_id}"
-
-    sources = script_sources(html)
-    for expected in (
-        "/static/js/app.js",
-        "/static/vendor/chart.umd.min.js",
-        "/static/js/nightly.js",
-    ):
-        assert expected in sources
-    assert sources.index("/static/vendor/chart.umd.min.js") < sources.index(
-        "/static/js/nightly.js"
-    )
-    assert all(source.startswith("/static/") for source in sources)
-
-    assert_local_resources(html)
-    assert_no_cdn_hosts(html)
-    assert b"\r\n" not in page_path.read_bytes()
-
-
-def test_nightly_page_uses_compact_amd_style_layout(built_site: Path) -> None:
-    html = (built_site / "nightly-ci" / "index.html").read_text(encoding="utf-8")
-
-    # AMD-like top bar and page header.
-    assert "SGLang Dashboard" in html
-    assert 'class="brand__tag">NPU</span>' in html
-    assert "Nightly CI Health" in html
-    assert "Upstream nightly test pass/fail tracking" in html
-    for tab in ("Coverage", "Nightly CI", "Day-0", "NPU PRs"):
-        assert tab in html
-    assert html.count('aria-disabled="true"') >= 3
-    assert 'aria-current="page"' in html
-
-    # Two-column AMD dashboard: left overview + trend, right test results.
-    assert 'class="col-lg-7"' in html
-    assert 'class="col-lg-5"' in html
-    assert 'id="overview-card"' in html
-    assert 'id="trend-card"' in html
-    assert 'id="test-results"' in html
-    assert 'id="run-summary"' in html
-    assert 'id="header-actions"' in html
-    assert 'id="overview-actions"' in html
-    assert 'id="run-actions"' in html
-    assert 'id="overview-kpis"' in html
-
-    # Static-snapshot bar carries the update stamp and timezone.
-    snapshot = re.search(r'<div class="snapshot-bar"[^>]*>(.*?)</div>', html, re.DOTALL)
-    assert snapshot is not None
-    assert "Static snapshot" in snapshot.group(1)
-    assert "Last Updated" in snapshot.group(1)
-    assert 'id="updated-at"' in snapshot.group(1)
-    assert "Asia/Shanghai" in snapshot.group(1)
-
-    # Explanation is a collapsed <details> inside the required section hook.
-    explanation = re.search(
-        r'<section[^>]*\bid="explanation".*?</section>', html, re.DOTALL
-    )
-    assert explanation is not None
-    explanation_html = explanation.group(0)
-    assert '<details class="explanation-details">' in explanation_html
-    assert '<details class="explanation-details" open' not in explanation_html
-    assert "How to read this page" in explanation_html
-    assert 'id="explanation-lines"' in explanation_html
-    assert "slot_coverage" in explanation_html
-
-    # Warnings are JS-rendered into one strip hook; no static warning banners.
-    assert 'id="warnings"' in html
-    assert 'id="page-state"' in html
-    assert "banner--warning" not in html
+    # GitHub dropdown and footer links are placeholders filled from the snapshot
+    # (no external URLs in the static HTML).
+    assert 'id="githubDropdown"' in html
+    for key in ("nightly", "pr_test", "image", "repo", "status"):
+        assert f'data-github-key="{key}"' in html
     assert "http://" not in html
     assert "https://" not in html
 
 
-def test_stylesheet_covers_amd_layout_components(built_site: Path) -> None:
-    css = (built_site / "static" / "css" / "app.css").read_text(encoding="utf-8")
-    for selector in (
-        ".line-chip",
-        ".line-chip--good",
-        ".line-chip--bad",
-        ".line-chip--missed",
-        ".kpi-grid",
-        ".kpi--bad",
-        ".warning-strip",
-        ".dashboard-row",
-        ".col-lg-7",
-        ".col-lg-5",
-        ".daily-overview-table",
-        ".run-chip--good",
-        ".run-chip--bad",
-        ".explanation-details",
-        ".btn-outline-primary",
-        ".card-header",
+def test_nightly_page_has_amd_header_window_and_npu_actions(nightly_html: str) -> None:
+    html = nightly_html
+    assert '<h1 class="display-6"><i class="bi bi-moon-stars"></i> Nightly CI Health</h1>' in html
+    assert "Upstream nightly test pass/fail tracking" in html
+    assert "scheduled runs on <code>main</code>" in html
+    assert "Ascend NPU workflows" in html
+
+    assert 'id="refresh-button"' in html
+    seven = window_button(html, 7)
+    fourteen = window_button(html, 14)
+    assert 'aria-pressed="true"' in seven and "active" in seven
+    assert 'aria-pressed="false"' in fourteen and "active" not in fourteen
+    assert ">7d</button>" in html and ">14d</button>" in html
+
+    assert 'id="workflow-actions"' in html
+    for action_id, line_id, label in (
+        ("action-pr-test", "npu_nightly_pr", "PR Test"),
+        ("action-nightly", "npu_nightly", "Nightly"),
+        ("action-image", "npu_image", "Release Docker Images"),
     ):
-        assert selector in css, f"stylesheet missing AMD component selector: {selector}"
+        tag = re.search(rf'<a\b[^>]*\bid="{action_id}"[^>]*>', html)
+        assert tag is not None, f"missing workflow action {action_id}"
+        assert f'data-workflow-action="{line_id}"' in tag.group(0)
+        assert label in html
+    assert "NV PR Test" not in html
+    assert "NV Nightly" not in html
+    assert "NV Weekly" not in html
+
+
+# --- page layout and controls ------------------------------------------------
+
+
+def test_nightly_page_has_amd_two_equal_columns_and_loading_hooks(nightly_html: str) -> None:
+    html = nightly_html
+    assert html.count('class="col-lg-6"') == 1
+    assert html.count('class="col-lg-6 results-col"') == 1
+    assert 'class="col-lg-7"' not in html
+    assert 'id="overview-card"' in html
+    assert 'id="test-results"' in html
+    assert 'id="main-loading"' in html
+    assert 'id="main-error"' in html
+    assert 'id="dashboard"' in html
+    assert 'id="empty-state"' in html
+    assert 'id="warnings"' in html
+    assert 'class="spinner-border text-primary"' in html
+
+
+def test_daily_run_overview_clones_amd_card(nightly_html: str) -> None:
+    html = nightly_html
+    assert "Daily Run Overview" in html
+    assert 'id="line-select"' in html
+    assert '<option value="">All NPU lines</option>' in html
+    assert ">Hide trend</span>" in html
+    assert 'id="trend-toggle"' in html
+    assert 'id="selected-run-label"' in html
+    assert 'id="selected-run-summary"' in html
+
+    table = re.search(r'<table\b[^>]*\bid="overview-table"[^>]*>', html)
+    assert table is not None
+    assert 'class="table table-hover table-sm mb-0 overview-table"' in table.group(0)
+    assert 'style="max-height: 550px;"' in html
+    assert table_headers(html, "overview-table") == [
+        "Date",
+        "Workflow",
+        "Jobs Passed",
+        "Failed",
+        "Skip/Cncl",
+        "Tests Passed",
+        "Pass Rate",
+        "Duration",
+    ]
+    assert 'id="daily-rows"' in html
+    assert 'id="window-range"' in html
+
+
+def test_pass_rate_trend_card_clones_amd_controls(nightly_html: str) -> None:
+    html = nightly_html
+    assert 'id="trend-card"' in html
+    assert '<h6 class="mb-0" id="trend-title">Pass Rate Trend</h6>' in html
+    assert 'data-metric="pass_rate"' in html
+    assert 'data-metric="duration"' in html
+    assert ">Pass Rate</button>" in html and ">Duration</button>" in html
+    assert "Last <span id=\"range-label\">7</span> days" in html
+    assert 'id="trend-chart"' in html
+    assert 'id="trend-placeholder"' in html
+
+
+def test_test_results_card_clones_amd_controls_and_job_table(nightly_html: str) -> None:
+    html = nightly_html
+    assert 'id="test-results"' in html
+    assert "Test Results" in html
+    assert 'id="selected-jobs-label"' in html
+    assert 'id="run-actions"' in html
+    assert 'id="run-select"' in html
+    assert 'id="hardware-filter"' in html
+    assert 'id="only-failed"' in html
+    assert 'id="jobs-placeholder"' in html
+    assert 'id="jobs-content"' in html
+    assert 'id="run-meta"' in html
+    assert 'id="jobs-note"' in html
+    assert 'id="job-rows"' in html
+    table = re.search(r'<table\b[^>]*class="table table-sm table-hover table-wrap mb-0 results-table"[^>]*>', html)
+    assert table is not None
+    results_thead = re.search(
+        r'<table class="table table-sm table-hover table-wrap mb-0 results-table"[\s\S]*?<thead[^>]*>([\s\S]*?)</thead>',
+        html,
+    )
+    assert results_thead is not None
+    headers = [
+        " ".join(re.sub(r"<[^>]+>", " ", cell).split())
+        for cell in re.findall(r"<th\b[^>]*>([\s\S]*?)</th>", results_thead.group(1))
+    ]
+    assert headers == ["Job Name", "Status", "Duration", "Tests", "Files", "Log"]
+    assert "Click a row in Daily Run Overview to see job details" in html
+
+
+def test_job_status_matrix_clones_amd_card_and_controls(nightly_html: str) -> None:
+    html = nightly_html
+    assert 'id="matrix-card"' in html
+    assert '<i class="bi bi-table"></i> Job Status Matrix' in html
+    assert 'id="show-passing-jobs"' in html
+    assert "Show passing jobs" in html
+    assert 'id="matrix-hardware-filter"' in html
+    assert 'id="matrix-line-filter"' in html
+    assert 'data-matrix-line=""' in html
+    assert ">All NPU lines</button>" in html
+    assert 'id="matrix-scroll"' in html
+    assert 'style="max-height: 600px; overflow: auto;"' in html
+    assert 'id="matrix-table"' in html
+    assert 'id="matrix-head"' in html
+    assert 'id="matrix-body"' in html
+    assert 'id="matrix-legend"' in html
+    assert 'id="matrix-slot-coverage"' in html
+
+    legend = re.search(r'<div class="matrix-legend[^>]*" id="matrix-legend">([\s\S]*?)</div>', html)
+    assert legend is not None
+    legend_html = legend.group(1)
+    for marker in (
+        "Pass",
+        "Fail",
+        "Skip",
+        "Missing",
+        "Not scheduled",
+        "Conditional",
+        "Running",
+        "Unknown",
+        "Persistent failure (N fails)",
+        "Tests under a cell",
+    ):
+        assert marker in legend_html, f"matrix legend missing {marker}"
+    for symbol in ("✓", "✗", "○", "⊘", "◐", "⧖", "?"):
+        assert symbol in legend_html, f"matrix legend missing symbol {symbol}"
+
+
+def test_nightly_page_is_npu_only_and_drops_old_custom_sections(nightly_html: str) -> None:
+    html = nightly_html
+    lowered = html.lower()
+    for marker in FORBIDDEN_MARKERS:
+        assert marker not in lowered, f"forbidden marker in page: {marker}"
+    for old_id in (
+        'id="health"',
+        'id="line-cards"',
+        'id="explanation"',
+        'id="explanation-lines"',
+        'id="overview-kpis"',
+        'id="run-summary"',
+        'id="daily-table"',
+        'id="matrix-table"',
+    ):
+        if old_id == 'id="matrix-table"':
+            assert old_id in html
+        else:
+            assert old_id not in html, f"old custom hook still present: {old_id}"
+    assert "nvidia" not in lowered
+    assert re.search(r"\bNV\b", html) is None
+    assert "How to read this page" not in html
+
+
+# --- assets and stylesheets --------------------------------------------------
+
+
+def test_nightly_page_loads_vendored_bootstrap_icons_and_amd_stack(nightly_html: str) -> None:
+    html = nightly_html
+    assert link_hrefs(html) == [
+        "/static/vendor/bootstrap/bootstrap.min.css",
+        "/static/vendor/bootstrap-icons/bootstrap-icons.min.css",
+        "/static/css/amd-style.css",
+        "/static/css/app.css",
+        "/static/css/nightly-ci.css",
+    ]
+    sources = script_sources(html)
+    assert sources == [
+        "/static/vendor/bootstrap/bootstrap.bundle.min.js",
+        "/static/js/app.js",
+        "/static/vendor/chart.umd.min.js",
+        "/static/js/nightly.js",
+    ]
+    assert '<script type="module" src="/static/js/nightly.js"></script>' in html
+    assert all(source.startswith("/static/") for source in sources)
+    assert 'href="/static/vendor/bootstrap-icons/fonts/' not in html  # font is resolved from CSS
+    assert_local_resources(html)
+    assert_no_cdn_hosts(html)
+    assert "http://" not in html and "https://" not in html
+
+
+def test_nightly_page_app_config_uses_default_window(nightly_html: str) -> None:
+    config = extract_app_config(nightly_html)
+    assert config == {
+        "site_title": "SGLang CI · Ascend NPU",
+        "base_path": "",
+        "default_window_days": 7,
+        "window_options": [7, 14],
+        "pages": [{"id": "nightly-ci", "label": "Nightly CI", "path": "/nightly-ci/"}],
+    }
+
+
+def test_amd_stylesheet_is_vendored_light_only_and_local() -> None:
+    css = AMD_STYLE_CSS.read_text(encoding="utf-8")
+    for selector in (
+        ".navbar-brand",
+        ".card",
+        ".card-header",
+        ".table-hover tbody tr:hover",
+        ".spinner-border",
+        ".badge",
+        ".table",
+        "footer",
+    ):
+        assert selector in css, f"AMD stylesheet missing {selector}"
+    assert "color-scheme: light" in css
+    assert "prefers-color-scheme" not in css
+    assert ".flatpickr" not in css
+    assert "@import" not in css
+    assert "http://" not in css and "https://" not in css
+
+
+def test_nightly_stylesheet_covers_cloned_components_and_responsive_rules() -> None:
+    css = NIGHTLY_CSS.read_text(encoding="utf-8")
+    for selector in (
+        ".status-badge",
+        ".status-badge.pass",
+        ".status-badge.failed",
+        ".status-badge.skipped",
+        ".status-badge.cancelled",
+        ".status-badge.running",
+        ".run-row",
+        ".run-row:hover",
+        ".run-row.selected",
+        ".run-row--invalid",
+        ".overview-table",
+        ".overview-date",
+        ".pass-rate-warn",
+        "#selected-run-summary .fs-4",
+        ".image-build-tag",
+        ".badge--missed",
+        ".badge--pending",
+        ".chart-container",
+        ".chart-placeholder",
+        ".results-table",
+        ".jobs-scroll",
+        ".results-col",
+        ".job-row-fail",
+        ".job-name__main",
+        ".meta-badge--hw",
+        ".meta-badge--conditional",
+        ".job-files__details",
+        ".file-list",
+        ".failed-file",
+        ".exit-code",
+        ".parse-warnings",
+        "#matrix-table .matrix-task",
+        ".wf-section-header",
+        ".matrix-row--persistent",
+        ".matrix-cell",
+        ".matrix-cell__tests",
+        ".cell--pass",
+        ".cell--fail",
+        ".cell--skip",
+        ".cell--missing",
+        ".cell--not-scheduled",
+        ".cell--conditional",
+        ".cell--running",
+        ".cell--unknown",
+        ".matrix-fail-link",
+        ".badge--persistent",
+        ".matrix-legend",
+        ".matrix-slot-coverage",
+        ".warning-alert",
+        ".warning-alert .warning-list",
+    ):
+        assert selector in css, f"Nightly stylesheet missing {selector}"
+    assert re.search(r"@media\s*\(min-width:\s*992px\)", css)
+    assert re.search(r"@media\s*\(max-width:\s*575\.98px\)", css)
+    assert "prefers-color-scheme" not in css
+    assert "@import" not in css
+    assert "http://" not in css and "https://" not in css
+
+
+def test_shell_stylesheet_covers_navbar_banner_and_404() -> None:
+    css = APP_CSS.read_text(encoding="utf-8")
+    for selector in (
+        ".navbar-brand__tag",
+        ".navbar-dark .navbar-nav .nav-link.disabled",
+        ".static-banner",
+        "#page-updated-bar",
+        "#timezone-label",
+        "#not-found",
+    ):
+        assert selector in css, f"shell stylesheet missing {selector}"
     assert "color-scheme: light" in css
     assert "prefers-color-scheme" not in css
     assert "@import" not in css
-    assert "http://" not in css
-    assert "https://" not in css
+    assert "http://" not in css and "https://" not in css
 
 
-def test_nightly_page_window_switch_uses_default_window(built_site: Path) -> None:
-    html = (built_site / "nightly-ci" / "index.html").read_text(encoding="utf-8")
-    seven = window_button(html, 7)
-    fourteen = window_button(html, 14)
-    assert 'aria-pressed="true"' in seven
-    assert "is-active" in seven
-    assert 'aria-pressed="false"' in fourteen
-    assert "is-active" not in fourteen
-    assert ">7d</button>" in html
-    assert ">14d</button>" in html
+# --- vendored third-party assets ---------------------------------------------
 
 
-def test_nightly_page_explanation_covers_reporting_rules(built_site: Path) -> None:
-    html = (built_site / "nightly-ci" / "index.html").read_text(encoding="utf-8")
-    match = re.search(
-        r'<section[^>]*\bid="explanation".*?</section>', html, re.DOTALL
+def test_bootstrap_vendor_is_5_3_0_mit_and_complete() -> None:
+    css_bytes = VENDOR_BOOTSTRAP_CSS.read_bytes()
+    js_bytes = VENDOR_BOOTSTRAP_JS.read_bytes()
+    assert not css_bytes.startswith(b"\xef\xbb\xbf")
+    assert not js_bytes.startswith(b"\xef\xbb\xbf")
+    css = css_bytes.decode("utf-8")
+    js = js_bytes.decode("utf-8")
+    assert css.startswith('@charset "UTF-8";')
+    assert "Bootstrap  v5.3.0" in css[:300] or "Bootstrap v5.3.0" in css[:300]
+    assert len(css_bytes) > 200_000
+    for marker in (
+        ".navbar-expand-lg",
+        ".d-none{display:none!important}",
+        ".form-switch",
+        ".bg-info-subtle",
+        ".text-info-emphasis",
+        ".table-hover",
+    ):
+        assert marker in css, f"Bootstrap CSS missing {marker}"
+    assert "sourceMappingURL" not in css
+    assert "Bootstrap v5.3.0" in js[:200]
+    assert len(js_bytes) > 70_000
+    assert "sourceMappingURL" not in js
+    license_text = VENDOR_BOOTSTRAP_LICENSE.read_text(encoding="utf-8")
+    assert "The MIT License (MIT)" in license_text
+    assert "Bootstrap Authors" in license_text
+
+
+def test_bootstrap_icons_vendor_is_1_11_0_mit_with_local_fonts() -> None:
+    css = VENDOR_ICONS_CSS.read_text(encoding="utf-8")
+    assert not VENDOR_ICONS_CSS.read_bytes().startswith(b"\xef\xbb\xbf")
+    assert "bootstrap-icons" in css
+    assert 'url("fonts/bootstrap-icons.woff2' in css
+    assert 'url("fonts/bootstrap-icons.woff' in css
+    assert 'url("http' not in css, "icon fonts must be local, not a CDN URL"
+    assert "sourceMappingURL" not in css
+    # The npm 1.11.0 package's CSS header still says v1.10.5; pin the actual
+    # 1.11.0 content hash (see vendor/bootstrap-icons/VERSION) so the vendored
+    # version is unambiguous.
+    import hashlib
+
+    digest = hashlib.sha256(VENDOR_ICONS_CSS.read_bytes()).hexdigest()
+    assert digest == "42cc7996b4ad1d9c91f5112a85417c890b7bdd7d3a73c2c62143f3a4e87046b2"
+    version = (VENDOR_ICONS_CSS.parent / "VERSION").read_text(encoding="utf-8")
+    assert "bootstrap-icons@1.11.0" in version
+    assert "v1.10.5" in version
+    for icon in (
+        ".bi-moon-stars::before",
+        ".bi-github::before",
+        ".bi-graph-up::before",
+        ".bi-table::before",
+        ".bi-box-arrow-up-right::before",
+        ".bi-exclamation-triangle-fill::before",
+        ".bi-globe2::before",
+        ".bi-heart-pulse::before",
+    ):
+        assert icon in css, f"Bootstrap Icons missing {icon}"
+    woff2 = VENDOR_ICONS_FONTS / "bootstrap-icons.woff2"
+    woff = VENDOR_ICONS_FONTS / "bootstrap-icons.woff"
+    assert woff2.is_file() and woff2.stat().st_size > 100_000
+    assert woff.is_file() and woff.stat().st_size > 100_000
+    license_text = VENDOR_ICONS_LICENSE.read_text(encoding="utf-8")
+    assert "The MIT License (MIT)" in license_text
+    assert "Bootstrap Authors" in license_text
+
+
+def test_chart_js_vendor_is_versioned_mit_and_non_empty() -> None:
+    chart = VENDOR_CHART.read_bytes()
+    license_text = VENDOR_CHART_LICENSE.read_text(encoding="utf-8")
+    assert len(chart) > 100_000
+    header = chart[:400].decode("utf-8")
+    assert "Chart.js v4.6.3" in header
+    assert "MIT License" in header
+    assert "The MIT License (MIT)" in license_text
+    assert "Chart.js Contributors" in license_text
+    assert not chart.startswith(b"\xef\xbb\xbf")
+    assert not VENDOR_CHART_LICENSE.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+# --- base_path, 404, root redirect -------------------------------------------
+
+
+def test_build_site_honors_base_path_and_default_window(tmp_path: Path) -> None:
+    site_dir = tmp_path / "site"
+    config_path = write_app_config(
+        tmp_path / "app.yml",
+        {"base_path": "/sglang-ci", "default_window_days": 14},
     )
-    assert match is not None, "explanation section missing"
-    explanation = match.group(0)
-    for heading in (
-        "Lines",
-        "Event filter",
-        "Slots and grace",
-        "Windows",
-        "Timezone",
-        "Pass rate",
-        "Build line",
-        "Logs and missing data",
-    ):
-        assert heading in explanation, f"missing explanation heading: {heading}"
-    for term in (
-        "event=schedule",
-        "not_scheduled",
-        "missed",
-        "Asia/Shanghai",
-        "passed / (passed + failed)",
-        "npu_image",
-        "build and merge",
-        "Test Summary",
-        "TIMINGS",
-        "never counted as 0",
-        "static snapshot",
-        "4-hour grace",
-        "slot_coverage",
-        "Conditional jobs are marked",
-        "missed line slot still shows",
-        "Persistent failure",
-        "Excluded jobs",
-        "log fetched; no Test Summary/TIMINGS",
-    ):
-        assert term in explanation, f"missing explanation term: {term}"
+    build_site(WEB_DIR, site_dir, config_path)
 
-
-def test_app_config_inline_contains_base_path_and_default_window(
-    built_site: Path,
-) -> None:
-    html = (built_site / "nightly-ci" / "index.html").read_text(encoding="utf-8")
-    assert "window.APP_CONFIG = {" in html
-    config = extract_app_config(html)
-    assert config["base_path"] == ""
-    assert config["default_window_days"] == 7
-    assert config["window_options"] == [7, 14]
-    assert config["site_title"] == "SGLang CI · Ascend NPU"
-    assert config["pages"] == [
-        {"id": "nightly-ci", "label": "Nightly CI", "path": "/nightly-ci/"}
+    page_path = site_dir / "nightly-ci" / "index.html"
+    html = page_path.read_text(encoding="utf-8")
+    assert link_hrefs(html) == [
+        "/sglang-ci/static/vendor/bootstrap/bootstrap.min.css",
+        "/sglang-ci/static/vendor/bootstrap-icons/bootstrap-icons.min.css",
+        "/sglang-ci/static/css/amd-style.css",
+        "/sglang-ci/static/css/app.css",
+        "/sglang-ci/static/css/nightly-ci.css",
     ]
+    assert '<a class="navbar-brand" href="/sglang-ci/">' in html
+    assert 'href="/sglang-ci/nightly-ci/"' in html
+    assert 'aria-current="page"' in html
+    sources = script_sources(html)
+    assert sources == [
+        "/sglang-ci/static/vendor/bootstrap/bootstrap.bundle.min.js",
+        "/sglang-ci/static/js/app.js",
+        "/sglang-ci/static/vendor/chart.umd.min.js",
+        "/sglang-ci/static/js/nightly.js",
+    ]
+    assert all(source.startswith("/sglang-ci/static/") for source in sources)
+
+    config = extract_app_config(html)
+    assert config["base_path"] == "/sglang-ci"
+    assert config["default_window_days"] == 14
+    assert config["window_options"] == [7, 14]
+
+    fourteen = window_button(html, 14)
+    seven = window_button(html, 7)
+    assert 'aria-pressed="true"' in fourteen and "active" in fourteen
+    assert 'aria-pressed="false"' in seven and "active" not in seven
+
+    root = (site_dir / "index.html").read_text(encoding="utf-8")
+    assert re.search(
+        r'<meta[^>]*http-equiv="refresh"[^>]*content="0; url=/sglang-ci/nightly-ci/"',
+        root,
+    )
+    assert '<link rel="canonical" href="/sglang-ci/nightly-ci/">' in root
+
+    not_found = (site_dir / "404.html").read_text(encoding="utf-8")
+    assert 'href="/sglang-ci/nightly-ci/"' in not_found
+    assert page_path.is_file()
+    assert_local_resources(html)
+    assert_no_cdn_hosts(html)
 
 
 def test_root_index_redirects_to_nightly_ci(built_site: Path) -> None:
@@ -413,73 +847,31 @@ def test_root_index_redirects_to_nightly_ci(built_site: Path) -> None:
     assert_no_cdn_hosts(html)
 
 
-def test_404_page_uses_shared_shell(built_site: Path) -> None:
+def test_404_page_uses_shared_bootstrap_shell(built_site: Path) -> None:
     page_path = built_site / "404.html"
     html = page_path.read_text(encoding="utf-8")
     assert "<title>SGLang CI · Ascend NPU</title>" in html
+    assert 'id="not-found"' in html
     assert "Page not found" in html
+    assert "The page you requested does not exist in this static snapshot." in html
     assert 'aria-label="Primary"' in html
     assert 'href="/nightly-ci/"' in html
     assert 'aria-current="page"' not in html
-    assert "Static snapshot" in html
+    assert "static snapshot" in html.lower()
     assert 'id="updated-at"' in html
+    assert 'class="navbar navbar-expand-lg navbar-dark bg-primary"' in html
+    assert "/static/vendor/bootstrap/bootstrap.min.css" in link_hrefs(html)
+    assert "/static/vendor/bootstrap/bootstrap.bundle.min.js" in script_sources(html)
     assert "/static/js/app.js" in script_sources(html)
     assert "/static/js/nightly.js" not in script_sources(html)
+    assert "/static/js/nightly-render.js" not in script_sources(html)
     assert b"\r\n" not in page_path.read_bytes()
     assert_local_resources(html)
     assert_no_cdn_hosts(html)
+    assert "http://" not in html and "https://" not in html
 
 
-def test_build_site_honors_base_path_and_default_window(tmp_path: Path) -> None:
-    site_dir = tmp_path / "site"
-    config_path = write_app_config(
-        tmp_path / "app.yml",
-        {"base_path": "/sglang-ci", "default_window_days": 14},
-    )
-    build_site(WEB_DIR, site_dir, config_path)
-
-    page_path = site_dir / "nightly-ci" / "index.html"
-    html = page_path.read_text(encoding="utf-8")
-    assert 'href="/sglang-ci/static/css/app.css"' in html
-    assert 'class="brand"' in html
-    assert 'href="/sglang-ci/"' in html
-    assert 'href="/sglang-ci/nightly-ci/"' in html
-    assert 'aria-current="page"' in html
-
-    sources = script_sources(html)
-    for expected in (
-        "/sglang-ci/static/js/app.js",
-        "/sglang-ci/static/vendor/chart.umd.min.js",
-        "/sglang-ci/static/js/nightly.js",
-    ):
-        assert expected in sources
-    assert all(source.startswith("/sglang-ci/static/") for source in sources)
-
-    config = extract_app_config(html)
-    assert config["base_path"] == "/sglang-ci"
-    assert config["default_window_days"] == 14
-    assert config["window_options"] == [7, 14]
-
-    fourteen = window_button(html, 14)
-    seven = window_button(html, 7)
-    assert 'aria-pressed="true"' in fourteen
-    assert "is-active" in fourteen
-    assert 'aria-pressed="false"' in seven
-    assert "is-active" not in seven
-
-    root = (site_dir / "index.html").read_text(encoding="utf-8")
-    assert re.search(
-        r'<meta[^>]*http-equiv="refresh"[^>]*content="0; url=/sglang-ci/nightly-ci/"',
-        root,
-    )
-    assert '<link rel="canonical" href="/sglang-ci/nightly-ci/">' in root
-
-    not_found = (site_dir / "404.html").read_text(encoding="utf-8")
-    assert 'href="/sglang-ci/nightly-ci/"' in not_found
-
-    assert page_path.is_file()
-    assert_local_resources(html)
-    assert_no_cdn_hosts(html)
+# --- builder mechanics -------------------------------------------------------
 
 
 def test_build_site_preserves_api_payloads_and_replaces_static_tree(
@@ -511,71 +903,6 @@ def test_template_environment_is_strict_and_autoescaped() -> None:
     assert env.autoescape("nightly-ci.html") is True
     rendered = env.from_string("{{ value }}").render(value="<b>x</b>")
     assert "&lt;b&gt;x&lt;/b&gt;" in rendered
-
-
-def test_stylesheet_covers_shell_components(built_site: Path) -> None:
-    css = (built_site / "static" / "css" / "app.css").read_text(encoding="utf-8")
-    for selector in (
-        ".site-header",
-        ".site-nav",
-        ".site-footer",
-        ".snapshot-bar",
-        ".page-head",
-        ".window-switch",
-        ".panel",
-        ".line-cards",
-        ".line-card",
-        ".toolbar",
-        ".control",
-        ".chart-frame",
-        ".table-scroll",
-        ".data-table",
-        ".matrix-table",
-        ".matrix-cell",
-        ".badge",
-        ".badge--good",
-        ".badge--warn",
-        ".badge--bad",
-        ".badge--running",
-        ".badge--unknown",
-        ".badge--not-scheduled",
-        ".badge--missed",
-        ".badge--conditional",
-        ".badge--build",
-        ".cell--pass",
-        ".cell--fail",
-        ".cell--skip",
-        ".cell--missing",
-        ".cell--not-scheduled",
-        ".cell--conditional",
-        ".cell--running",
-        ".empty-state",
-        ".error-state",
-        ".state--loading",
-        ".state--empty",
-        ".state--error",
-        ".banner--warning",
-        ".banner--error",
-        ".not-found",
-    ):
-        assert selector in css, f"stylesheet missing selector: {selector}"
-    assert re.search(r"@media\s*\(max-width:\s*\d+px\)", css)
-    assert "@import" not in css
-    assert "http://" not in css
-    assert "https://" not in css
-
-
-def test_chart_js_vendor_is_versioned_mit_and_non_empty() -> None:
-    chart = VENDOR_CHART.read_bytes()
-    license_text = VENDOR_LICENSE.read_text(encoding="utf-8")
-    assert len(chart) > 100_000
-    header = chart[:400].decode("utf-8")
-    assert "Chart.js v4.6.3" in header
-    assert "MIT License" in header
-    assert "The MIT License (MIT)" in license_text
-    assert "Chart.js Contributors" in license_text
-    assert not chart.startswith(b"\xef\xbb\xbf")
-    assert not VENDOR_LICENSE.read_bytes().startswith(b"\xef\xbb\xbf")
 
 
 def test_build_parser_defaults() -> None:
@@ -645,3 +972,7 @@ def test_script_entrypoint_builds_site(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert (site_dir / "nightly-ci" / "index.html").is_file()
     assert (site_dir / "static" / "vendor" / "chart.umd.min.js").is_file()
+    assert (site_dir / "static" / "vendor" / "bootstrap" / "bootstrap.min.css").is_file()
+    assert (
+        site_dir / "static" / "vendor" / "bootstrap-icons" / "fonts" / "bootstrap-icons.woff2"
+    ).is_file()

@@ -321,26 +321,38 @@ GitHub REST API / Actions 日志 / sglang 仓库文件（稀疏克隆）
 
 #### Nightly CI
 
+> **2026-12-24 UI 更新**：按 AMD Nightly CI 1:1 克隆（Bootstrap 5.3.0 / Bootstrap Icons 1.11.0 / AMD `style.css` / 本地 Chart.js 4.6.3），NPU 数据与 3 条 NPU 线路；旧 line cards 与底部说明区已移除。详见 `docs/specs/002-nightly-ci/spec.md` §7 与 `docs/design/05-decisions.md` §6。
+
 ```text
-[Header] Nightly CI — NPU nightly & PR-line health     [7d][14d]  [时区]  Updated X ago
-行1：线路状态卡（NPU Nightly / NPU Nightly PR / NPU Image）
-    最新状态徽章、最近 run 链接、通过率、streak、当前是否在跑
-行2：Daily Run Overview（日期 × 线路：runs / jobs pass-fail-skip / tests pass/total / 进行中）
-行3：Pass Rate Trend（折线，按线路）
-行4：Test Results
-    [线路选择][自动选择最新有效 run][run 链接][重新选择 run]
-    Job 表：suite / partition / hardware / 状态 / 耗时 / tests passed/total / 日志链接
-    展开：TIMINGS 文件级结果（passed/failed/elapsed）
-    （失败优先筛选）
-行5：Job Status Matrix
-    行：suite/job  列：最近 N 次 run/天；单元格 pass/fail/skip/missing/not_scheduled
-    筛选：线路 / 硬件(A3/A5) / 仅看失败
-（AI/失败分析区：本期不提供；如保留扩展位，显示「后续版本」而非空壳）
+[Shell]  blue navbar: SGLang Dashboard [NPU] | Summary Coverage Benchmarks Nightly CI* Day-0 Docker Images Runner Health NPU PRs | GitHub ▾
+         static-banner · Last Updated: YYYY-MM-DD HH:MM:SS (Asia/Shanghai) · [Asia/Shanghai (UTC+8)]
+[Header] Nightly CI Health (moon) + subtitle     [window range] [refresh] [7d][14d] [PR Test][Nightly][Release Docker Images]
+[Alert]  one collapsed Bootstrap alert-warning (degraded/warnings), or loading spinner / error alert / empty notice
+[Row]    left col-lg-6                                  | right col-lg-6 (absolute card, scrolls inside)
+         Daily Run Overview                             | Test Results
+           [line filter][Hide trend][date · line · #run] |  [Actions] [passed/total passed]
+           KPI: Jobs Passed Failed Skip/Cncl Tests Passed|  [run select] [Hardware] [Only failed]
+                Pass Rate/Build Rate Total Duration     |  Job table: Job Name Status Duration Tests Files Log
+           table: Date Workflow Jobs Failed Skip/Cncl    |    Files -> expandable <details> (failed files/exit code,
+                  Tests Passed Pass Rate Duration        |             test files/elapsed, parse warnings)
+           rows: one per scheduled run (date rowspan)    |    log unavailable / fetched-unparsed hints
+           missed/pending badges; Scheduled placeholder  |    run meta: run id · created · head · attempt · duration
+         Pass Rate Trend                                |
+           [Pass Rate][Duration] Last N days            |
+           180px local Chart.js (test lines only)       |
+[Row]    Job Status Matrix (full width)
+           [Show passing jobs] [Hardware] [All NPU lines][Nightly Test][PR Test][Docker Images]
+           Task (sticky) | dates newest-first; group header per line
+           cells: ✓ ✗ ○ ⊘ · ◐ ⧖ ? + tests under cell when known + tooltip (run/job ids, tests — when unknown)
+           Persistent failure (N fails) badge + highlighted row; fail cells link to the job log
+           footer: legend + slot coverage per line (met/expected, missed + local times, pending + next slot)
+[Omitted] AMD's Cause & Fix PRs / CI Monitor Daily Report / CI Failures by PR Author (upstream report not collected; never faked)
 ```
 
-- 「进行中」run 必须显示 running，不能按昨日结果误标；跨天 run 按 `Q-E6` 口径归入日期并标注。
-- 每个 job 的 Actions 链接、日志链接（如可直达）可点击；静态数据提供 `html_url`。
+- 「进行中」run 必须显示 running（run 行、KPI、趋势均不显示误导性百分比）；跨天 run 按 `Q-E6` 口径归入日期并标注。
+- 每个 job 的 Actions/日志链接可点击；静态数据提供 `html_url`。
 - 明确「Test Results」的 tests 数来自 Test Summary/TIMINGS；缺失显示 `—`。
+- 固定展示时区 Asia/Shanghai；时区切换仍后置。
 
 #### Day-0
 

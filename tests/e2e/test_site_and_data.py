@@ -704,43 +704,116 @@ def served_site(tmp_path_factory: pytest.TempPathFactory):
                 stream.close()
 
 
-def test_served_page_references_local_scripts_and_no_cdn(served_site: dict[str, Any]) -> None:
+NIGHTLY_IDS = (
+    "nightly-header",
+    "refresh-button",
+    "window-switch",
+    "workflow-actions",
+    "action-pr-test",
+    "action-nightly",
+    "action-image",
+    "main-loading",
+    "main-error",
+    "dashboard",
+    "warnings",
+    "empty-state",
+    "overview-card",
+    "line-select",
+    "trend-toggle",
+    "selected-run-label",
+    "selected-run-summary",
+    "overview-table",
+    "daily-rows",
+    "trend-card",
+    "trend-title",
+    "trend-metric",
+    "range-label",
+    "trend-chart",
+    "trend-placeholder",
+    "test-results",
+    "run-actions",
+    "selected-jobs-label",
+    "run-select",
+    "hardware-filter",
+    "only-failed",
+    "jobs-placeholder",
+    "jobs-content",
+    "run-meta",
+    "jobs-note",
+    "job-rows",
+    "matrix-card",
+    "show-passing-jobs",
+    "matrix-hardware-filter",
+    "matrix-line-filter",
+    "matrix-scroll",
+    "matrix-table",
+    "matrix-head",
+    "matrix-body",
+    "matrix-legend",
+    "matrix-slot-coverage",
+    "updated-at",
+    "timezone-label",
+)
+EXPECTED_SCRIPTS = [
+    "/static/vendor/bootstrap/bootstrap.bundle.min.js",
+    "/static/js/app.js",
+    "/static/vendor/chart.umd.min.js",
+    "/static/js/nightly.js",
+]
+EXPECTED_STYLESHEETS = [
+    "/static/vendor/bootstrap/bootstrap.min.css",
+    "/static/vendor/bootstrap-icons/bootstrap-icons.min.css",
+    "/static/css/amd-style.css",
+    "/static/css/app.css",
+    "/static/css/nightly-ci.css",
+]
+OLD_CUSTOM_HOOKS = (
+    "line-cards",
+    "explanation",
+    "explanation-lines",
+    "overview-kpis",
+    "daily-table",
+    "warning-strip",
+    "How to read this page",
+)
+
+
+def test_served_page_references_vendored_stack_and_amd_clone_hooks(
+    served_site: dict[str, Any],
+) -> None:
     base_url = served_site["base_url"]
     status, headers, body = http_get(f"{base_url}/nightly-ci/")
     assert status == 200
     assert "text/html" in headers.get("content-type", "")
+    assert not body.startswith(b"\xef\xbb\xbf"), "served page must not carry a UTF-8 BOM"
     html = body.decode("utf-8")
 
     sources = re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', html)
-    assert sources == [
-        "/static/js/app.js",
-        "/static/vendor/chart.umd.min.js",
-        "/static/js/nightly.js",
-    ]
+    assert sources == EXPECTED_SCRIPTS
     assert '<script type="module" src="/static/js/nightly.js"></script>' in html
-    assert "Nightly CI Health" in html
+    links = re.findall(r'<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"', html)
+    assert links == EXPECTED_STYLESHEETS
+    assert '<script src="/static/vendor/bootstrap/bootstrap.bundle.min.js"></script>' in html
+
+    # AMD-style shell + page hooks.
+    assert '<nav class="navbar navbar-expand-lg navbar-dark bg-primary" aria-label="Primary">' in html
     assert "SGLang Dashboard" in html
-    assert '<details class="explanation-details">' in html
-    for expected_id in (
-        "line-cards",
-        "daily-table",
-        "trend-chart",
-        "run-jobs",
-        "matrix-table",
-        "explanation",
-        "window-range",
-        "explanation-lines",
-        "overview-kpis",
-        "overview-card",
-        "trend-card",
-        "run-summary",
-        "header-actions",
-        "run-actions",
-        "page-state",
-        "warnings",
-        "updated-at",
-    ):
+    assert '<span class="navbar-brand__tag">NPU</span>' in html
+    assert "Nightly CI Health" in html
+    assert "All NPU lines" in html
+    assert "Daily Run Overview" in html
+    assert "Pass Rate Trend" in html
+    assert "Test Results" in html
+    assert "Job Status Matrix" in html
+    assert "Show passing jobs" in html
+    assert "Release Docker Images" in html
+    assert 'data-metric="duration"' in html
+    assert 'id="workflow-actions"' in html
+    for expected_id in NIGHTLY_IDS:
         assert f'id="{expected_id}"' in html, f"missing hook id={expected_id}"
+    for old_hook in OLD_CUSTOM_HOOKS:
+        assert old_hook not in html, f"old custom hook still served: {old_hook}"
+    assert 'id="run-summary"' not in html
 
     lowered = html.lower()
     for marker in (
@@ -751,14 +824,31 @@ def test_served_page_references_local_scripts_and_no_cdn(served_site: dict[str, 
         "googleapis",
         "http://",
         "https://",
+        "nvidia",
+        "nv pr",
+        "nv nightly",
+        "nv weekly",
+        "aiter",
+        "miles",
+        "amd bot",
+        "amd prs",
+        "ci monitor daily report",
+        "cause & fix",
+        "ci failures by pr author",
     ):
-        assert marker not in lowered, f"unexpected external reference: {marker}"
+        assert marker not in lowered, f"unexpected external/forbidden reference: {marker}"
+    assert re.search(r"\bNV\b", html) is None
+    assert not re.search(r"\bline-card", lowered)
 
     status, headers, nightly_js = http_get(f"{base_url}/static/js/nightly.js")
     assert status == 200
     assert "javascript" in headers.get("content-type", "")
     assert b'from "./nightly-render.js"' in nightly_js
     assert b"window.Chart" in nightly_js
+    assert b"data-retry-status" in nightly_js
+    assert b"data-retry-run" in nightly_js
+    assert b"/api/nightly-ci/status-days-" in nightly_js
+    assert b"NVIDIA" not in nightly_js
 
 
 def test_served_site_exposes_snapshot_run_detail_and_local_assets(
@@ -766,27 +856,97 @@ def test_served_site_exposes_snapshot_run_detail_and_local_assets(
 ) -> None:
     base_url = served_site["base_url"]
 
-    status, headers, chart = http_get(
-        f"{base_url}/static/vendor/chart.umd.min.js"
-    )
+    status, headers, chart = http_get(f"{base_url}/static/vendor/chart.umd.min.js")
     assert status == 200
     assert "javascript" in headers.get("content-type", "")
     assert len(chart) > 100_000
     assert b"Chart.js v4.6.3" in chart[:400]
 
-    status, headers, render_js = http_get(
-        f"{base_url}/static/js/nightly-render.js"
+    status, headers, render_js = http_get(f"{base_url}/static/js/nightly-render.js")
+    assert status == 200
+    assert "javascript" in headers.get("content-type", "")
+    for exported in (
+        b"export function renderDailyOverviewRows",
+        b"export function renderRunKpis",
+        b"export function renderJobRows",
+        b"export function renderMatrixRows",
+        b"export function renderMatrixSlotCoverage",
+        b"export function trendSeries",
+        b"export function renderWarnings",
+        b"export function githubMenuLinks",
+    ):
+        assert exported in render_js, f"render module missing {exported!r}"
+    assert b"export function renderLineCards" not in render_js
+    assert b"export function renderLineChips" not in render_js
+    assert b"NVIDIA" not in render_js
+
+    # Stylesheets (AMD global + shell + Nightly CI page).
+    for path, marker in (
+        ("/static/css/amd-style.css", b".card-header"),
+        ("/static/css/app.css", b".navbar-brand__tag"),
+        ("/static/css/nightly-ci.css", b".matrix-cell"),
+        ("/static/css/nightly-ci.css", b".run-row.selected"),
+        ("/static/css/nightly-ci.css", b".results-table"),
+    ):
+        status, headers, css = http_get(f"{base_url}{path}")
+        assert status == 200, path
+        assert "text/css" in headers.get("content-type", ""), path
+        assert marker in css, f"{path} missing {marker!r}"
+        assert not css.startswith(b"\xef\xbb\xbf"), path
+
+    status, headers, bootstrap_css = http_get(
+        f"{base_url}/static/vendor/bootstrap/bootstrap.min.css"
+    )
+    assert status == 200
+    assert "text/css" in headers.get("content-type", "")
+    assert len(bootstrap_css) > 200_000
+    assert bootstrap_css.startswith(b'@charset "UTF-8";')
+    assert b"Bootstrap  v5.3.0" in bootstrap_css[:300]
+    assert b".navbar-expand-lg" in bootstrap_css
+    assert b".d-none{display:none!important}" in bootstrap_css
+    assert b"sourceMappingURL" not in bootstrap_css
+
+    status, headers, bootstrap_js = http_get(
+        f"{base_url}/static/vendor/bootstrap/bootstrap.bundle.min.js"
     )
     assert status == 200
     assert "javascript" in headers.get("content-type", "")
-    assert b"export function renderLineCards" in render_js
-    assert b"export function applyFilters" in render_js
+    assert len(bootstrap_js) > 70_000
+    assert b"Bootstrap v5.3.0" in bootstrap_js[:200]
+    assert b"sourceMappingURL" not in bootstrap_js
 
-    status, headers, css = http_get(f"{base_url}/static/css/app.css")
+    status, headers, icons_css = http_get(
+        f"{base_url}/static/vendor/bootstrap-icons/bootstrap-icons.min.css"
+    )
     assert status == 200
     assert "text/css" in headers.get("content-type", "")
-    assert b".line-card--build" in css
-    assert b".run-chip" in css
+    assert b"bootstrap-icons" in icons_css
+    assert b'url("fonts/bootstrap-icons.woff2' in icons_css
+    assert b'url("http' not in icons_css
+
+    status, headers, woff2 = http_get(
+        f"{base_url}/static/vendor/bootstrap-icons/fonts/bootstrap-icons.woff2"
+    )
+    assert status == 200
+    assert woff2.startswith(b"wOF2")
+    assert len(woff2) > 100_000
+    status, headers, woff = http_get(
+        f"{base_url}/static/vendor/bootstrap-icons/fonts/bootstrap-icons.woff"
+    )
+    assert status == 200
+    assert woff.startswith(b"wOFF")
+    assert len(woff) > 100_000
+
+    for path, marker in (
+        ("/static/vendor/bootstrap/LICENSE", b"The MIT License (MIT)"),
+        ("/static/vendor/bootstrap-icons/LICENSE", b"The MIT License (MIT)"),
+        ("/static/vendor/bootstrap/VERSION", b"bootstrap@5.3.0"),
+        ("/static/vendor/bootstrap-icons/VERSION", b"bootstrap-icons@1.11.0"),
+        ("/static/vendor/Chart.js.LICENSE.md", b"The MIT License (MIT)"),
+    ):
+        status, _, license_body = http_get(f"{base_url}{path}")
+        assert status == 200, path
+        assert marker in license_body, f"{path} missing {marker!r}"
 
     status, headers, raw = http_get(
         f"{base_url}/api/nightly-ci/status-days-7.json"
@@ -795,13 +955,16 @@ def test_served_site_exposes_snapshot_run_detail_and_local_assets(
     assert "application/json" in headers.get("content-type", "")
     text = raw.decode("utf-8")
     assert "日志获取失败" in text
+    assert "nvidia" not in text.lower()
     status7 = json.loads(text)
     assert status7["days"] == 7
     assert status7["degraded"] is True
     assert set(status7["workflows"]) == {"npu_nightly", "npu_image"}
+    assert all(not line.startswith("nv") for line in status7["workflows"])
     assert [entry["date"] for entry in status7["health"]["daily"]] == _dates(7)
     assert status7["health"]["summary"]["npu_image"]["kind"] == "image_build"
     assert status7["job_status_matrix"]["columns"] == _dates(7)
+    assert "nvidia" not in json.dumps(status7["health"]).lower()
 
     status, _, raw14 = http_get(
         f"{base_url}/api/nightly-ci/status-days-14.json"
@@ -819,6 +982,7 @@ def test_served_site_exposes_snapshot_run_detail_and_local_assets(
     assert [job["id"] for job in run_doc["jobs"]] == [JOB_PASS, JOB_FAIL, JOB_MULTI]
     failed_job = next(job for job in run_doc["jobs"] if job["id"] == JOB_FAIL)
     assert failed_job["failed_files"][0]["exit_code"] == 137
+    assert "nvidia" not in raw_run.decode("utf-8").lower()
 
     status, _, raw_image_run = http_get(
         f"{base_url}/api/nightly-ci/runs/{IMAGE_RUN}.json"

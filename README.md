@@ -5,8 +5,11 @@ It collects GitHub Actions runs, jobs, and job logs, writes schema-checked JSON 
 English static page (vanilla ES modules + local Chart.js) that answers: are the overnight NPU lines
 healthy, what failed, what did not run, and what do the job logs say?
 
-The Nightly CI page is implemented; Coverage, Day-0, NPU PRs, Benchmarks, and Runner Health are not in
-this release. The upstream `Ascend/sglang` fork is out of scope.
+The Nightly CI page is implemented and **mirrors the AMD SGLang CI Nightly CI page** 1:1 (layout, cards,
+tables, controls, visual style; NPU data and the three NPU pipelines only). Bootstrap 5.3.0, Bootstrap
+Icons 1.11.0, AMD's `style.css` and Chart.js 4.6.3 are vendored locally; nothing is fetched from a CDN.
+Coverage, Day-0, NPU PRs, Benchmarks, and Runner Health are not in this release (their navbar tabs are
+disabled "Coming soon"). The upstream `Ascend/sglang` fork is out of scope.
 
 ## Scope
 
@@ -18,60 +21,88 @@ this release. The upstream `Ascend/sglang` fork is out of scope.
 | `npu_nightly_pr` | `nightly-pr-test-npu.yml` | test | `0 8,20 * * *` |
 | `npu_image` | `release-docker-npu-nightly.yml` | **image_build** | `0 14 * * *` |
 
-The NPU dashboard shows NPU pipelines only (user standard, 2026-12-24; see `AGENTS.md`): NVIDIA
-comparison pipelines are not configured, collected, or rendered.
+The NPU dashboard shows NPU pipelines only (user standard, 2026-12-24; see `AGENTS.md`): no other
+vendor's pipelines are configured, collected, or rendered.
 
 - `event=schedule` only: `pull_request` and `workflow_dispatch` runs never affect health, pass rates, the
   trend, `latest`, or the matrix.
-- Light Bootstrap-like presentation aligned with the AMD Nightly CI dashboard: blue top navigation
-  (`SGLang Dashboard` + `NPU` tag; Coverage / Day-0 / NPU PRs shown as disabled), static-snapshot bar
-  (`Static snapshot`, last updated, `Asia/Shanghai`), a `Nightly CI Health` page header with dynamic
-  Actions and the 7d/14d switch, and a two-column dashboard (Daily Run Overview + Pass Rate Trend on the
-  left; Test Results on the right; stacked under ~992px).
-- Compact **line-health chips** (label, status dot/badge, pass/build rate, expected-slot coverage;
-  clicking a chip selects that line) replacing the old oversized cards. Each chip surfaces
-  `slot_coverage` (expected/met/missed/pending with the local times of missed slots; a line with missed
-  slots is at least `warn`, and a line with no valid run but missed slots is `missed`, not `Unknown`).
-- Daily Run Overview: a date-descending, date-grouped table with one row per workflow line per date
-  (Date, Workflow, Jobs Passed, Failed, Skip/Cncl, Tests Passed, Pass Rate, Duration), per-day missed-slot
-  badges, run buttons that select that line/run, and six compact KPI cards (Jobs Passed, Failed, Skip/Cncl,
-  Tests Passed, Pass Rate, Duration) for the selected line's latest day. Job counts show `—` when
-  `jobs_total` is 0 / the job list was not fetched, and test counts show `—` for the build line or when
-  unparsed (never `0`).
-- Pass Rate Trend (test lines only, local Chart.js), Test Results (auto-selected latest valid run, job
-  table with Job Name / Status / Duration / Tests / Files / Links, file-level TIMINGS, failed files + exit
-  codes, Actions links, compact Hardware and Only failed filters), Job Status Matrix (full-width, sticky
-  header, pass/fail/skip/missing/not_scheduled/conditional/running, plus a `Persistent failure (N fails)`
-  row badge when a row has 3+ failed days or 2+ consecutive latest failures), a single collapsed warning
-  strip (`Data warnings (N)` with degraded messaging and warning details), and a collapsed `How to read
-  this page` explanation section.
-- `npu_image` is an independent **image build line**: build/merge jobs only, no test counts, excluded from
-  test pass rates and the trend, visually tagged `Image build`.
+- **AMD Nightly CI clone (UI)**: blue `navbar navbar-expand-lg navbar-dark bg-primary` with
+  `SGLang Dashboard` + `NPU` badge; NPU-equivalent tabs (Summary, Coverage, Benchmarks, Nightly CI,
+  Day-0, Docker Images, Runner Health, NPU PRs; future pages disabled with a "Coming soon" tooltip);
+  GitHub dropdown (three NPU workflow Actions + SGLang Repo + GitHub Status) filled from the snapshot;
+  AMD's static-snapshot banner; right-aligned `Last Updated: YYYY-MM-DD HH:MM:SS (Asia/Shanghai)` plus a
+  fixed timezone badge; `Nightly CI Health` header with moon icon, subtitle, window range, refresh,
+  7d/14d toggle and three NPU workflow Actions (`PR Test`, `Nightly`, `Release Docker Images`).
+- **Daily Run Overview** (left `col-lg-6`): AMD header with line filter (`All NPU lines` + the 3 lines),
+  `Hide trend`, selected-run badge (`date · line · #run`) and six KPI cards for the **selected run**
+  (Jobs Passed, Failed, Skip/Cncl, Tests Passed, Pass Rate/Build Rate, Total Duration). The overview
+  table (`table table-hover table-sm overview-table`, max-height 550px) has AMD's columns — Date,
+  Workflow, Jobs Passed, Failed, Skip/Cncl, Tests Passed, Pass Rate, Duration — with **one row per
+  scheduled run**, grouped by date (rowspan). Rows carry a run status icon + `#run_number` GitHub link,
+  the `Image build` tag (no test counts) and missed/pending-slot badges; dates with no run show a
+  `Scheduled` placeholder (next slot time) or a missed placeholder when slot coverage has one. Clicking
+  a row (or Enter/Space on it) selects that run and updates the KPIs, Test Results, highlight and run
+  select. Unknown values are `—`. The column's Pass Rate keeps the run-based definition (one run is
+  100.0% / 0.0%, running shows `running`, cancelled/invalid shows `—`); the trend aggregates runs per day.
+- **Pass Rate Trend** (left, below): AMD header with `Pass Rate` / `Duration` toggle and `Last N days`;
+  180px local Chart.js chart for **test lines only** (build line excluded). Pass Rate is the day's
+  `passed / (passed + failed)` over completed valid scheduled runs; Duration is the day's total duration
+  of completed valid runs in hours. Days without completed valid runs are gaps (never 0). Hide trend
+  persists in localStorage; the Test Results card follows the left column's height like AMD.
+- **Test Results** (right `col-lg-6`): `Test Results` header with selected-run Actions link and
+  `passed/total passed` badge; run select (grouped by line), Hardware and Only failed filters; AMD-style
+  job table (`Job Name / Status / Duration / Tests / Files / Log`) sorted worst-first. File-level
+  TIMINGS, failed files + exit code/timeout and parse warnings are inside expandable `<details>`. Never
+  fetched logs show `log unavailable`; fetched-but-unparsed logs show
+  `log fetched; no Test Summary/TIMINGS`. The run's created time, head SHA, attempt and duration sit in
+  a compact meta line. A missing run detail file (404) shows an error + Retry while keeping the
+  run-record KPI/badge facts.
+- **Job Status Matrix** (full width): AMD header/controls — `Show passing jobs` switch (the inverse of
+  `Only failed`, synced both ways), Hardware filter, line buttons (`All NPU lines`, Nightly Test, PR
+  Test, Docker Images) synced with the overview line filter. Sticky `Task` column, group header per
+  line, dates newest-first, compact symbols + legend + tooltips for pass / fail / skip / missing /
+  not_scheduled / conditional / running / unknown, parsed test counts under the symbol when known,
+  `Persistent failure (N fails)` badge + highlighted row, fail cells linking to the job log, and a
+  footer with the legend plus per-line slot coverage (met/expected, missed badges with local times,
+  pending + next slot).
+- **Slot coverage** is surfaced on the affected run row, on placeholder rows for dates with no run, and
+  in the matrix footer strip: expected/met/missed/pending plus the Asia/Shanghai times of missed/pending
+  slots. A multi-run day can carry a missed slot next to its runs.
+- `npu_image` is an independent **image build line**: build/merge jobs only, no test counts, excluded
+  from test pass rates and the trend, visually tagged `Image build`.
 - **Excluded failure-analysis/recommendation jobs**: `Analyze failure report`, its
   `cross-reference failures with recommendations` child, and `Recommend tests from coverage` /
   `recommend-tests-from-coverage` are filtered out after normalization. They never appear in run detail,
   daily job/test counts, `jobs_total`, log selection, or the matrix. Gate/build/config jobs
   (`check-all-jobs`, `pr-gate`, `build`, `merge`, `check-changes`, `set-image-config`) remain.
 - Log parsing: `Test Summary`, `TIMINGS` JSONL, `FAILED`/`TIMEOUT` lines, `exit code N` (shown as fact only).
-  A job whose log was never fetched is `log_available: false` (`log unavailable`); a fetched log with no
-  `Test Summary`/`TIMINGS` markers is `log_available: true`, `log_parsed: false` and renders
+  A job whose log was never fetched is `log_available: false`; a fetched log with no `Test Summary`/
+  `TIMINGS` markers is `log_available: true`, `log_parsed: false` and renders
   `log fetched; no Test Summary/TIMINGS` (never `0`). A parser exception on one job is isolated as a
   `LOG_PARSE_FAILED` warning; other jobs/lines continue.
-- Degraded/static-snapshot states, one compact collapsible warning strip, empty/error states, local assets,
-  404 page.
+- **States**: one collapsed Bootstrap `alert-warning` for degraded snapshots/warnings (code, message,
+  source, local time on expand); centered spinner while a snapshot is loading; Bootstrap danger alert +
+  Retry for a missing/invalid snapshot; info notice + empty tables/KPIs/trend for an empty snapshot;
+  Bootstrap 404 page. A missing 14d file shows the same error + Retry.
+- **Removed per AMD**: old custom line-health cards, old warning strip and the bottom
+  `How to read this page` explanation section. Definitions live in this README, the matrix legend,
+  tooltips and warning copy.
 - Job logs are cached locally under `data/` (files chmod `0644`); cache hits are reused on every run.
 
 ### Out of scope
 
 - **No AI or failure analysis**: no AI Analysis/Fix/Review, CI Monitor Daily Report, failure clustering,
   cause-fix, Suspect PR comments, `Analyze failure report`, `failure_report.md`, or PR-author failure
-  rankings. Failure-analysis and test-recommendation jobs are filtered out of collection and rendering.
-  Failure information is limited to job status, links, failed files, and exit codes.
+  rankings. AMD's **Cause & Fix PRs**, **CI Monitor Daily Report** and **CI Failures by PR Author** cards
+  are absent (the upstream CI monitor report is not collected; never faked). Failure-analysis and
+  test-recommendation jobs are filtered out of collection and rendering. Failure information is limited
+  to job status, links, failed files, exit codes and parse warnings.
 - Other pages (Coverage, Day-0, NPU PRs, Benchmarks, Runner Health, Docker Images, PR Test page) and
   excluded workflows (`full-test-npu`, `pr-test-npu`, `coverage-collection-npu`, `release-docker-npu`,
-  `ci-failure-monitor-*`).
-- 30-day window, Copy/CSV/export, timezone switching, GitHub Status, localStorage, PR/issue creation,
-  re-running workflows, or modifying upstream workflows.
+  `ci-failure-monitor-*`). Their navbar tabs are disabled "Coming soon".
+- 30-day window, Copy/CSV/export, Copy as image, timezone switching (the page is fixed to
+  Asia/Shanghai), live GitHub Status dot, run-number/date search and status filter, trend tooltip links,
+  PR/issue creation, re-running workflows, or modifying upstream workflows.
 - Production deployment, scheduling, dedicated tokens, and GitHub Pages/static hosting automation.
 
 ## Requirements
@@ -196,7 +227,20 @@ python -m http.server 8000 --directory site
 Open <http://127.0.0.1:8000/nightly-ci/> (`/` redirects there). The build renders `web/templates/` and
 mirrors `web/static/` into `site/`; generated data under `site/api/` is preserved, `site/static/` is
 replaced as a whole. `config/app.yml` holds the site title, default window (`7`), pages, and optional
-`base_path` prefix. Nothing is fetched from a CDN; Chart.js 4.6.3 is vendored under `web/static/vendor/`.
+`base_path` prefix. No CDN or external asset is used; everything under `web/static/` is local:
+
+- `vendor/bootstrap/` — Bootstrap 5.3.0 CSS + JS bundle + MIT license (+ `VERSION`; source-map comments
+  stripped so no missing `.map` is requested).
+- `vendor/bootstrap-icons/` — Bootstrap Icons 1.11.0 CSS + `fonts/bootstrap-icons.woff2/.woff` + MIT
+  license (+ `VERSION`; upstream's 1.11.0 CSS header still says v1.10.5 — the content hash pinned in
+  `VERSION` and the tests match the 1.11.0 npm package).
+- `vendor/chart.umd.min.js` + `Chart.js.LICENSE.md` — Chart.js 4.6.3.
+- `css/amd-style.css` — AMD's `static/css/style.css` (light-only adaptation; unused flatpickr rules
+  removed); `css/app.css` — NPU shell additions (NPU badge, disabled nav, banner, updated bar, 404);
+  `css/nightly-ci.css` — AMD Nightly CI page inline styles + NPU additions (matrix symbols, file
+  details, warning alert, KPI phone wrapping).
+- `js/app.js` (shell helpers: appUrl, absolute Last Updated, dynamic GitHub links), `js/nightly.js`
+  (controller) and `js/nightly-render.js` (pure, Node-tested render helpers).
 
 ## Tests
 
@@ -214,8 +258,9 @@ node --test tests/js/nightly-render.test.mjs   # dev-only; optional
   `npm run test:js`) and exists so ESM imports resolve on UNC/Windows workspaces. The site has no Node
   runtime dependency.
 
-As of 2026-12-24 (NVIDIA lines removed from the NPU dashboard): `665 passed, 2 skipped` (pytest; the two
-skips are POSIX-only file-mode checks on Windows) and `26 passed` (Node). Counts grow with new tests.
+As of 2026-12-24 (after the AMD Nightly CI UI clone): `673 passed, 2 skipped` (pytest; the two skips are
+POSIX-only file-mode checks on Windows) and `42 passed` (Node). Counts grow with new tests. The browser
+smoke is local-only evidence (see Acceptance evidence).
 
 ## Repository layout
 
@@ -224,7 +269,8 @@ collector/            Python collector (CLI, GitHub client, Nightly CI pipeline)
   common/             token resolution + retrying GitHub client, UTC/Asia-Shanghai time helpers
   nightly_ci/         source → normalize → logparse → logs → schedule → aggregate → matrix → export → service
 config/               nightly_ci.yml (lines, slots, grace, windows, backfill) and app.yml (site shell)
-web/                  Jinja2 templates, CSS, vanilla JS modules, vendored Chart.js
+web/                  Jinja2 templates, CSS (AMD style.css + shell + Nightly CI), vanilla JS modules,
+                      vendored Bootstrap 5.3.0, Bootstrap Icons 1.11.0 and Chart.js 4.6.3
 scripts/build_site.py Static site builder
 tests/                unit, contract, JS, e2e, fixtures (no real network)
 docs/                 specs, design decisions/contracts, plans, review log (acceptance evidence)
@@ -238,12 +284,12 @@ site/                 generated static site + API JSON (gitignored)
 - **Validity**: a test run needs at least one terminal test-like job with a conclusion/test result (pure
   gate/config/skipped runs are not valid); an image build run needs a terminal build/merge job.
 - **Run-slot schedule**: expected slots come from each line's cron + timezone; grace is 4 hours by default.
-  Every line-health chip, daily row, and matrix reports `slot_coverage`
+  Every run row, the Scheduled/missed placeholder rows and the matrix footer report `slot_coverage`
   (`expected`/`met`/`missed`/`pending`, plus missed and pending slot times). `missed` = expected slot
   passed its grace with no valid run; future/pending slots count in `expected`. Multi-slot lines can have a
   missed slot on a day that also has a run: matrix cells stay run/job outcomes, while the missed slot is
-  surfaced on the chip, the daily row, and the matrix's top-level `slot_coverage`. Conditional jobs are
-  marked `conditional` when absent on a valid-run day; a missed line slot still shows `missing` (line/date
+  surfaced on the run row and the matrix's top-level `slot_coverage` strip. Conditional jobs are marked
+  `conditional` when absent on a valid-run day; a missed line slot still shows `missing` (line/date
   precedence).
 - **Slot coverage (real 14-day snapshot, 2026-12-24 09:09 UTC)**: `npu_nightly` 14 expected / 14 met;
   `npu_nightly_pr` 28 expected / 26 met / 2 missed (local 2026-12-11 04:00 and 2026-12-12 04:00) / 0
@@ -252,16 +298,24 @@ site/                 generated static site + API JSON (gitignored)
 - **Dates**: stored in UTC; grouped and displayed in `Asia/Shanghai`; a cross-midnight run belongs to its
   start date.
 - **Pass rate**: completed valid scheduled runs only, `passed / (passed + failed)`; in-progress and
-  cancelled runs are excluded from the denominator. The build line's rate is build/merge run success and
-  never enters test pass rates or the trend.
+  cancelled runs are excluded from the denominator. A Daily Run Overview row is one run, so its Pass Rate
+  is 100.0% / 0.0% (running while in progress, `—` when cancelled/invalid); the selected-run KPI uses the
+  same rule; the trend aggregates runs per day with the same `passed / (passed + failed)`. The build
+  line's rate is build/merge run success and never enters test pass rates or the trend.
+- **Duration**: a run row/KPI uses `duration_minutes` for completed valid runs (in-progress runs use
+  elapsed time from `run_started_at`, like AMD); invalid runs show `—`. The duration trend plots the
+  day's total duration of completed valid runs in hours. Runs at 2× the line's window median are marked
+  slow (AMD's `slowFactor`).
 - **Persistent failures**: a matrix row is tagged `Persistent failure (N fails)` and highlighted when it
   has at least 3 failed days in the window or at least 2 consecutive failed cells ending at the newest
   date. Current real 14-day matrix: 48 rows, 13 persistent rows (7-day: 9).
 - **Excluded jobs**: failure-analysis/recommendation jobs are filtered out after normalization and never
   enter run detail, daily counts, `jobs_total`, logs, or the matrix; gate/build/config rows remain.
 - **Missing data**: unknown values are `null`/`—`, never `0`. Build-line cells have no test counts. When a
-  run exists but its job-list fetch failed (`jobs_total: 0`), the daily overview and KPI cards show `—` for
-  job counts (never `0 passed / 0 failed / 0 skipped`) and keep the `JOB_FETCH_FAILED` warning.
+  run exists but its job-list fetch failed (`jobs_total: 0`), the run row and KPI cards show `—` for job
+  counts (never `0 passed / 0 failed / 0 skipped`) and keep the `JOB_FETCH_FAILED` warning. When a
+  RunRecord carries no jobs but the day/line block covers exactly that one run, the block's daily totals
+  are the fallback; multi-run days without embedded jobs stay `—`.
 - **Logs**: `Test Summary` gives tests passed/total; `TIMINGS` gives file-level results; failed files keep
   `exit_code`/`timeout_seconds` as facts. A Test Summary/TIMINGS count mismatch keeps both and records a
   parse warning. `Begin (i/n)` is never used as a total. `log_available` means the raw log was fetched or
@@ -287,36 +341,44 @@ site/                 generated static site + API JSON (gitignored)
 - **Test Summary/TIMINGS mismatch** appears in real NPU PR job logs (for example 6/6 vs 8/8). Both are kept
   and shown as a parse warning; the page does not silently pick one. The latest `npu_nightly_pr` run
   (`51542955395`) has 3 such warnings (6/6 vs 8/8, 4/4 vs 17/17, 3/3 vs 16/16).
-- **Lines with no observed runs**: line cards and daily cells now use `slot_coverage`, so a line with
-  missed slots shows `Missed` and a line whose expected slots are only pending shows `Not scheduled`
-  (never `Unknown` when schedule evidence exists). The matrix still creates rows only from observed jobs,
-  so a line that never ran has no matrix rows. `Unknown` remains only when no schedule evidence exists
-  (for example a partial/legacy snapshot without `slot_coverage` or matrix rows).
+- **Lines with no observed runs**: the overview uses `slot_coverage` to render a missed placeholder or a
+  `Scheduled` placeholder (next slot time) for a date/line with no run, and the matrix footer reports
+  met/missed/pending per line. The matrix still creates rows only from observed jobs, so a line that
+  never ran has no matrix rows. `Unknown` remains only in a matrix cell when no cell/schedule evidence
+  exists (for example a partial/legacy snapshot).
 - **Pending slots**: matrix cells for a not-yet-due slot still render `not_scheduled` (the matrix has no
-  `pending` cell state); the line card shows `N slot(s) pending` and the matrix's top-level
-  `slot_coverage` counts pending slots. Real 14-day example: today's `npu_image` 22:00 slot was pending at
-  collection time.
+  `pending` cell state); the overview shows a `Scheduled` placeholder with the next slot time / a
+  `N slot(s) pending` badge, and the matrix footer reports pending slots. Real 14-day example: today's
+  `npu_image` 22:00 slot was pending at collection time.
 - **Missed slots vs matrix `missing` cells**: the real 14-day matrix has 0 `missing` cells because the two
   missed `npu_nightly_pr` slots (2026-12-11 04:00 and 2026-12-12 04:00 Asia/Shanghai) fell on dates where
   the other slot's run existed. Matrix cells express run/job results; the missed slots are reported by
-  `slot_coverage` (card `Missed slots: 2`, daily `Missed slots: 1` on 12-11/12-12). This corrected an
-  earlier acceptance claim that all slots were met.
+  `slot_coverage` (overview rows `Missed slots: 1` on 12-11/12-12; matrix footer `Missed slots: 2` with
+  the local times). This corrected an earlier acceptance claim that all slots were met.
 - **Job-list fetch failure rendering**: real collection had 0 job-list fetch failures; the `Jobs: —` state
   for `run_count > 0 && jobs_total == 0` and the `JOB_FETCH_FAILED` warning are covered by JS/unit tests.
 - **Deferred UI/scope**: run-number/date search and status filter (`FR-NC-12` Should), clickable trend
-  tooltip links (tooltips show values and run counts), 30d, Copy/CSV, timezone switch, GitHub Status,
-  localStorage; `base_path` is builder-tested but was browser-smoked only at the root path; the site is
+  tooltip links (tooltips show values, run counts and durations), 30d, Copy/CSV, Copy as image, timezone
+  switching (fixed Asia/Shanghai), live GitHub Status dot (the dropdown/footer link is static), AI
+  report cards. `base_path` is builder-tested but was browser-smoked only at the root path; the site is
   local preview only (no deployment/scheduling/CI workflow yet).
-- **Browser evidence is local**: the CDP smoke scripts, check output, and screenshot live under
-  `.superpowers/` (gitignored). The historical review-fix smoke passed 23/23 checks on the pre-removal
-  6-line snapshot (`npu_nightly_pr`, missed-slot cards/daily, excluded jobs, persistent failures,
-  unparsed-log hints, no console errors). The current 3-line NPU snapshot was verified by the collector
-  run, pytest/JS tests, and the snapshot consistency checks; the next UI task adds fresh browser smoke.
+- **Browser evidence is local**: the CDP smoke script (`ui_clone_smoke.py`), check output
+  (`ui-clone-smoke.txt`), screenshots (`ui-clone-amd-*.png`) and report (`ui-clone-amd-report.md`) live
+  under `.superpowers/sdd/2026-12-24-nightly-ci/` (gitignored). The AMD-clone smoke passed **80/80**
+  checks on the real 3-line 14d/7d snapshot (line filter, row click + KPI, run select, trend metric,
+  hide trend, matrix filters, warnings, 14d missed slots, 500px, loading/error/empty/404, no console
+  errors, no NVIDIA/NV in the DOM). The build is also covered by pytest + Node render tests + loopback
+  e2e.
 - Logs are fetched on demand from GitHub, which retains Actions logs for a limited period; very old runs
   cannot be backfilled.
 
 ## Acceptance evidence
 
+- AMD Nightly CI clone (2026-12-24): `.superpowers/sdd/2026-12-24-nightly-ci/ui-clone-amd-report.md`,
+  smoke log `ui-clone-smoke.txt`, screenshots `ui-clone-amd-1440.png`, `ui-clone-amd-full.png`,
+  `ui-clone-amd-14d.png`, `ui-clone-amd-14d-full.png`, `ui-clone-amd-500.png`,
+  `ui-clone-amd-500-full.png`, `ui-clone-amd-error.png`, `ui-clone-amd-empty.png`,
+  `ui-clone-amd-404.png` (local, gitignored).
 - `docs/design/04-review-log.md` §3 — historical real-data smoke commands, counts, warnings, cache reuse,
   browser checks, AC mapping, and deferred items (recorded before the NVIDIA comparison lines were removed;
   §3.9 corrects the final whole-branch review findings). Current 3-line NPU snapshot evidence is in
