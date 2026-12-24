@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from collector.common.github import GitHubClient
-from collector.common.timeutil import parse_utc
+from collector.common.timeutil import UTC, parse_utc
 from collector.nightly_ci.config import LineConfig
 from collector.nightly_ci.models import JobMeta, RunMeta
 
@@ -23,14 +23,21 @@ def fetch_line_runs(
 
     The runs endpoint is addressed with ``line.workflow_file`` (the bare
     workflow filename, which the Actions API accepts as ``workflow_id``) and
-    every page is read through ``client.get_paginated``. Only runs whose
-    ``event`` is ``"schedule"`` are kept; a run with a missing/invalid
-    ``created_at`` or outside the inclusive window is dropped. Results are
-    sorted by ``created_at`` ascending. Client and timestamp-parse errors are
-    not caught here; the caller handles them.
+    every page is read through ``client.get_paginated``. The query is narrowed
+    server-side to ``event=schedule`` runs created at/after ``since`` so real
+    workflows with large PR histories (``pr-test.yml`` had 40,000 runs at
+    smoke time) are not paged in full; the same event and the inclusive
+    ``[since, until]`` window are re-checked locally. Only runs whose ``event``
+    is ``"schedule"`` are kept; a run with a missing/invalid ``created_at`` or
+    outside the window is dropped. Results are sorted by ``created_at``
+    ascending. Client and timestamp-parse errors are not caught here; the
+    caller handles them.
     """
     path = f"/repos/{line.repo}/actions/workflows/{line.workflow_file}/runs"
-    records = client.get_paginated(path)
+    records = client.get_paginated(
+        path,
+        params={"event": _SCHEDULE_EVENT, "created": f">={_iso_utc(since)}"},
+    )
 
     selected: list[tuple[datetime, RunMeta]] = []
     for record in records:
@@ -114,3 +121,8 @@ def _labels(value: Any) -> tuple[str, ...]:
     if not isinstance(value, (list, tuple)):
         return ()
     return tuple(label for label in value if isinstance(label, str))
+
+
+def _iso_utc(value: datetime) -> str:
+    """Format an aware datetime as an ISO 8601 UTC timestamp ending in ``Z``."""
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")

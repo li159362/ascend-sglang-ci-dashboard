@@ -222,6 +222,25 @@ def test_fetch_line_runs_keeps_only_in_window_scheduled_runs(npu_line: LineConfi
     )
 
 
+def test_fetch_line_runs_bounds_api_query_to_schedule_runs_since_window(
+    npu_line: LineConfig,
+) -> None:
+    # Real workflows can hold tens of thousands of PR-triggered runs
+    # (pr-test.yml had 40,000 at smoke time); paging all history would be slow
+    # and hit rate limits. The API query must narrow to schedule runs created
+    # at/after the window start, while local filtering still enforces event and
+    # the inclusive [since, until] window.
+    client = RecordingClient()
+
+    assert fetch_line_runs(client, npu_line, SINCE, UNTIL) == []
+
+    assert client.calls[0]["params"] == {
+        "event": "schedule",
+        "created": ">=2026-12-15T00:00:00Z",
+    }
+    assert client.calls[0]["per_page"] == 100
+
+
 def test_fetch_line_runs_maps_run_fields_and_timestamps(npu_line: LineConfig) -> None:
     records = load_records(RUNS_FIXTURE, "workflow_runs")
 
@@ -393,7 +412,11 @@ def test_fetch_line_runs_paginates_across_pages_and_sorts(npu_line: LineConfig) 
     assert session.calls[0]["url"] == (
         f"{API}/repos/sgl-project/sglang/actions/workflows/nightly-test-npu.yml/runs"
     )
-    assert session.calls[0]["params"] == {"per_page": 100}
+    assert session.calls[0]["params"] == {
+        "event": "schedule",
+        "created": ">=2026-12-15T00:00:00Z",
+        "per_page": 100,
+    }
     assert session.calls[1]["url"] == next_url
     assert session.calls[1]["params"] is None
 
