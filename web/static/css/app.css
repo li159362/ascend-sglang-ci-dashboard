@@ -1312,3 +1312,335 @@ details[open] > summary {
     padding: 24px 16px;
   }
 }
+
+/* --- Nightly CI data rendering (Task 14) ---------------------------------- */
+
+.page-head__meta {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.line-card__tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.line-card__latest {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stat__sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.banner__meta {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Daily run overview */
+
+.daily-table {
+  min-width: 940px;
+}
+
+.daily-table th[data-line-id] .line-card__label {
+  margin-left: 4px;
+  vertical-align: 1px;
+}
+
+.daily-cell {
+  min-width: 132px;
+  white-space: normal;
+}
+
+.daily-cell__runs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 3px;
+}
+
+.daily-cell__jobs,
+.daily-cell__tests {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.daily-cell__tests {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.daily-cell.is-empty {
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.run-chip {
+  appearance: none;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.run-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Run summary and job table */
+
+.run-summary__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.run-summary__title {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.run-summary__tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.run-summary__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.run-jobs__note {
+  margin: 0;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+  font-size: 0.78rem;
+}
+
+.run-jobs-table {
+  min-width: 860px;
+}
+
+.run-jobs-table tbody th {
+  font-weight: 600;
+  text-align: left;
+  vertical-align: top;
+}
+
+.job-name__raw {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.job-name__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
+.job-row--failed {
+  background: var(--bad-bg);
+}
+
+.job-row--failed > *:first-child {
+  box-shadow: inset 3px 0 0 var(--bad-fg);
+}
+
+.job-files {
+  min-width: 220px;
+  font-size: 0.8rem;
+}
+
+.job-links {
+  white-space: nowrap;
+}
+
+.job-files__details {
+  min-width: 180px;
+}
+
+.job-files__details > summary {
+  padding: 4px 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.job-files__section {
+  padding: 6px 8px 2px;
+}
+
+.job-files__heading {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.job-files__flags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.job-files__hint {
+  font-size: 0.72rem;
+}
+
+.file-list--failed li {
+  background: var(--bad-bg);
+}
+
+.parse-warnings {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-left: 16px;
+  color: var(--warn-fg);
+  font-size: 0.76rem;
+}
+
+.state--error .button {
+  margin-left: 6px;
+}
+
+/* Matrix additions */
+
+.matrix-table caption {
+  padding: 10px 12px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  text-align: left;
+  caption-side: top;
+}
+
+.matrix-table tbody th .badge {
+  margin-top: 4px;
+}
+
+.matrix-row__suite {
+  display: block;
+  color: var(--text);
+}
+
+.matrix-row__case {
+  display: block;
+  margin-top: 2px;
+  color: var(--text);
+  font-size: 0.78rem;
+}
+
+.matrix-row__meta {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 400;
+}
+
+.matrix-table td.matrix-cell-wrap {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.matrix-cell__tests {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Explanation line list */
+
+.explanation-lines {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.explanation-lines li {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 0.8rem;
+}
+
+.explanation-lines__label {
+  color: var(--text);
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .line-card__latest {
+    flex-basis: 100%;
+  }
+
+  .run-summary__head {
+    align-items: flex-start;
+  }
+
+  .daily-table {
+    min-width: 820px;
+  }
+
+  .state--error .button {
+    margin: 6px 0 0;
+  }
+}
+
+/* Loading / error / empty placeholders span the whole line-card row. */
+.line-cards > .state {
+  grid-column: 1 / -1;
+}

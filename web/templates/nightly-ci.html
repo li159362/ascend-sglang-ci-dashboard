@@ -6,6 +6,7 @@
     <p class="eyebrow">Scheduled nightly runs</p>
     <h1>Nightly CI</h1>
     <p class="page-head__lede">Scheduled overnight runs for SGLang on Ascend NPU, with NVIDIA comparison lines. Every value on this page comes from the published static snapshot.</p>
+    <p class="page-head__meta" id="window-range" hidden></p>
   </div>
   <div class="window-switch" id="window-switch" role="group" aria-label="Time window">
     <span class="window-switch__label" aria-hidden="true">Window</span>
@@ -101,7 +102,7 @@
   <div class="panel__head">
     <div>
       <h2 id="matrix-title">Job status matrix</h2>
-      <p class="panel__hint">Suite and job rows by day for the selected window. Cells distinguish pass, fail, skip, missing, not scheduled, conditional, and running. The hardware and only-failed filters above apply here too.</p>
+      <p class="panel__hint">Suite and job rows by day for the selected line and window. Cells distinguish pass, fail, skip, missing, not scheduled, conditional, and running. The line selector, hardware filter, and only-failed toggle above apply here too.</p>
     </div>
   </div>
   <div class="table-scroll" id="matrix-table" aria-live="polite">
@@ -119,7 +120,7 @@
   <dl class="explanation-list">
     <div class="explanation-row">
       <dt>Lines</dt>
-      <dd>All configured workflow lines are shown: NPU nightly, NPU nightly PR, NPU image build, and the NVIDIA comparison lines. The NPU image build line is the only build line.</dd>
+      <dd>All configured workflow lines are shown: NPU nightly, NPU nightly PR, NPU image build, and the NVIDIA comparison lines. The NPU image build line is the only build line.<ul class="explanation-lines" id="explanation-lines" hidden></ul></dd>
     </div>
     <div class="explanation-row">
       <dt>Event filter</dt>
@@ -155,5 +156,5 @@
 
 {% block scripts %}
 <script src="{{ base_path }}/static/vendor/chart.umd.min.js"></script>
-<script src="{{ base_path }}/static/js/nightly.js"></script>
+<script type="module" src="{{ base_path }}/static/js/nightly.js"></script>
 {% endblock %}
