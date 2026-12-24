@@ -34,7 +34,7 @@
 - `generated_at` / `at`：UTC，ISO 8601，带 `Z`；页面负责按显示时区格式化。
 - `timezone`：本数据中「日期聚合」所用时区（`Q-E6` 确认；建议 `Asia/Shanghai`）；同时可带 `display_timezone` 默认值。
 - `degraded`：任一关键来源失败/部分缺失时为 `true`；页面显示提示条，**不隐藏已有数据**。
-- `warnings`：可展示给用户的降级/口径提示；每条有稳定 `code`。
+- `warnings`：可展示给用户的降级/口径提示；每条有稳定 `code`。Nightly CI 当前使用的 `code`：`LINE_FETCH_FAILED`、`JOB_FETCH_FAILED`、`LOG_FETCH_FAILED`、`LOG_UNPARSED`、`LOG_FETCH_CAPPED`（有界冒烟选项 `--max-log-jobs` 截断日志时触发）、`RUN_ID_MISSING`；出现任一 warning 时 `degraded=true`。
 - `source.commit`：用于 Coverage/Day-0 的 sglang main commit；其它页面可为空字符串。
 
 ### 1.3 值语义
@@ -214,7 +214,7 @@ rules:
 | `workflows` | object | `{line_id: WorkflowMeta}` |
 | `health` | object | `{summary: {line_id: LineSummary}, daily: [DailyEntry]}` |
 | `job_status_matrix` | object | 见 §3.5（可由同一数据预计算） |
-| `jobs_detail_coverage` | object | `{with_jobs, completed, failed_fetches, missing_logs}` 等采集质量统计 |
+| `jobs_detail_coverage` | object | `{with_jobs, completed, failed_fetches, missing_logs, unparsed_logs, logs_fetched, logs_cached, jobs_total}` 采集质量统计；被 `LOG_FETCH_CAPPED` 截断的 job 不计入 `missing_logs`/`unparsed_logs`（测试数保持 `null`） |
 | `config` | object | 生效的线路/事件/日程配置版本 |
 
 ```json
@@ -261,7 +261,7 @@ DailyEntry = {
 }
 RunRecord = {
   "run_id": 51104596975, "run_number": 0, "status": "completed", "conclusion": "failure",
-  "event": "schedule", "run_attempt": 1, "headline_sha": "c23de43b",
+  "event": "schedule", "run_attempt": 1, "head_sha": "c23de43b",
   "display_title": "Nightly Test (NPU)",
   "created_at": "…", "run_started_at": "…", "updated_at": "…",
   "html_url": "…", "duration_minutes": 420.5, "ongoing": false,
@@ -291,9 +291,10 @@ JobRecord = {
   - `image_build` 线路：至少一个 `kind in {build, merge}` 的 job 达到终态（成功/失败），排除仅 skipped/取消的空跑。
 - `event` 为 `pull_request` 的 run：**不进入 `daily/health`**；如保留审计，需带 `excluded_from_health: true` 与原因（当前 14 天内 28 条 PR 试跑 vs 12 条 schedule，`Q-B24`）。
 - `workflow_dispatch`：标 `manual`，**默认不计入** `LineSummary`/通过率/趋势（`Q-B24` 已确认）；不作为 `latest`；是否在 run 选择器中可见由 plan 定。
-- `latest` = 该线路最新 `schedule` 的有效 run；`LineSummary.total/passed/failed/pass_rate` 只含 `schedule` 已完成 run；`image_build` 线路的 `pass_rate` 为 build/merge 成功 run 占比，不参与测试通过率。
+- `latest` = 该线路最新 `schedule` 的有效 run；`LineSummary.total_runs = passed + failed + other + in_progress`（窗口内全部有效 scheduled run，含未完成）；`pass_rate = passed/(passed+failed)` 只统计已完成有效 run；`image_build` 线路的 `pass_rate` 为 build/merge 成功 run 占比，不参与测试通过率。
 - 多 attempt：`RunRecord` 记录 `run_attempt`；同一 run 以最新 attempt 进入统计，attempt 历史可保留在 run 文件。
 - `image_build` 线路（`npu_image`）：`tests_passed/tests_total` 为 `null`，`DailyEntry`/`JobRecord` 中无测试数；`kind` 为 `build`/`merge`；展示为独立构建线路，与测试线视觉区分（`Q-B1` 追加确认）。
+- 有界冒烟/调试（`--max-log-jobs N`，非默认）：每线路最多选 N 个日志（最新 run 优先），缓存命中计入 cap；被截断线路发 `LOG_FETCH_CAPPED` warning 并置 `degraded=true`；被截断 job 保留结论与链接、测试数为 `null`（不写 0），不计入 `missing_logs`/`unparsed_logs`。恢复默认（不传该参数）才会取全量日志。
 
 ### 3.3 逐 run 详情文件 `api/nightly-ci/runs/<run_id>.json`
 

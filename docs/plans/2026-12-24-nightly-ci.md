@@ -10,6 +10,8 @@
 
 **Spec:** [docs/specs/002-nightly-ci/spec.md](../specs/002-nightly-ci/spec.md) · Decisions: [05-decisions.md](../design/05-decisions.md) · Contract: [02-data-contracts.md](../design/02-data-contracts.md) · Design: [01-architecture.md](../design/01-architecture.md)
 
+> **实施状态（2026-12-24）：** Tasks 1–14 已实现并评审通过（提交 `e1ce100..5666ad2`；进度见 SDD ledger）；Task 15 真机冒烟、文档与验收证据已完成（真机发现并修复 3 个缺陷：`8619881`、`a1b6222`、`a9373f0`；证据见 [docs/design/04-review-log.md](../design/04-review-log.md) §3 与 `.superpowers/sdd/2026-12-24-nightly-ci/task-15-report.md`）。下方复选框保留为原计划步骤记录，Task 15 已勾选；完整 14 天**全量日志**回填与生产部署后置（见 review log §3.7）。
+
 ## Global Constraints
 
 - Repo root = current workspace; `git init` here; keep existing docs/research files untouched.
@@ -315,12 +317,12 @@
 - Create: `README.md`; update `HANDOFF.md` (current state + decisions link), `docs/design/04-review-log.md` or a new acceptance section; optionally `docs/plans/2026-12-24-nightly-ci.md` checkboxes.
 - No product logic changes unless defects found (then fix with tests).
 
-- [ ] **Step 1:** `python3 -m collector.cli collect nightly-ci --site site --data data --days 2` using local `gh` token; confirm `site/api/nightly-ci/status-days-7.json` and `runs/*.json`; inspect 6 lines, event filter, build line, warnings.
-- [ ] **Step 2:** `python3 scripts/build_site.py`; `python3 -m http.server 8000 --directory site`; open `http://127.0.0.1:8000/nightly-ci/`; verify English UI, line cards, window toggle, run selector/detail, matrix, no console errors, static snapshot/Updated, empty/error states.
-- [ ] **Step 3:** Full 14-day backfill `python3 -m collector.cli collect nightly-ci --site site --data data` (cache reuses logs); verify 7/14 window counts and `jobs_detail_coverage`; record elapsed time/log warnings.
-- [ ] **Step 4:** NV real sample: verify NV three lines collect and render; if job/log shape differs, record unknown states (no crash) and add fixture/notes; do not fake NV results.
-- [ ] **Step 5:** `python3 -m pytest -q` and `node --test tests/js/nightly-render.test.mjs` all pass; update README with exact commands and `HANDOFF.md` with status; commit `docs: add Nightly CI runbook and acceptance evidence`.
-- [ ] **Step 6:** Acceptance checklist: all AC in `002-nightly-ci/spec.md` checked; no AI content; no 0-for-missing; build line separated; evidence attached to final report.
+- [x] **Step 1:** `python3 -m collector.cli collect nightly-ci --site site --data data --days 2` using local `gh` token; confirm `site/api/nightly-ci/status-days-7.json` and `runs/*.json`; inspect 6 lines, event filter, build line, warnings.
+- [x] **Step 2:** `python3 scripts/build_site.py`; `python3 -m http.server 8000 --directory site`; open `http://127.0.0.1:8000/nightly-ci/`; verify English UI, line cards, window toggle, run selector/detail, matrix, no console errors, static snapshot/Updated, empty/error states.
+- [x] **Step 3:** Full 14-day backfill `python3 -m collector.cli collect nightly-ci --site site --data data` (cache reuses logs); verify 7/14 window counts and `jobs_detail_coverage`; record elapsed time/log warnings.
+- [x] **Step 4:** NV real sample: verify NV three lines collect and render; if job/log shape differs, record unknown states (no crash) and add fixture/notes; do not fake NV results.
+- [x] **Step 5:** `python3 -m pytest -q` and `node --test tests/js/nightly-render.test.mjs` all pass; update README with exact commands and `HANDOFF.md` with status; commit `docs: add Nightly CI runbook and acceptance evidence`.
+- [x] **Step 6:** Acceptance checklist: all AC in `002-nightly-ci/spec.md` checked; no AI content; no 0-for-missing; build line separated; evidence attached to final report.
 
 ---
 

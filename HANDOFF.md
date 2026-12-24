@@ -1,6 +1,6 @@
 # Ascend SGLang CI Dashboard · Handoff
 
-> 最后更新：2026-12-23  
+> 最后更新：2026-12-24（Nightly CI 实现与验收完成；当前状态见 §3.1）
 > 目的：切换 DSH 工作区后，新 session 不依赖旧聊天历史，也能按当前状态继续。
 
 ## 1. 先做什么
@@ -13,7 +13,11 @@
 
 然后读 `NEXT_SESSION_PROMPT.md` 的启动提示。
 
-当前阶段：**AMD 看板调研已完成，准备开始实现昇腾版看板。**
+> 2026-12-24 更新：Nightly CI 已实现并在 `feat/nightly-ci` 分支，真机冒烟与验收证据已完成。新 session 请先读
+> `README.md`（安装/采集/构建/预览/测试命令）、本文件 §3.1（当前状态、真机结果、限制与下一步）以及
+> `docs/design/04-review-log.md` 的 §3 验收记录。`NEXT_SESSION_PROMPT.md` 是调研阶段的启动提示，仅作历史参考。
+
+当前阶段：**Nightly CI 已实现并验收（分支 `feat/nightly-ci`）；其他页面（Coverage / Day-0 / NPU PRs）仍待业务确认。**
 
 ## 2. 项目范围
 
@@ -55,6 +59,78 @@ D:\project\dashboard-mirror\sglang-ci
 ```text
 http://127.0.0.1:8899/sglang-ci/
 ```
+
+### 3.1 Nightly CI 实现状态（2026-12-24，最新）
+
+**代码与文档位置**
+
+- 分支：`feat/nightly-ci`。实现提交：`5666ad2`（Nightly 页面渲染）、`8619881`（run 查询按事件/时间窗收窄）、
+  `a9373f0`（有界日志选项 `--max-log-jobs`）、`a1b6222`（网络异常重试）；README、本文件、验收记录与契约补充在随后的文档提交中。
+- 运行/采集/构建/预览/测试的准确命令见 [README.md](README.md)；spec 见
+  [docs/specs/002-nightly-ci/spec.md](docs/specs/002-nightly-ci/spec.md)，决策见
+  [docs/design/05-decisions.md](docs/design/05-decisions.md)，数据契约见
+  [docs/design/02-data-contracts.md](docs/design/02-data-contracts.md)，计划见
+  [docs/plans/2026-12-24-nightly-ci.md](docs/plans/2026-12-24-nightly-ci.md)。
+- 验收证据：`docs/design/04-review-log.md` §3；完整 Task 15 报告与本地冒烟产物在
+  `.superpowers/sdd/2026-12-24-nightly-ci/`（gitignored）。
+- 测试基线（2026-12-24）：`python -m pytest -q` → **635 passed**；`node --test tests/js/nightly-render.test.mjs`
+  → **17 passed**（Node 为 dev-only）。e2e 用 fixture + loopback HTTP，不访问外网。
+
+**已实现范围**
+
+- 6 条线路：`npu_nightly`、`npu_nightly_pr`、`npu_image`（独立 `image_build` 线，仅 build/merge job，无测试数，不进测试通过率/趋势）、
+  `nv_pr`、`nv_nightly`、`nv_weekly`；只统计 `event=schedule`。
+- 7d/14d 窗口；线路健康卡；Daily Run Overview；Pass Rate Trend（测试线）；Test Results（自动选最新 scheduled 有效 run、
+  job 表、文件级 TIMINGS、失败文件 + exit code、Actions 链接）；Job Status Matrix（pass/fail/skip/missing/not_scheduled/
+  conditional/running）；说明区；loading / error / empty / degraded / static-snapshot 状态；英文界面；资源本地化（Chart.js 4.6.3）。
+- 采集：run 列表服务端按 `event=schedule` + `created>=窗口起点` 过滤；job 级结果与日志解析（Test Summary、TIMINGS、FAILED、
+  exit code 仅作事实）；日志缓存 `data/cache/nightly-ci/logs/`；限并发 + 重试；失败写 warning，不写 0；未知用 `null`/`—`。
+- 有界冒烟/调试选项 `--max-log-jobs N`（每线路最多选 N 个日志、最新 run 优先、缓存命中计入 cap、`0` 关闭日志；
+  被截断的线路写 `LOG_FETCH_CAPPED` warning 并置 `degraded=true`，被截断 job 保留结论/链接、测试数未知）。
+- 真实数据冒烟后修复的三个缺陷（均有测试）：
+  1. run 列表原本会翻完整个 workflow 历史（`pr-test.yml` 实测 40,000 条 run，约 400 页）；改为 API 侧按 `event=schedule`
+     与 `created>=since` 收窄，本地仍复核 event 与 `[since, until]`。
+  2. 瞬时网络错误（TLS/连接 EOF、超时、截断响应）原本不重试，一次抖动导致 6 条线路/日志同时失败；现按指数退避重试 3 次，
+     耗尽后抛 `GitHubApiError` 并进入 warning。
+  3. 2 天窗口实测会选中 358 个日志（`npu_nightly` 60、`npu_nightly_pr` 54、`nv_pr` 230、`nv_nightly` 14），全量 14 天更慢；
+     因此新增有界 `--max-log-jobs` 选项（非完整采集，会显式标 degraded）。
+
+**真机冒烟摘要（2026-12-24，真实 GitHub 数据，非 fixture）**
+
+- 当前 `site/` 快照 = `--days 14 --max-log-jobs 6`（`generated_at=2026-12-24T06:39:12Z`，耗时 **342.2s**）：
+  **88 runs / 5301 jobs**；日志 fetched **6** / cached **24** / errors **0**；8 条 warnings（5× `LOG_FETCH_CAPPED` + 3× `LOG_UNPARSED`）；
+  `config.backfill_days=14`；`runs/` 下 88 个 run 详情文件。7d 窗口 runs：npu_nightly 7、npu_nightly_pr 13、npu_image 6、
+  nv_pr 13、nv_nightly 3、nv_weekly 1；14d：14 / 25 / 13 / 27 / 7 / 2。通过率：npu_nightly 0%（14d 0/14）、
+  npu_nightly_pr 66.7%（16/24）、npu_image 100%（13/13 builds）、nv_pr 4.3%（1/23）、nv_nightly 0%（0/7）、nv_weekly 0%（0/2）。
+- 2 天窗口冒烟 `--days 2 --max-log-jobs 6`：10 runs / 660 jobs；fetched **23** / cached **1** / errors **0**；耗时 **113.3s**；
+  7 条 warnings；`nv_weekly` 无 run → `Unknown` 卡 + 空矩阵/禁用 run 选择器（空态已实测）。
+- 缓存复用复跑（同 `data/`，`--days 2 --max-log-jobs 6` 输出到临时 site）：10 runs / 660 jobs；fetched **0** / cached **24** /
+  errors **0**；耗时 **36.1s**（对比首次 113.3s）。
+- 浏览器冒烟（headless Chrome 158，CDP，本地 `site/` + loopback HTTP）：2 天快照 **34/34** 通过、14 天快照 **38/38** 通过；
+  无意外 console/page 错误；所有资源同源本地文件；页面无 AI/失败分析内容；截图与脚本在 `.superpowers/sdd/2026-12-24-nightly-ci/`。
+- 真实日志解析：`npu_nightly` 最新 run 6 个 job 已解析（含失败 job 29/30、失败文件 `...test_npu_ngram_mla.py`、`exit code 1`）；
+  `nv_nightly` 19/22（3 个失败文件、exit code 1）；`nv_weekly` 40/44（失败文件 exit code 1、-9、5）；`npu_nightly_pr` 122/122
+  且出现 `Test Summary`/`TIMINGS` 数量不一致的 parse warning（如 6/6 vs 8/8，按契约保留两者）；`nv_pr` 24/24 等。
+- **未做 / 后置**：完整 14 天**全量日志**回填（预计数千个日志、耗时以小时计；本次 14 天窗口每线最多 6 个日志，共 30 个 = 6 新取 + 24 缓存）。
+  其余限制见 README「Known limitations and deferred work」与 review log §3。
+
+**已知限制 / 待决**
+
+- NV 真实日志形状：`simulator-test-gpu`、`simulator-test-cpu`、`nightly-test-diffusion` 日志没有 `Test Summary`/`TIMINGS`，
+  保持未知并记 `LOG_UNPARSED`（不猜测、不写 0）；是否专门解析这些日志、是否补真实 NV 日志 fixture 待定。
+- 无 run 的线路显示 `Unknown` 卡且无矩阵行（`LineSummary` 无日程状态字段）；本次 2 天窗口的 `nv_weekly` 即此情况，14 天窗口已覆盖。
+- 矩阵中尚未到期的槽位（如当天未到 22:00 的 `npu_image`）显示 `not_scheduled`（矩阵无 `pending` 状态）。
+- 后置 UI/范围：run 搜索/状态筛选、趋势图 hover 链接、30d、Copy/CSV、时区切换、GitHub Status、localStorage；`base_path` 非空
+  仅 builder 单测、未做浏览器冒烟；仅本地预览，未做部署/定时/专用 token/CI workflow。
+- 浏览器冒烟为本地未提交证据（`.superpowers/` gitignored）；提交内的覆盖是 pytest + JS 单测 + loopback e2e。
+
+**下一步建议**
+
+1. 在网络允许时分批跑完整 14 天全量日志回填（或提高 `--max-log-jobs`/按线路分批，利用缓存续跑），核对 `jobs_detail_coverage`。
+2. 决定生产部署/定时刷新/专用 token 方案，并验证非空 `base_path` 托管。
+3. 决定 NV `simulator`/`diffusion` 日志的展示口径（维持未知态或补解析 + 真实日志 fixture）。
+4. 其他页面（Coverage / Day-0 / NPU PRs）等业务规则确认后按同一采集/静态页模式推进。
+5. 可选改进：线路级日程状态（让无 run 线路可判 `missed`/`not_scheduled`）、矩阵 `pending` 状态、run 搜索/状态筛选。
 
 ## 4. 已确认的表结构和判断口径
 
@@ -253,7 +329,8 @@ NPU 必须补：
 
 ## 5. 现在准备做什么
 
-用户准备开始实现看板，当前阶段不是继续调研，而是把已有设计转成实现。
+> 历史记录（2026-12-23 调研阶段的实现建议）：Nightly CI 已按此实现并验收，当前状态见 §3.1 与 `README.md`；
+> 其他页面仍待业务确认后再推进。以下内容保留作为当时的决策背景。
 
 建议实现顺序：
 
