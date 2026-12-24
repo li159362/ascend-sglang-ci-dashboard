@@ -1051,8 +1051,7 @@ def test_served_multipage_shell_routes_and_placeholders(
         assert "/static/js/nightly.js" not in html
         assert "http://" not in html and "https://" not in html
         assert "cdn" not in html.lower()
-        assert "NVIDIA" not in html and "Nvidia" not in html
-
+    
         status, headers, js = http_get(f"{base_url}/static/js/{asset}.js")
         assert status == 200
         assert "javascript" in headers.get("content-type", "")

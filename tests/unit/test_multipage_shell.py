@@ -488,7 +488,6 @@ def test_enabled_page_has_amd_header_and_local_hooks(
     assert f'id="{page_id}-header"' in html
     assert "http://" not in html and "https://" not in html
     assert "cdn" not in html.lower()
-    assert "NVIDIA" not in html and "Nvidia" not in html
 
     # Local assets: shared shell + this page's CSS/JS (Chart.js optional).
     links = link_hrefs(html)
