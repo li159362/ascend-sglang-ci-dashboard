@@ -1,0 +1,61 @@
+2026-12-22T16:09:26.6378888Z Begin (0/9):
+2026-12-22T16:09:26.6379465Z python3 /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in64k_out1k_prefix90_50ms.py
+2026-12-22T16:17:42.1782509Z ✗ FAILED: /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in3k5_out1k5_50ms.py returned exit code 137
+2026-12-22T17:04:38.3141269Z ============================================================
+2026-12-22T17:04:38.3141597Z Test Summary: 9/10 passed
+2026-12-22T17:04:38.3141874Z ============================================================
+2026-12-22T17:04:38.3142463Z ✓ PASSED:
+2026-12-22T17:04:38.3143002Z   /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in64k_out1k_prefix90_50ms.py
+2026-12-22T17:04:38.3143933Z   /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in128k_out1k_50ms.py
+2026-12-22T17:04:38.3144799Z   /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in64k_out1k_50ms.py
+2026-12-22T17:04:38.3145702Z   /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in128k_out1k_prefix90_50ms.py
+2026-12-22T17:04:38.3146589Z   /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_w8a8_1p_in64k_out1k_50ms.py
+2026-12-22T17:04:38.3147455Z   /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_w8a8_1p_in3k5_out1k5_50ms.py
+2026-12-22T17:04:38.3148302Z   /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_1p_in1080p_30_out256_50ms.py
+2026-12-22T17:04:38.3149166Z   /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_2p_in64k_out1k_prefix90_50ms.py
+2026-12-22T17:04:38.3150040Z   /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_1p_in1024x1024_30_out1024_50ms.py
+2026-12-22T17:04:38.3150538Z
+2026-12-22T17:04:38.3150669Z ✗ FAILED:
+2026-12-22T17:04:38.3151218Z   /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in3k5_out1k5_50ms.py (exit code 137)
+2026-12-22T17:04:38.3151889Z ============================================================
+2026-12-22T17:04:38.3152117Z
+2026-12-22T17:04:38.3152221Z ========== TIMINGS BEGIN ==========
+2026-12-22T17:04:38.3152908Z {"file": "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in64k_out1k_prefix90_50ms.py", "passed": true, "elapsed": 209}
+2026-12-22T17:04:38.3153955Z {"file": "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in128k_out1k_50ms.py", "passed": true, "elapsed": 156}
+2026-12-22T17:04:38.3154974Z {"file": "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in3k5_out1k5_50ms.py", "passed": false, "elapsed": 131}
+2026-12-22T17:04:38.3155992Z {"file": "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in64k_out1k_50ms.py", "passed": true, "elapsed": 309}
+2026-12-22T17:04:38.3157053Z {"file": "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in128k_out1k_prefix90_50ms.py", "passed": true, "elapsed": 1167}
+2026-12-22T17:04:38.3158085Z {"file": "test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_w8a8_1p_in64k_out1k_50ms.py", "passed": true, "elapsed": 252}
+2026-12-22T17:04:38.3159742Z {"file": "test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_w8a8_1p_in3k5_out1k5_50ms.py", "passed": true, "elapsed": 377}
+2026-12-22T17:04:38.3160744Z {"file": "test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_1p_in1080p_30_out256_50ms.py", "passed": true, "elapsed": 211}
+2026-12-22T17:04:38.3161747Z {"file": "test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_2p_in64k_out1k_prefix90_50ms.py", "passed": true, "elapsed": 183}
+2026-12-22T17:04:38.3162773Z {"file": "test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_1p_in1024x1024_30_out1024_50ms.py", "passed": true, "elapsed": 317}
+2026-12-22T17:04:38.3163437Z ========== TIMINGS END ==========
+2026-12-22T17:04:39.7570610Z Finished test: nightly-perf-test-2-npu-a3
+2026-12-22T17:04:39.7570998Z tc_name=nightly-perf-test-2-npu-a3
+2026-12-22T17:04:39.8353253Z ##[error]Error: failed to run script step:
+  ✗ exit code: 255
+  → your script exited with a non-zero code; please check your script for errors
+------------------------------------------------------------
+Last output:
+    /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_1p_in1080p_30_out256_50ms.py
+    /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_2p_in64k_out1k_prefix90_50ms.py
+    /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_1p_in1024x1024_30_out1024_50ms.py
+  ✗ FAILED:
+    /__w/sglang/sglang/test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in3k5_out1k5_50ms.py (exit code 137)
+  ============================================================
+  ========== TIMINGS BEGIN ==========
+  {"file": "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in64k_out1k_prefix90_50ms.py", "passed": true, "elapsed": 209}
+  {"file": "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in128k_out1k_50ms.py", "passed": true, "elapsed": 156}
+  {"file": "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in3k5_out1k5_50ms.py", "passed": false, "elapsed": 131}
+  {"file": "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in64k_out1k_50ms.py", "passed": true, "elapsed": 309}
+  {"file": "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_1p_in128k_out1k_prefix90_50ms.py", "passed": true, "elapsed": 1167}
+  {"file": "test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_w8a8_1p_in64k_out1k_50ms.py", "passed": true, "elapsed": 252}
+  {"file": "test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_w8a8_1p_in3k5_out1k5_50ms.py", "passed": true, "elapsed": 377}
+  {"file": "test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_1p_in1080p_30_out256_50ms.py", "passed": true, "elapsed": 211}
+  {"file": "test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_2p_in64k_out1k_prefix90_50ms.py", "passed": true, "elapsed": 183}
+  {"file": "test/registered/npu/performance/qwen3_6_27b/test_npu_qwen3_6_27b_1p_in1024x1024_30_out1024_50ms.py", "passed": true, "elapsed": 317}
+  ========== TIMINGS END ==========
+  Finished test: nightly-perf-test-2-npu-a3
+  tc_name=nightly-perf-test-2-npu-a3
+2026-12-22T17:04:39.8449684Z ##[error]Process completed with exit code 1.

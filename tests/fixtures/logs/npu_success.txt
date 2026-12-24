@@ -1,0 +1,99 @@
+2026-12-22T16:10:25.5461448Z Begin (0/29):
+2026-12-22T16:12:25.0770760Z Begin (1/29):
+2026-12-22T16:18:44.6957780Z Begin (2/29):
+2026-12-22T16:22:59.0071141Z Begin (3/29):
+2026-12-22T16:25:30.0707449Z Begin (4/29):
+2026-12-22T16:27:09.0935195Z Begin (5/29):
+2026-12-22T16:30:41.4842116Z Begin (6/29):
+2026-12-22T16:32:32.7108817Z Begin (7/29):
+2026-12-22T16:36:07.4736605Z Begin (8/29):
+2026-12-22T16:45:37.8344590Z Begin (9/29):
+2026-12-22T16:51:46.6757256Z Begin (10/29):
+2026-12-22T16:54:33.4271567Z Begin (11/29):
+2026-12-22T16:59:23.7264206Z Begin (12/29):
+2026-12-22T17:04:03.5412888Z Begin (13/29):
+2026-12-22T17:05:29.3871110Z Begin (14/29):
+2026-12-22T17:07:56.2024526Z Begin (15/29):
+2026-12-22T17:09:39.8452275Z Begin (16/29):
+2026-12-22T17:13:53.0056270Z Begin (17/29):
+2026-12-22T17:14:12.1100144Z Begin (18/29):
+2026-12-22T17:14:30.0499922Z Begin (19/29):
+2026-12-22T17:14:49.7894239Z Begin (20/29):
+2026-12-22T17:15:09.2454869Z Begin (21/29):
+2026-12-22T17:15:27.6796685Z Begin (22/29):
+2026-12-22T17:15:45.9194539Z Begin (23/29):
+2026-12-22T17:16:05.4063385Z Begin (24/29):
+2026-12-22T17:16:29.5490468Z Begin (25/29):
+2026-12-22T17:16:47.6502770Z Begin (26/29):
+2026-12-22T17:17:07.3575846Z Begin (27/29):
+2026-12-22T17:17:27.0827562Z Begin (28/29):
+2026-12-22T17:17:42.3264508Z Begin (29/29):
+2026-12-22T17:18:00.7358894Z Success. Time elapsed: 4055.19s
+2026-12-22T17:18:00.7359099Z
+2026-12-22T17:18:00.7359224Z ============================================================
+2026-12-22T17:18:00.7359581Z Test Summary: 30/30 passed
+2026-12-22T17:18:00.7359876Z ============================================================
+2026-12-22T17:18:00.7360624Z ✓ PASSED:
+2026-12-22T17:18:00.7361077Z   /__w/sglang/sglang/test/registered/npu/rl/state_transitions/test_npu_weight_version_spans.py
+2026-12-22T17:18:00.7361840Z   /__w/sglang/sglang/test/registered/npu/basic_function/speculative_inference/test_npu_ngram_mla.py
+2026-12-22T17:18:00.7362718Z   /__w/sglang/sglang/test/registered/npu/rl/state_transitions/test_npu_pause_continue.py
+2026-12-22T17:18:00.7363446Z   /__w/sglang/sglang/test/registered/npu/rl/weight_transfer/test_npu_lora_load_from_tensor.py
+2026-12-22T17:18:00.7364150Z   /__w/sglang/sglang/test/registered/npu/basic_function/HiCache/test_npu_hicache_mamba.py
+2026-12-22T17:18:00.7364845Z   /__w/sglang/sglang/test/registered/npu/basic_function/HiCache/test_npu_hicache_mha.py
+2026-12-22T17:18:00.7365561Z   /__w/sglang/sglang/test/registered/npu/basic_function/backends/test_npu_sampling_backend.py
+2026-12-22T17:18:00.7366272Z   /__w/sglang/sglang/test/registered/npu/basic_function/quant/test_npu_autoround_dense.py
+2026-12-22T17:18:00.7366960Z   /__w/sglang/sglang/test/registered/npu/basic_function/quant/test_npu_autoround_moe.py
+2026-12-22T17:18:00.7367614Z   /__w/sglang/sglang/test/registered/npu/basic_function/quant/test_npu_gptq_moe.py
+2026-12-22T17:18:00.7368279Z   /__w/sglang/sglang/test/registered/npu/basic_function/runtime_opts/test_npu_tp1_bf16.py
+2026-12-22T17:18:00.7369002Z   /__w/sglang/sglang/test/registered/npu/basic_function/speculative_inference/test_npu_eagle3.py
+2026-12-22T17:18:00.7370009Z   /__w/sglang/sglang/test/registered/npu/basic_function/speculative_inference/test_npu_ngram.py
+2026-12-22T17:18:00.7370739Z   /__w/sglang/sglang/test/registered/npu/rl/weight_transfer/test_npu_weight_version_spans.py
+2026-12-22T17:18:00.7371641Z   /__w/sglang/sglang/test/registered/npu/rl/state_transitions/test_npu_memory_occupation.py
+2026-12-22T17:18:00.7372377Z   /__w/sglang/sglang/test/registered/npu/rl/state_transitions/test_npu_memory_occupation_preload.py
+2026-12-22T17:18:00.7373206Z   /__w/sglang/sglang/test/registered/npu/basic_function/speculative_inference/test_npu_basic_sanity_eagle3.py
+2026-12-22T17:18:00.7373900Z   /__w/sglang/sglang/test/registered/rl/test_memory_saver_pause.py
+2026-12-22T17:18:00.7374450Z   /__w/sglang/sglang/test/registered/npu/accuracy/test_npu_mla_fia_low_heads.py
+2026-12-22T17:18:00.7375052Z   /__w/sglang/sglang/test/registered/attention/test_npu_eager_swa_decode.py
+2026-12-22T17:18:00.7375713Z   /__w/sglang/sglang/test/registered/unit/npu/graph_runner/test_npu_cudagraph_backend_capture.py
+2026-12-22T17:18:00.7376418Z   /__w/sglang/sglang/test/registered/unit/npu/graph_runner/test_npu_vit_graph_runner.py
+2026-12-22T17:18:00.7377076Z   /__w/sglang/sglang/test/registered/unit/npu/quantization/test_npu_block_fp8_moe.py
+2026-12-22T17:18:00.7377730Z   /__w/sglang/sglang/test/registered/unit/npu/quantization/test_npu_moe_methods_w4.py
+2026-12-22T17:18:00.7378476Z   /__w/sglang/sglang/test/registered/npu/basic_function/speculative_inference/test_npu_ngram_attention.py
+2026-12-22T17:18:00.7379169Z   /__w/sglang/sglang/test/registered/unit/eplb/test_npu_weight_storage.py
+2026-12-22T17:18:00.7379723Z   /__w/sglang/sglang/test/registered/unit/npu/moe/test_npu_routing.py
+2026-12-22T17:18:00.7380275Z   /__w/sglang/sglang/test/registered/unit/npu/test_npu_eplb_storage_layout.py
+2026-12-22T17:18:00.7380922Z   /__w/sglang/sglang/test/registered/unit/layers/attention/test_vision_backend_selection.py
+2026-12-22T17:18:00.7381603Z   /__w/sglang/sglang/test/registered/unit/npu/graph_runner/test_npu_graph_capture.py
+2026-12-22T17:18:00.7382104Z ============================================================
+2026-12-22T17:18:00.7382347Z
+2026-12-22T17:18:00.7382529Z ========== TIMINGS BEGIN ==========
+2026-12-22T17:18:00.7383131Z {"file": "test/registered/npu/rl/state_transitions/test_npu_weight_version_spans.py", "passed": true, "elapsed": 120}
+2026-12-22T17:18:00.7384049Z {"file": "test/registered/npu/basic_function/speculative_inference/test_npu_ngram_mla.py", "passed": true, "elapsed": 380}
+2026-12-22T17:18:00.7384954Z {"file": "test/registered/npu/rl/state_transitions/test_npu_pause_continue.py", "passed": true, "elapsed": 254}
+2026-12-22T17:18:00.7385813Z {"file": "test/registered/npu/rl/weight_transfer/test_npu_lora_load_from_tensor.py", "passed": true, "elapsed": 151}
+2026-12-22T17:18:00.7386751Z {"file": "test/registered/npu/basic_function/HiCache/test_npu_hicache_mamba.py", "passed": true, "elapsed": 99}
+2026-12-22T17:18:00.7387595Z {"file": "test/registered/npu/basic_function/HiCache/test_npu_hicache_mha.py", "passed": true, "elapsed": 212}
+2026-12-22T17:18:00.7388452Z {"file": "test/registered/npu/basic_function/backends/test_npu_sampling_backend.py", "passed": true, "elapsed": 111}
+2026-12-22T17:18:00.7389319Z {"file": "test/registered/npu/basic_function/quant/test_npu_autoround_dense.py", "passed": true, "elapsed": 215}
+2026-12-22T17:18:00.7390174Z {"file": "test/registered/npu/basic_function/quant/test_npu_autoround_moe.py", "passed": true, "elapsed": 570}
+2026-12-22T17:18:00.7390990Z {"file": "test/registered/npu/basic_function/quant/test_npu_gptq_moe.py", "passed": true, "elapsed": 369}
+2026-12-22T17:18:00.7391814Z {"file": "test/registered/npu/basic_function/runtime_opts/test_npu_tp1_bf16.py", "passed": true, "elapsed": 167}
+2026-12-22T17:18:00.7392696Z {"file": "test/registered/npu/basic_function/speculative_inference/test_npu_eagle3.py", "passed": true, "elapsed": 290}
+2026-12-22T17:18:00.7393682Z {"file": "test/registered/npu/basic_function/speculative_inference/test_npu_ngram.py", "passed": true, "elapsed": 280}
+2026-12-22T17:18:00.7394568Z {"file": "test/registered/npu/rl/weight_transfer/test_npu_weight_version_spans.py", "passed": true, "elapsed": 86}
+2026-12-22T17:18:00.7395503Z {"file": "test/registered/npu/rl/state_transitions/test_npu_memory_occupation.py", "passed": true, "elapsed": 147}
+2026-12-22T17:18:00.7396406Z {"file": "test/registered/npu/rl/state_transitions/test_npu_memory_occupation_preload.py", "passed": true, "elapsed": 104}
+2026-12-22T17:18:00.7397373Z {"file": "test/registered/npu/basic_function/speculative_inference/test_npu_basic_sanity_eagle3.py", "passed": true, "elapsed": 253}
+2026-12-22T17:18:00.7398204Z {"file": "test/registered/rl/test_memory_saver_pause.py", "passed": true, "elapsed": 19}
+2026-12-22T17:18:00.7398918Z {"file": "test/registered/npu/accuracy/test_npu_mla_fia_low_heads.py", "passed": true, "elapsed": 18}
+2026-12-22T17:18:00.7399677Z {"file": "test/registered/attention/test_npu_eager_swa_decode.py", "passed": true, "elapsed": 20}
+2026-12-22T17:18:00.7400504Z {"file": "test/registered/unit/npu/graph_runner/test_npu_cudagraph_backend_capture.py", "passed": true, "elapsed": 19}
+2026-12-22T17:18:00.7401373Z {"file": "test/registered/unit/npu/graph_runner/test_npu_vit_graph_runner.py", "passed": true, "elapsed": 18}
+2026-12-22T17:18:00.7402201Z {"file": "test/registered/unit/npu/quantization/test_npu_block_fp8_moe.py", "passed": true, "elapsed": 18}
+2026-12-22T17:18:00.7403019Z {"file": "test/registered/unit/npu/quantization/test_npu_moe_methods_w4.py", "passed": true, "elapsed": 19}
+2026-12-22T17:18:00.7403914Z {"file": "test/registered/npu/basic_function/speculative_inference/test_npu_ngram_attention.py", "passed": true, "elapsed": 24}
+2026-12-22T17:18:00.7404759Z {"file": "test/registered/unit/eplb/test_npu_weight_storage.py", "passed": true, "elapsed": 18}
+2026-12-22T17:18:00.7405452Z {"file": "test/registered/unit/npu/moe/test_npu_routing.py", "passed": true, "elapsed": 20}
+2026-12-22T17:18:00.7406167Z {"file": "test/registered/unit/npu/test_npu_eplb_storage_layout.py", "passed": true, "elapsed": 20}
+2026-12-22T17:18:00.7407041Z {"file": "test/registered/unit/layers/attention/test_vision_backend_selection.py", "passed": true, "elapsed": 15}
+2026-12-22T17:18:00.7408462Z ========== TIMINGS END ==========
