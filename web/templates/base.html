@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Static snapshot dashboard for SGLang nightly CI on Ascend NPU and the NVIDIA comparison lines.">
+  <title>{{ site_title }}</title>
+  <link rel="stylesheet" href="{{ base_path }}/static/css/app.css">
+</head>
+<body data-page="{{ page_id }}">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="brand" href="{{ base_path }}/">{{ site_title }}</a>
+      <nav class="site-nav" aria-label="Primary">
+        <ul class="site-nav__list">
+          {% for item in pages %}
+          <li>
+            <a class="site-nav__link{% if item.active %} is-active{% endif %}" href="{{ item.href }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>
+          </li>
+          {% endfor %}
+        </ul>
+      </nav>
+      <div class="site-status">
+        <span class="site-status__updated">Updated <time id="updated-at" data-updated-at>—</time></span>
+        <span class="site-status__tz" title="Display timezone">Asia/Shanghai</span>
+      </div>
+    </div>
+  </header>
+  <div class="snapshot-bar" role="note">
+    <span class="snapshot-bar__badge">Static snapshot</span>
+    <span class="snapshot-bar__text">Job details may come from cache or an earlier collection. Counts reflect the last published snapshot.</span>
+  </div>
+  <main id="main" class="site-main">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    <p>Data source: GitHub Actions for <code>sgl-project/sglang</code>. Times are shown in <strong>Asia/Shanghai</strong>. This page is a static snapshot.</p>
+  </footer>
+  <script>window.APP_CONFIG = {{ app_config | tojson }};</script>
+  <script src="{{ base_path }}/static/js/app.js"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

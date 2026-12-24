@@ -1,0 +1,11 @@
+# Static site shell configuration.
+# `base_path` is the deployment prefix (empty means served at the domain root).
+# `default_window_days` must be one of the windows published by the collector (7, 14).
+
+site_title: "SGLang CI · Ascend NPU"
+base_path: ""
+default_window_days: 7
+pages:
+  - id: nightly-ci
+    label: "Nightly CI"
+    path: "/nightly-ci/"

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="not-found" aria-labelledby="not-found-title">
+  <p class="eyebrow">404</p>
+  <h1 id="not-found-title">Page not found</h1>
+  <p class="not-found__text">The page you requested does not exist in this static snapshot. Check the address or return to the dashboard.</p>
+  <p><a class="button button--primary" href="{{ pages[0].href }}">Go to {{ pages[0].label }}</a></p>
+</section>
+{% endblock %}
