@@ -28,12 +28,19 @@ from typing import Any
 
 from collector.common.github import GitHubAuthError, GitHubClient, resolve_token
 from collector.common.timeutil import UTC
+from collector.coverage import collect_coverage, load_coverage_config
+from collector.day0.config import load_config as load_day0_config
+from collector.day0.service import collect_day0
 from collector.nightly_ci.config import load_config
 from collector.nightly_ci.service import CollectSummary, collect_nightly
+from collector.npu_prs import collect_npu_prs, load_config as load_npu_prs_config
 
 _DEFAULT_SITE = "site"
 _DEFAULT_DATA = "data"
 _DEFAULT_CONFIG = "config/nightly_ci.yml"
+_DEFAULT_COVERAGE_CONFIG = "config/coverage.yml"
+_DEFAULT_DAY0_CONFIG = "config/day0_models.yml"
+_DEFAULT_NPU_PRS_CONFIG = "config/npu_prs.yml"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -108,6 +115,68 @@ def build_parser() -> argparse.ArgumentParser:
             "LOG_FETCH_CAPPED warning"
         ),
     )
+
+    def add_common(target: argparse.ArgumentParser) -> None:
+        target.add_argument("--site", default=_DEFAULT_SITE, help="static site output directory (default: site)")
+        target.add_argument("--data", default=_DEFAULT_DATA, help="data/cache directory (default: data)")
+        target.add_argument(
+            "--now",
+            default=None,
+            help=(
+                "override collection time as ISO 8601 "
+                "(e.g. 2026-12-24T12:00:00Z; default: current UTC)"
+            ),
+        )
+
+    coverage = targets.add_parser(
+        "coverage",
+        help="Collect Coverage page data from the cached sglang clone.",
+    )
+    add_common(coverage)
+    coverage.add_argument(
+        "--config",
+        default=_DEFAULT_COVERAGE_CONFIG,
+        help="Coverage config YAML (default: config/coverage.yml)",
+    )
+    coverage.add_argument(
+        "--history-days",
+        type=int,
+        default=None,
+        help="history backfill window override in days (default: config history window)",
+    )
+
+    day0 = targets.add_parser(
+        "day0",
+        help="Collect Day-0 recipe readiness/pending status.",
+    )
+    add_common(day0)
+    day0.add_argument(
+        "--config",
+        default=_DEFAULT_DAY0_CONFIG,
+        help="Day-0 config YAML (default: config/day0_models.yml)",
+    )
+
+    npu_prs = targets.add_parser(
+        "npu-prs",
+        help="Collect NPU PRs (label:npu merged/open + upstream background).",
+    )
+    add_common(npu_prs)
+    npu_prs.add_argument(
+        "--config",
+        default=_DEFAULT_NPU_PRS_CONFIG,
+        help="NPU PRs config YAML (default: config/npu_prs.yml)",
+    )
+    npu_prs.add_argument(
+        "--history-days",
+        type=int,
+        default=None,
+        help="history window override in days (default: config history_days)",
+    )
+    npu_prs.add_argument(
+        "--no-upstream",
+        action="store_true",
+        help="skip the upstream all-merged background collection for a faster run",
+    )
     return parser
 
 
@@ -131,27 +200,93 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _run(args: argparse.Namespace) -> int:
-    if args.command != "collect" or args.target != "nightly-ci":
-        raise AssertionError(
-            f"unhandled command: {args.command!r} {args.target!r}"
-        )
+    if args.command != "collect":
+        raise AssertionError(f"unhandled command: {args.command!r}")
 
-    token = resolve_token()
     now = _parse_now(args.now)
-    config = load_config(Path(args.config))
-    client = GitHubClient(token)
-    summary = collect_nightly(
-        client,
-        config,
-        Path(args.site),
-        Path(args.data),
-        now,
-        backfill_days=args.days,
-        max_workers=args.max_workers,
-        max_log_jobs=args.max_log_jobs,
-    )
-    print(json.dumps(_summary_payload(summary), ensure_ascii=False))
-    return 0
+    if args.target == "nightly-ci":
+        token = resolve_token()
+        config = load_config(Path(args.config))
+        client = GitHubClient(token)
+        summary = collect_nightly(
+            client,
+            config,
+            Path(args.site),
+            Path(args.data),
+            now,
+            backfill_days=args.days,
+            max_workers=args.max_workers,
+            max_log_jobs=args.max_log_jobs,
+        )
+        print(json.dumps(_summary_payload(summary), ensure_ascii=False))
+        return 0
+
+    if args.target == "coverage":
+        config = load_coverage_config(Path(args.config))
+        document = collect_coverage(
+            None,
+            config,
+            Path(args.site),
+            Path(args.data),
+            now,
+            history_days=args.history_days,
+        )
+        print(
+            json.dumps(
+                {
+                    "target": "coverage",
+                    "generated_at": document.get("generated_at"),
+                    "summary": document.get("summary"),
+                    "rules": {
+                        key: (value or {}).get("status")
+                        for key, value in (document.get("rules") or {}).items()
+                        if isinstance(value, dict)
+                    },
+                    "pending": document.get("pending"),
+                    "degraded": document.get("degraded"),
+                    "warnings": document.get("warnings"),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    if args.target == "day0":
+        config = load_day0_config(Path(args.config))
+        document = collect_day0(None, config, Path(args.site), Path(args.data), now)
+        print(
+            json.dumps(
+                {
+                    "target": "day0",
+                    "generated_at": document.get("generated_at"),
+                    "available": document.get("available"),
+                    "pending": document.get("pending"),
+                    "models": len(document.get("models") or []),
+                    "degraded": document.get("degraded"),
+                    "warnings": document.get("warnings"),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    if args.target == "npu-prs":
+        token = resolve_token()
+        config = load_npu_prs_config(Path(args.config))
+        client = GitHubClient(token, timeout=60, max_retries=0)
+        summary = collect_npu_prs(
+            client,
+            config,
+            Path(args.site),
+            Path(args.data),
+            now,
+            history_days=args.history_days,
+            include_upstream=False if args.no_upstream else None,
+        )
+        print(json.dumps(summary, ensure_ascii=False))
+        return 0
+
+    raise AssertionError(f"unhandled target: {args.target!r}")
 
 
 def _parse_now(value: str | None) -> datetime:
