@@ -1,0 +1,92 @@
+# Coverage page configuration (multi-page framework v1).
+#
+# The Coverage page compares NPU test registrations against NVIDIA/CUDA test
+# registrations in upstream sgl-project/sglang. It is **test registration
+# coverage**, not code coverage, and the comparison key is the file path
+# (NQ-14 A, 2026-12-24). The headline is enabled-only and counted in unique
+# files (NQ-15, 2026-12-24).
+#
+# Rule status values:
+#   configured - rule/flag is confirmed and applied
+#   pending    - waiting for a business answer; the collector emits null/empty
+#                states instead of guessing (see docs/design/02-data-contracts.md
+#                section 8.1)
+#
+# Long-term maintenance (NQ-20): CI/business owners update config/coverage*.yml
+# by PR; every rule file carries a version and source.
+
+version: 1
+summary_source: "recomputed_from_registrations"
+
+# Date aggregation / display timezone for Coverage data (Q-E6).
+timezone: "Asia/Shanghai"
+
+# Upstream source: a local clone of sgl-project/sglang under data/cache/.
+# The collector fails with an actionable error when the clone (or the upstream
+# AST registry module) is missing; it never falls back to fake counts.
+source:
+  repo: "sgl-project/sglang"
+  cache_path: "data/cache/sglang"
+  remote: "origin"
+  registered_dir: "test/registered"
+  multimodal_gen_dir: "python/sglang/multimodal_gen/test"
+  # Upstream AST parser loaded from the clone; rule changes upstream are
+  # tracked by parser.version and the recorded source.commit.
+  ci_register_path: "python/sglang/test/ci/ci_register.py"
+
+parser:
+  version: "1.0"
+
+# Per-module rule states (independent; each carries version/source).
+rules:
+  mapping:
+    status: configured
+    version: 1
+    key: "file_path"
+    source: "NQ-14 A (2026-12-24): matching key = file path"
+  headline:
+    status: configured
+    version: 1
+    metric: "enabled"
+    unit: "files"
+    formula: "npu_comparable_enabled_files / cuda_enabled_files * 100"
+    source: "NQ-15 (2026-12-24): enabled-only headline, unit follows the matching key"
+  excluded:
+    status: pending
+    version: null
+    config: "config/coverage_excluded.yml"
+    pending_reason: "NQ-18: NPU-Excluded rules/list pending business confirmation"
+  tiers:
+    # Overall tiers module is pending because the NPU mapping is pending
+    # (NQ-19); the CUDA naming rules are configured and published as tiers.cuda.
+    status: pending
+    version: 1
+    config: "config/coverage_tiers.yml"
+    pending_reason: "NQ-19: NPU tier mapping pending business confirmation (CUDA naming rules configured)"
+
+# Special-item handling confirmed by NQ-16 (2026-12-24).
+special_items:
+  multimodal_gen_included: true
+  full_suite_included: true
+  full_suite_label: "manual"
+  empty_suite_handling: "unknown"   # separate bucket, NOT in headline/gap
+  workflow_matrix_parsing: false    # v1 does not parse workflow matrices
+
+# History / trends (NQ-17 D): backfill 30 and 90 days from the local git clone.
+# The clone is a blob:none partial clone; fetch_missing_blobs backfills only the
+# test-file blobs needed for the window in batches (a real git history walk,
+# never synthetic values). Parsed blobs are cached under cache_dir.
+history:
+  enabled: true
+  days: [30, 90]
+  recently_added_days: 30
+  fetch_missing_blobs: true
+  fetch_batch_size: 250
+  fetch_timeout_seconds: 300
+  cache_dir: "cache/coverage"   # relative to the collector --data directory
+
+# Published file names under <site>/api/coverage/.
+output:
+  overview: "overview.json"
+  trends_pattern: "trends-days-{days}.json"
+  recently_added: "recently-added.json"

@@ -1,0 +1,62 @@
+# Coverage test tiers (NQ-19, 2026-12-24).
+#
+# CUDA/NVIDIA side: the naming rules confirmed by business are applied:
+#   * JIT / sgl-kernel tests -> kernel
+#       test/registered/kernels/** files, or any enabled suite that carries a
+#       `kernel` token (e.g. `base-b-kernel-unit-test-*`,
+#       `base-b-kernel-benchmark-test-*`, `nightly-kernel-*`).
+#   * `extra-*` suites -> extra
+#   * `base-*` / `stage-*` suites plus the nightly / weekly core suites
+#     (`nightly-*`, `weekly-*`) -> core
+#   * anything else -> unknown (e.g. `mm-gen-cuda`, `stress`); ambiguous suites
+#     are never forced into a tier.
+#
+# First match wins on each enabled registration (rule order = priority).
+# A file with registrations in several tiers is assigned to the
+# highest-priority tier in `file_priority` so tier file counts reconcile with
+# the CUDA enabled file total; per-commit / nightly registration splits are
+# still reported per tier. Cadence is derived from the suite name because
+# upstream registers `nightly-test-*` / `weekly-test-*` suites with
+# nightly=False; `nightly_*` / `weekly_*` suites count as nightly.
+#
+# NPU side: the mapping table is still pending business input (NQ-19), so the
+# collector publishes `tiers.npu = null` + `tiers.npu_status = "pending"` and
+# the page shows pending instead of guessed tiers.
+#
+# Maintained by PR (NQ-20): bump `version` and record `source` when rules change.
+
+version: 1
+source: "NQ-19 (2026-12-24): CUDA naming rules confirmed; NPU mapping pending business input"
+
+cuda:
+  status: configured
+  rules:
+    - id: "TIER-CUDA-001"
+      tier: kernel
+      description: "JIT / sgl-kernel tests: files under test/registered/kernels/"
+      match:
+        folder_regex: "^kernels$"
+    - id: "TIER-CUDA-002"
+      tier: kernel
+      description: "JIT / sgl-kernel tests: suite carries a kernel token"
+      match:
+        suite_regex: "(?:^|-)kernel(?:-|$)"
+    - id: "TIER-CUDA-003"
+      tier: extra
+      description: "extra-* suites"
+      match:
+        suite_regex: "^extra-"
+    - id: "TIER-CUDA-004"
+      tier: core
+      description: "base-* / stage-* suites plus nightly-* / weekly-* core suites"
+      match:
+        suite_regex: "^(base|stage|nightly|weekly)-"
+  unknown_tier: unknown
+  file_priority: ["kernel", "extra", "core", "unknown"]
+  cadence:
+    nightly_suite_regex: "^(nightly|weekly)-"
+
+npu:
+  status: pending
+  pending_reason: "NQ-19: NPU tier mapping pending business confirmation"
+  rules: []

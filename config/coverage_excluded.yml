@@ -1,0 +1,34 @@
+# NPU-Excluded NVIDIA tests (NQ-18, 2026-12-24) — PENDING business input.
+#
+# NPU-Excluded = NVIDIA/CUDA tests that the NPU dashboard deliberately does not
+# compare against (hardware-specific suites, NVIDIA-only kernels, ...). The
+# rules/list are still pending business confirmation, so this file is a
+# placeholder and the collector publishes:
+#     rules.excluded.status = "pending"
+#     summary.npu_excluded_* = null
+#     npu_excluded = null
+#     npu_gap = null (gap records need the excluded set first)
+# The headline is still computed against ALL NVIDIA enabled files, and the page
+# states that NPU-Excluded rules are pending and NOT deducted.
+#
+# When business confirms the list, update this file:
+#   status: configured
+#   version: 1
+#   source: "<who/when confirmed>"
+#   rules:
+#     - id: EX-001
+#       reason: "Hardware-specific suite (base-b-test-4-gpu-b200)"
+#       match:
+#         backend: CUDA            # only CUDA/NVIDIA records can be excluded
+#         suite_regex: "^base-b-test-4-gpu-b200$"   # optional
+#         filename_regex: ".*"                       # optional
+#         folder: []                                 # optional allow-list
+#         nightly: false                             # optional bool filter
+# First match wins in file order; every match records its rule_id/reason and
+# rule_source = "business-confirmed". Rules are validated at load time.
+
+version: null
+status: pending
+source: "NQ-18 (2026-12-24): NPU-Excluded rules/list pending business confirmation"
+pending_reason: "NQ-18: NPU-Excluded rules/list pending business confirmation"
+rules: []

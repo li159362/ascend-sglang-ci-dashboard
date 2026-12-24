@@ -1,6 +1,308 @@
-/* Coverage page styles (placeholder).
+/* Coverage page styles.
  *
- * The shared shell styles live in amd-style.css and app.css. Coverage-page
- * components (overview cards, summary tables, tiers, excluded/gap lists) will
- * be added here when the Coverage page implementation lands.
+ * The shared shell/AMD styles live in amd-style.css and app.css; this file only
+ * adds Coverage-page layout tweaks (cards, scrollable tables, folder groups,
+ * per-day detail rows, narrow-width behaviour). Mirroring the AMD Coverage page
+ * structure: Bootstrap 5.3 + Bootstrap Icons + local Chart.js, no external
+ * assets.
  */
+
+#coverage-header .display-6 {
+  font-size: 2.5rem;
+  font-weight: 500;
+  line-height: 1.15;
+}
+
+.coverage-subtitle {
+  max-width: 62rem;
+}
+
+.coverage-card .card-title {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.coverage-card .card-body {
+  padding: 1rem 0.75rem;
+}
+
+.coverage-card .progress {
+  background-color: #e9ecef;
+}
+
+#coverage-header .badge code {
+  color: inherit;
+}
+
+/* Backend Summary */
+.backend-table th,
+.backend-table td {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.backend-table code {
+  font-size: 0.85em;
+}
+
+#backend-note {
+  line-height: 1.45;
+}
+
+#backend-chart-wrap canvas,
+#folder-chart-wrap canvas {
+  width: 100%;
+}
+
+/* Coverage Trends */
+#coverage-trends-summary {
+  font-size: 0.9rem;
+}
+
+#coverage-trends-chart-wrap {
+  min-height: 220px;
+}
+
+#coverage-trends-empty .alert {
+  margin-bottom: 0;
+}
+
+/* Tiers */
+#tiers-body td {
+  vertical-align: middle;
+}
+
+#tiers-why {
+  font-size: 0.8rem;
+}
+
+#tiers-notes {
+  line-height: 1.5;
+}
+
+#tiers-notes code {
+  word-break: break-word;
+}
+
+/* Tests by Folder */
+.folder-table-scroll {
+  max-height: 480px;
+  overflow-y: auto;
+}
+
+.folder-table-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+#tests-by-folder {
+  max-height: 600px;
+  overflow-y: auto;
+}
+
+.folder-group > a:hover {
+  background-color: rgba(13, 110, 253, 0.05);
+}
+
+.folder-group .table-responsive {
+  max-width: 100%;
+}
+
+.folder-group code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#folder-filter {
+  min-width: 150px;
+}
+
+/* Grouped collapsible panels (NPU-only, Excluded, Gap) */
+#npu-only-body .table-responsive,
+#npu-excluded-body .table-responsive,
+#npu-gap-body .table-responsive {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+#npu-only-body code,
+#npu-excluded-body code,
+#npu-gap-body code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#npu-only-note {
+  line-height: 1.45;
+}
+
+/* Disabled tests */
+#disabled-rows code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#disabled-filter {
+  min-width: 140px;
+}
+
+/* Coverage detail by day */
+.coverage-day-table td {
+  vertical-align: middle;
+}
+
+.coverage-day-table tr.cbd-detail td {
+  background-color: #f8f9fa;
+  border-top: 0;
+}
+
+.coverage-day-table tr.cbd-detail code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.coverage-day-table .btn i {
+  font-size: 0.7rem;
+}
+
+/* Recently added */
+.recent-table td {
+  vertical-align: middle;
+}
+
+.recent-table code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: 0.82em;
+}
+
+.recent-table .badge {
+  white-space: nowrap;
+}
+
+/* Methodology */
+#methodology ul {
+  line-height: 1.5;
+}
+
+#methodology code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Narrow screens: 2-up cards stay compact and tables scroll horizontally. */
+@media (max-width: 767.98px) {
+  #coverage-header .display-6 {
+    font-size: 1.9rem;
+  }
+
+  .coverage-card .card-title {
+    font-size: 1.5rem;
+  }
+
+  .coverage-card .card-body {
+    padding: 0.75rem 0.5rem;
+  }
+
+  .coverage-card h6 {
+    font-size: 0.78rem;
+  }
+
+  .coverage-card small {
+    font-size: 0.7rem;
+  }
+
+  .card-header h5 {
+    font-size: 1rem;
+  }
+
+  #backend-chart-wrap,
+  #folder-chart-wrap {
+    min-height: 180px;
+  }
+
+  #coverage-by-day .card-header small,
+  #coverage-trends-summary .small {
+    display: none;
+  }
+}
+
+@media (max-width: 575.98px) {
+  #coverage-header .display-6 {
+    font-size: 1.6rem;
+  }
+
+  .coverage-subtitle {
+    font-size: 0.82rem;
+  }
+
+  .coverage-card .card-title {
+    font-size: 1.3rem;
+  }
+
+  .coverage-card .card-body {
+    padding: 0.6rem 0.4rem;
+  }
+
+  .coverage-card .progress {
+    height: 7px !important;
+  }
+
+  #coverage-header .btn,
+  #coverage-header .badge {
+    font-size: 0.72rem;
+  }
+
+  .table {
+    font-size: 0.78rem;
+  }
+
+  #tiers-why {
+    display: none;
+  }
+
+  /* Narrow screens: drop secondary columns so the core numbers stay visible
+     without horizontal scrolling; remaining tables still scroll inside their
+     responsive wrappers. */
+  #tiers-table th:nth-child(2),
+  #tiers-table td:nth-child(2) {
+    display: none;
+  }
+
+  #tiers-table th,
+  #tiers-table td {
+    padding: 0.3rem 0.2rem;
+    font-size: 0.78rem;
+  }
+
+  /* Keep the folder table to Folder / CUDA / NPU / Total at phone widths. */
+  .folder-table-scroll th:nth-child(3),
+  .folder-table-scroll td:nth-child(3),
+  .folder-table-scroll th:nth-child(5),
+  .folder-table-scroll td:nth-child(5) {
+    display: none;
+  }
+
+  .recent-table th:nth-child(5),
+  .recent-table td:nth-child(5) {
+    display: none;
+  }
+
+  .recent-table th,
+  .recent-table td {
+    padding: 0.3rem 0.25rem;
+    font-size: 0.76rem;
+  }
+
+  .recent-table .badge {
+    white-space: normal;
+  }
+
+  .coverage-day-table th,
+  .coverage-day-table td {
+    padding: 0.3rem 0.25rem;
+    font-size: 0.76rem;
+  }
+}
