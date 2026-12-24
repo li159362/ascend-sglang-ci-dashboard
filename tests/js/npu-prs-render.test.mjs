@@ -788,15 +788,47 @@ test("authorSummary reports people, credits and PR totals", () => {
   const summary = authorSummary(rows, "merged", 3, 2);
   assert.match(summary, /<strong>2<\/strong> people/);
   assert.match(summary, /<strong>3<\/strong> merged PRs/);
-  assert.match(summary, /<strong>3<\/strong> merged in range/);
+  // The merged ranking already counts the merged PRs; no repeated "merged in range".
+  assert.doesNotMatch(summary, /merged in range/);
   assert.match(summary, /<strong>2<\/strong> open now/);
   const open = authorSummary(
     [{ login: "bob", merged: 0, open: 1, total: 1 }],
     "open",
-    0,
+    5,
     1
   );
   assert.match(open, /<strong>1<\/strong> open PR/);
+  assert.match(open, /<strong>5<\/strong> merged in range/);
+  assert.doesNotMatch(open, /open now/);
+  const total = authorSummary(
+    [{ login: "alice", merged: 2, open: 1, total: 3 }],
+    "total",
+    2,
+    1
+  );
+  assert.match(total, /<strong>3<\/strong> merged \+ open PRs/);
+  assert.match(total, /<strong>2<\/strong> merged in range/);
+  assert.match(total, /<strong>1<\/strong> open now/);
+  // Open snapshot unavailable: total falls back to merged and "open now" is omitted.
+  const unavailableMerged = authorSummary(
+    [{ login: "alice", merged: 2, open: 0, total: 2 }],
+    "merged",
+    2,
+    0,
+    false
+  );
+  assert.match(unavailableMerged, /<strong>2<\/strong> merged PRs/);
+  assert.doesNotMatch(unavailableMerged, /open now/);
+  const unavailableTotal = authorSummary(
+    [{ login: "alice", merged: 2, open: 0, total: 2 }],
+    "total",
+    2,
+    0,
+    false
+  );
+  assert.match(unavailableTotal, /<strong>2<\/strong> merged PRs/);
+  assert.doesNotMatch(unavailableTotal, /merged \+ open/);
+  assert.doesNotMatch(unavailableTotal, /open now/);
 });
 
 /* --- lists ----------------------------------------------------------------- */

@@ -704,15 +704,24 @@ export function buildAuthorRows({ mergedPrs, openPrs, rank = "merged" }) {
   return { rows: ordered, rank: sortRank };
 }
 
-export function authorSummary(rows, rank, mergedTotal, openTotal) {
+export function authorSummary(rows, rank, mergedTotal, openTotal, openAvailable = true) {
+  // Without the open snapshot the total ranking only knows merged PRs, and
+  // "open now" is unknown: do not claim a merged + open total or a zero count.
+  const effectiveRank = !openAvailable && rank === "total" ? "merged" : rank;
   const rankLabel =
-    rank === "open" ? "open" : rank === "total" ? "merged + open" : "merged";
-  const total = rows.reduce((sum, row) => sum + row[rank], 0);
-  return `<strong>${formatCount(rows.length)}</strong> people &middot; <strong>${formatCount(
-    total
-  )}</strong> ${rankLabel} PR${total === 1 ? "" : "s"} &middot; <strong>${formatCount(
-    mergedTotal
-  )}</strong> merged in range &middot; <strong>${formatCount(openTotal)}</strong> open now`;
+    effectiveRank === "open" ? "open" : effectiveRank === "total" ? "merged + open" : "merged";
+  const total = rows.reduce((sum, row) => sum + row[effectiveRank], 0);
+  const parts = [
+    `<strong>${formatCount(rows.length)}</strong> people`,
+    `<strong>${formatCount(total)}</strong> ${rankLabel} PR${total === 1 ? "" : "s"}`,
+  ];
+  if (effectiveRank !== "merged" && mergedTotal > 0) {
+    parts.push(`<strong>${formatCount(mergedTotal)}</strong> merged in range`);
+  }
+  if (effectiveRank !== "open" && openAvailable) {
+    parts.push(`<strong>${formatCount(openTotal)}</strong> open now`);
+  }
+  return parts.join(" &middot; ");
 }
 
 /* --- PR list search / pagination ------------------------------------------ */

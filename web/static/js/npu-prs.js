@@ -293,6 +293,16 @@ function openDocOrNull() {
   return state.open && state.open.available !== false ? state.open : null;
 }
 
+/* Label for PR-list sentences ("merged NPU PRs", "open Uncategorized PRs")
+ * so the default section does not read "merged All NPU PRs PRs". */
+function sectionPrLabel(section) {
+  if (!section || section === "all") {
+    return "NPU";
+  }
+  const label = sectionLabel(state.trend, section);
+  return label === "All NPU PRs" ? "NPU" : label;
+}
+
 function normalizeSection(section) {
   const wanted = typeof section === "string" && section ? section : "all";
   if (wanted === "all" || wanted === "uncategorized") {
@@ -596,7 +606,8 @@ function renderAuthors(window) {
     rows,
     state.authorRank,
     mergedPrs.length,
-    openAvailable ? openPrs.length : 0
+    openAvailable ? openPrs.length : 0,
+    openAvailable
   );
   setText(el("author-summary"), "");
   const summaryNode = el("author-summary");
@@ -607,10 +618,12 @@ function renderAuthors(window) {
   const rank = state.authorRank;
   const top = Math.max(1, ...rows.map((row) => row[rank]));
   const cell = (row, key) => {
-    if (key === "open" && state.openLoading) {
+    if ((key === "open" || key === "total") && state.openLoading) {
       return '<td class="rank-col"><span class="text-muted">&hellip;</span></td>';
     }
-    if (key === "open" && !openAvailable) {
+    if ((key === "open" || key === "total") && !openAvailable) {
+      // Open is unknown, so merged + open is unknown too: never show a total
+      // that silently equals merged only.
       return '<td class="rank-col"><span class="text-muted">\u2014</span></td>';
     }
     const value = row[key];
@@ -939,7 +952,7 @@ function renderMergedList(window) {
   state.mergedPage = page.page;
   badge.textContent = formatCount(base.length);
   const range = `${window.from} \u2192 ${window.to} Asia/Shanghai`;
-  const label = sectionLabel(state.trend, state.section);
+  const label = sectionPrLabel(state.section);
   const query = state.mergedQuery.trim();
 
   if (!base.length) {
@@ -1035,7 +1048,7 @@ function renderOpenList() {
   const base = (Array.isArray(openDoc.open_prs) ? openDoc.open_prs : []).filter((pr) =>
     inSection(pr, state.section)
   );
-  const label = sectionLabel(state.trend, state.section);
+  const label = sectionPrLabel(state.section);
   badge.textContent = formatCount(base.length);
   const snapshot = `${formatDateTime(openDoc.generated_at)} Asia/Shanghai`;
   const query = state.openQuery.trim();
