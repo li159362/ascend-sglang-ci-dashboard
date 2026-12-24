@@ -591,3 +591,41 @@ bucket: "month"
 - 任何契约变更先更新本文档 + 版本号 + 影响说明，再改代码；spec/plan 引用本文档版本。
 - 本文档 v0.1 的待定项见 `03-open-questions.md`；冻结时为 v1.0。
 - **2026-12-24 全分支评审修复追加（向后兼容，`schema_version` 仍 0.1）**：新增 `slot_coverage`（LineSummary、daily 块、矩阵顶层）、矩阵行 `failure_count`/`trailing_fail_streak`/`persistent_failure`、`log_parsed`（JobRecord 与 run 详情）；明确 `log_available` 为“已取到原始日志”、条件 job 与 missed 的优先级、被排除 job 的过滤范围、`source.commit` 空字符串语义、发布 JSON 0644 权限；`LOG_PARSE_FAILED` 加入 warning code 列表。
+
+---
+
+## 8. 多页框架 v1 口径（2026-12-24 补充确认后）
+
+> 依据：[05-decisions.md §7](05-decisions.md#7-2026-12-24-补充确认补充确认事项-nq-01nq-21) 与「待业务确认」sheet（8 项 pending）。本节覆盖前文与本次确认冲突的暂定口径；页面必须使用本节口径。
+
+### 8.1 Coverage（`api/coverage/overview.json` + 可选历史文件）
+
+- **匹配键**：`rules.mapping.status = configured`，`key = "file_path"`（NQ-14 用户确认 A）。`comparable_cuda_*`、`npu_gap_*`、`headline_pct` 均按**文件路径交集**计算；页面同时展示 `npu_only` 文件数并注明「按文件路径可比集合很小」，避免误读。
+- **headline**：`headline_metric = "enabled"`，`headline_unit = "files"`；公式 `NPU 可比 enabled / NVIDIA 可比 enabled`；**页面只展示 enabled 口径**，不展示 registered 主指标（registered 可在 JSON 保留供审计，页面不显示）。
+- **特殊项**：`multimodal_gen_included = true` 且单列；`full-*` 计入并标 `manual`；空 suite 多机测试单列 `unknown`，暂不进 headline/gap；`workflow_matrix_parsing = false`（v1 不解析 workflow matrix）。
+- **规则状态**：`rules.excluded.status = "pending"`（NQ-18 待业务，`npu_excluded = null`、`npu_gap = null`）；`rules.tiers.status = "pending"`（CUDA 命名规则已确认，NPU 映射待业务 NQ-19；输出 `tiers.cuda` 可用，`tiers.npu` 为 pending/unknown，`tiers.npu_status = "pending"`）；`source_config` 记上述 flags、`parser`、source commit、consistency。
+- **历史/趋势（NQ-17 选 D）**：回填 30/90 天并展示 `Coverage Trends (Last 30 Days)` / detail by day / Recently Added Tests；历史文件建议 `api/coverage/trends-days-30.json`、`api/coverage/trends-days-90.json`、`api/coverage/recently-added.json`；历史不足/失败时对应模块显示 pending/degraded，不伪造。
+- 采集器与页面必须能处理：`excluded`/`tiers` 仍 pending 的状态（显示空态/说明，不显示 0 误导；headline 可展示但注明 excluded 未扣）。
+
+### 8.2 NPU PRs（`api/npu-prs/`）
+
+- **仓库**：v1 只接 `sgl-project/sglang`；其他仓库待业务 P-04，不猜。
+- **纳入规则**：`label:npu`（Q-B18/NQ-10 确认）；`criteria = ["label:npu"]`；`run-ci-npu-extra` 暂不纳入。
+- **时间/口径**：回填 **1 年**（365 天）；merged 按 `merged_at`；open 为采集时快照；YTD 按 Asia/Shanghai 1 月 1 日；`covered_from`/`coverage.complete` 按实际覆盖写。
+- **open/merged 边界**：open 列表包含 open + draft + bot（只要带 `label:npu`）；merged 只统计 `merged_at != null`；closed 未合并不算 merged；每个 PR 只计一次。
+- **Upstream**：NQ-11 选 A。`Merged per Day` 展示全部 upstream merged 背景线（无过滤），NPU PR 高亮/叠加；`upstream` 可作为 `api/npu-prs/upstream.json` 的 `{by_day: {date: count}, covered_from, ...}`，或在 `merged-trend.json` 的 `upstream.by_day` 中提供，页面必须能区分「全部 upstream」与「NPU 命中」。
+- **sections**：`rules.sections.status = "pending"`（NQ-13 确认多选但规则待业务）；`sections = []` / 页面显示 `uncategorized` 或 pending，不照搬 AMD 分类。
+- **文件**：`merged-trend.json`、`open.json`、`upstream.json`（可选/若采集）；页面缺文件时显示空/错误态，不伪造。
+- 页面指标卡/作者/趋势/列表按 7d/30d/90d/1y/2y/YTD 窗口；窗口口径与 `merged_at`/Asia-Shanghai 一致。
+
+### 8.3 Day-0（`api/day0/status.json`）
+
+- **required cells = cookbook recipe 的 cells**（NQ-05/06）：从 recipe 静态提取 `supportedHardware`、`cells`（hw/variant/quant/strategy/verified）、`dockerImages`、`checkpoints`；CI 映射走 `job → suite → 模型`；映射不到 `unknown`；不另要业务 required cells 清单。
+- **模型名单、对接 workflow、checkpoint 固定清单/来源** 仍待业务（原表 4 项 / P-01~P-03）。未就绪时 `available = false`、`models = []`、`pending = ["model_list","workflows","checkpoint_source"]`；页面显示空态/待确认，不自动塞入 recipe 模型。
+- **状态口径 v1（NQ-04 按建议）**：14 天窗口；nightly + nightly-pr + pr-test 计入；`full-test` 手动单独标注/不计；`shared_only` 仅共享/通用测试覆盖；其他状态按 spec 建议。CI 映射未就绪时状态为 `pending`/`unknown`。
+- **资产**：不做 NPU Model Inventory 卡点；checkpoint 只展示链接（HF 等），不验证下载/可用性；runner 权重缓存不展示；recipe 缺 A3/A5 镜像不阻断（NQ-07 A），显示 `recipe 未声明`；`image.source = recipe|unknown`，不用 CI 默认镜像冒充 recipe 镜像。
+- `pending` 数组与页面顶部 pending 提示必须列出当前未接入模块；规则/数据缺省用 pending/空态，不显示 0 或假结论。
+
+### 8.4 待业务确认（不阻塞框架）
+
+见 `待业务确认` sheet 的 P-01~P-08；框架先按「当前先行处理」列实现，答案回来后按「确认后落地」补齐并更新本契约。

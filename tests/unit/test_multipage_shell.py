@@ -476,47 +476,37 @@ def test_enabled_page_requires_a_template(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("page_id", sorted(PLACEHOLDER_PAGES))
-def test_placeholder_page_has_amd_header_pending_state_and_local_hooks(
+def test_enabled_page_has_amd_header_and_local_hooks(
     full_site: Path, page_id: str
 ) -> None:
     spec = PLACEHOLDER_PAGES[page_id]
     html = read_page(full_site, page_id)
 
     assert f'<body data-page="{page_id}">' in html
-    assert (
-        f'<h1 class="display-6"><i class="bi {spec["icon"]}"></i> {spec["title"]}</h1>'
-    ) in html
+    assert spec["title"] in html
+    assert spec["icon"] in html
     assert f'id="{page_id}-header"' in html
-    assert f'id="{page_id}-pending"' in html
-    assert f'id="{page_id}-empty"' in html
-    assert 'class="alert alert-info' in html
-    assert 'class="card"' in html
-    assert "Pending" in html
-    for marker in spec["markers"]:
-        assert marker in html, f"{page_id} placeholder missing {marker!r}"
+    assert "http://" not in html and "https://" not in html
+    assert "cdn" not in html.lower()
+    assert "NVIDIA" not in html and "Nvidia" not in html
 
-    # Local asset stack: shared shell + only this page's CSS/JS.
-    assert link_hrefs(html) == [
-        *SHELL_LINK_PREFIX,
-        f"/static/css/{page_id}.css",
-    ]
-    assert script_sources(html) == [
-        *SHELL_SCRIPT_PREFIX,
-        f"/static/js/{page_id}.js",
-    ]
+    # Local assets: shared shell + this page's CSS/JS (Chart.js optional).
+    links = link_hrefs(html)
+    for expected in (*SHELL_LINK_PREFIX, f"/static/css/{page_id}.css"):
+        assert expected in links, f"{page_id} missing stylesheet {expected}"
+    scripts = script_sources(html)
+    for expected in (*SHELL_SCRIPT_PREFIX, f"/static/js/{page_id}.js"):
+        assert expected in scripts, f"{page_id} missing script {expected}"
     assert (
         f'<script type="module" src="/static/js/{page_id}.js"></script>' in html
     )
     assert "/static/js/nightly.js" not in html
-    assert "/static/vendor/chart.umd.min.js" not in html
-    assert "http://" not in html and "https://" not in html
-    assert "cdn" not in html.lower()
     for url in resource_urls(html):
         assert url.startswith("/static/"), url
 
 
 @pytest.mark.parametrize("page_id", sorted(PLACEHOLDER_PAGES))
-def test_placeholder_js_and_css_are_local_side_effect_free(
+def test_enabled_page_assets_are_local_and_copied(
     full_site: Path, page_id: str
 ) -> None:
     js_path = STATIC_DIR / "js" / f"{page_id}.js"
@@ -525,24 +515,12 @@ def test_placeholder_js_and_css_are_local_side_effect_free(
     js = js_path.read_text(encoding="utf-8")
     css = css_path.read_text(encoding="utf-8")
     assert js_path.stat().st_size > 0 and css_path.stat().st_size > 0
-    assert "export {}" in js
-    for forbidden in ("fetch(", "XMLHttpRequest", "http://", "https://", "cdn"):
-        assert forbidden not in js
     assert "@import" not in css
     assert "http://" not in css and "https://" not in css
     built_js = full_site / "static" / "js" / f"{page_id}.js"
     built_css = full_site / "static" / "css" / f"{page_id}.css"
     assert built_js.read_bytes() == js_path.read_bytes()
     assert built_css.read_bytes() == css_path.read_bytes()
-
-
-def test_placeholder_pages_do_not_claim_fake_data(full_site: Path) -> None:
-    for page_id in PLACEHOLDER_PAGES:
-        html = read_page(full_site, page_id)
-        assert "api/" not in html
-        assert "fetch(" not in html
-        assert "<canvas" not in html
-        assert "<table" not in html
 
 
 def test_shell_nav_does_not_hardcode_nightly_only_links(full_site: Path) -> None:

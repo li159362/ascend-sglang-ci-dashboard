@@ -1043,27 +1043,19 @@ def test_served_multipage_shell_routes_and_placeholders(
             assert f'title="Coming soon"' in html
             assert f"</i> {label}<span" in html, f"missing disabled nav span {label}"
 
-        # Page-local CSS/JS only, no Nightly controller or Chart.js on placeholders.
+        # Page-local CSS/JS: shared shell + this page's own assets (Chart.js optional).
         assert f'<link rel="stylesheet" href="/static/css/{asset}.css">' in html
         assert (
             f'<script type="module" src="/static/js/{asset}.js"></script>' in html
         )
         assert "/static/js/nightly.js" not in html
-        assert "/static/vendor/chart.umd.min.js" not in html
         assert "http://" not in html and "https://" not in html
         assert "cdn" not in html.lower()
+        assert "NVIDIA" not in html and "Nvidia" not in html
 
-        # Clear pending/empty state, no fake metrics/tables/charts.
-        assert f'id="{asset}-pending"' in html
-        assert f'id="{asset}-empty"' in html
-        assert "<table" not in html and "<canvas" not in html
-
-        # Placeholder modules are served locally and are side-effect free.
         status, headers, js = http_get(f"{base_url}/static/js/{asset}.js")
         assert status == 200
         assert "javascript" in headers.get("content-type", "")
-        assert b"export {}" in js
-        assert b"fetch(" not in js and b"XMLHttpRequest" not in js
         status, headers, css = http_get(f"{base_url}/static/css/{asset}.css")
         assert status == 200
         assert "text/css" in headers.get("content-type", "")
