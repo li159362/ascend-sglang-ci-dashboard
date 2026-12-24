@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import requests
 
 from collector.common import github
 from collector.common.github import (
@@ -40,7 +41,7 @@ class FakeResponse:
 
 
 class FakeSession:
-    def __init__(self, *responses: FakeResponse) -> None:
+    def __init__(self, *responses: FakeResponse | Exception) -> None:
         self._responses = list(responses)
         self.calls: list[dict[str, Any]] = []
 
@@ -48,7 +49,10 @@ class FakeSession:
         self.calls.append({"url": url, **kwargs})
         if not self._responses:
             raise AssertionError(f"unexpected request to {url}")
-        return self._responses.pop(0)
+        response = self._responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
 class FakeSleep:
@@ -344,6 +348,90 @@ def test_get_json_raises_immediately_on_404_without_leaking_token() -> None:
     assert "Not Found" in str(excinfo.value)
     assert TOKEN not in str(excinfo.value)
     assert TOKEN not in repr(excinfo.value)
+
+
+# --- transient network errors ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.exceptions.SSLError("EOF occurred in violation of protocol"),
+        requests.exceptions.ConnectionError("connection reset by peer"),
+        requests.exceptions.ReadTimeout("read timed out"),
+        requests.exceptions.ChunkedEncodingError("response ended prematurely"),
+    ],
+    ids=["ssl", "connection", "timeout", "chunked"],
+)
+def test_get_json_retries_transient_network_errors_then_succeeds(
+    error: Exception,
+) -> None:
+    sleep = FakeSleep()
+    session = FakeSession(error, FakeResponse(200, payload={"ok": True}))
+    client = make_client(session, sleep=sleep)
+
+    assert client.get_json("/repos/x/y") == {"ok": True}
+    assert len(session.calls) == 2
+    assert sleep.calls == [1.0]
+    assert session.calls[1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+
+
+def test_get_json_raises_api_error_after_exhausting_network_retries() -> None:
+    sleep = FakeSleep()
+    session = FakeSession(
+        *[requests.exceptions.SSLError("UNEXPECTED_EOF_WHILE_READING") for _ in range(4)]
+    )
+    client = make_client(session, sleep=sleep)
+
+    with pytest.raises(GitHubApiError) as excinfo:
+        client.get_json("/repos/x/y")
+
+    assert len(session.calls) == 4  # initial attempt + 3 retries
+    assert sleep.calls == [1.0, 2.0, 4.0]
+    assert excinfo.value.status_code is None
+    assert "failed after 4 attempt(s)" in str(excinfo.value)
+    assert "SSLError" in str(excinfo.value)
+    assert TOKEN not in str(excinfo.value)
+    assert TOKEN not in repr(excinfo.value)
+
+
+def test_get_json_honors_zero_retries_for_network_errors() -> None:
+    sleep = FakeSleep()
+    session = FakeSession(requests.exceptions.ConnectionError("refused"))
+    client = make_client(session, sleep=sleep, max_retries=0)
+
+    with pytest.raises(GitHubApiError) as excinfo:
+        client.get_json("/repos/x/y")
+
+    assert len(session.calls) == 1
+    assert sleep.calls == []
+    assert "failed after 1 attempt(s)" in str(excinfo.value)
+
+
+def test_get_json_does_not_retry_non_transient_request_errors() -> None:
+    sleep = FakeSleep()
+    session = FakeSession(requests.exceptions.InvalidURL("bad url"))
+    client = make_client(session, sleep=sleep)
+
+    with pytest.raises(requests.exceptions.InvalidURL):
+        client.get_json("/repos/x/y")
+
+    assert len(session.calls) == 1
+    assert sleep.calls == []
+
+
+def test_download_job_log_retries_transient_network_error() -> None:
+    sleep = FakeSleep()
+    encoded = "恢复后的日志\nPASS\n".encode("utf-8")
+    session = FakeSession(
+        requests.exceptions.SSLError("EOF occurred in violation of protocol"),
+        FakeResponse(200, content=encoded, headers={"Content-Type": "text/plain"}),
+    )
+    client = make_client(session, sleep=sleep)
+
+    assert client.download_job_log("sgl-project/sglang", 123) == "恢复后的日志\nPASS\n"
+    assert len(session.calls) == 2
+    assert sleep.calls == [1.0]
 
 
 # --- download_job_log -------------------------------------------------------

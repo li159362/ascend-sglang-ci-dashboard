@@ -15,6 +15,13 @@ import requests
 _USER_AGENT = "ascend-sglang-ci-dashboard"
 _GITHUB_API_VERSION = "2022-11-28"
 _RETRYABLE_STATUSES = frozenset({429, 502})
+# Network-level failures (TLS/connection resets, timeouts, truncated bodies) are
+# transient on real links and are retried like retryable HTTP responses.
+_TRANSIENT_EXCEPTIONS = (
+    requests.exceptions.ConnectionError,
+    requests.exceptions.Timeout,
+    requests.exceptions.ChunkedEncodingError,
+)
 _MAX_BACKOFF_SECONDS = 60.0
 _GH_AUTH_TIMEOUT_SECONDS = 10
 
@@ -81,10 +88,13 @@ class GitHubClient:
 
     ``max_retries`` is the number of retries after the initial request, so a
     request is attempted at most ``max_retries + 1`` times. Retryable failures
-    are HTTP 429, HTTP 502, and HTTP 403 rate-limit responses; ``Retry-After``
-    is honored when present, otherwise exponential backoff (1s, 2s, 4s, ...)
-    is used. Other non-2xx responses, including 404 and permission 403s, raise
-    immediately.
+    are HTTP 429, HTTP 502, HTTP 403 rate-limit responses, and transient
+    network errors (connection/TLS resets, timeouts, and truncated response
+    bodies); ``Retry-After`` is honored when present, otherwise exponential
+    backoff (1s, 2s, 4s, ...) is used. Other non-2xx responses, including 404
+    and permission 403s, raise immediately. Exhausting network retries raises
+    :class:`GitHubApiError` with ``status_code=None``; other non-network
+    exceptions (for example an invalid URL) propagate unchanged.
     """
 
     def __init__(
@@ -197,7 +207,13 @@ class GitHubClient:
             kwargs["allow_redirects"] = allow_redirects
 
         for attempt in range(self._max_retries + 1):
-            response = self._session.get(url, **kwargs)
+            try:
+                response = self._session.get(url, **kwargs)
+            except _TRANSIENT_EXCEPTIONS as exc:
+                if attempt < self._max_retries:
+                    self._sleep(_backoff_delay(attempt + 1))
+                    continue
+                raise _network_error(exc, url, attempt + 1) from exc
             if 200 <= response.status_code < 300:
                 return response
             if attempt < self._max_retries and _is_retryable(response):
@@ -274,7 +290,28 @@ def _retry_delay(response: Any, retry_number: int) -> float:
             return max(0.0, float(retry_after))
         except ValueError:
             pass
+    return _backoff_delay(retry_number)
+
+
+def _backoff_delay(retry_number: int) -> float:
+    """Return the exponential backoff delay (1s, 2s, 4s, ...) capped at 60s."""
     return min(_MAX_BACKOFF_SECONDS, float(2 ** (retry_number - 1)))
+
+
+def _network_error(exc: Exception, url: str, attempts: int) -> GitHubApiError:
+    """Wrap an exhausted transient network failure without leaking the token."""
+    message = (
+        f"GitHub API GET {url} failed after {attempts} attempt(s): "
+        f"{_exception_text(exc)}"
+    )
+    return GitHubApiError(message, status_code=None, url=url)
+
+
+def _exception_text(exc: BaseException) -> str:
+    """Format an exception type and truncated message for error output."""
+    detail = str(exc).strip()
+    text = f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+    return text[:200]
 
 
 _LINK_PART = re.compile(r"<([^>]+)>\s*;\s*(.*)")
