@@ -66,22 +66,29 @@ Builder check 结论：**不足以直接进入 plan**，除阻塞 Q 外，需先
 > 环境：Python 3.12.14（venv，`requests`/`PyYAML`/`croniter`/`Jinja2`/`pytest`）、Node v24.16.0（dev-only）、
 > headless Chrome 158、`gh` 已登录 token（`repo`/`workflow`/`read:org`/`gist`）；真实网络仅用于本次采集与取证。
 > 结论：**通过（有界真机冒烟）**；完整 14 天全量日志回填、生产部署/定时/专用 token 后置。
-> 实现提交：`5666ad2`、`8619881`、`a9373f0`、`a1b6222`；文档与验收证据见随后的文档提交（`git log`）。
-> 完整报告与本地产物（截图、CDP 脚本、采集 stdout）：`.superpowers/sdd/2026-12-24-nightly-ci/task-15-report.md`。
+> 实现提交：`5666ad2`、`8619881`、`a9373f0`、`a1b6222`；最终全分支评审修复：`fb055e5` + 文档提交（`git log`）。
+> **更正提示**：§3.1–§3.8 为 Task 15 初次验收记录；最终全分支评审发现并修复了“多槽位 missed 槽位被静默丢弃/证据误称全部满足”“排除的
+> `Analyze failure report`/推荐 job 仍出现在 `npu_nightly_pr` Test Results 与计数”“条件 job 与 missed 文案矛盾”“`log_available` 对已取未解析
+> 日志误报 false”“单 job 解析异常可中断整条采集”“job 列表失败时日报显示 0”“打包缺失 build-system”等问题。**§3.9 为更正后的最终事实与
+> 复跑证据；与 §3.9 冲突的旧表述以 §3.9 为准。**
+> 完整报告与本地产物：`.superpowers/sdd/2026-12-24-nightly-ci/task-15-report.md`（历史 + 更正）、`final-fix-report.md` 及 `final-fix-*`。
 
 ### 3.1 自动化测试
 
 ```text
 $ python -m pytest -q
-635 passed in 9.59s
+675 passed, 2 skipped in 11.07s
+# Windows 上 2 个 POSIX 文件权限测试被 skip；POSIX 下会实际校验 0644
 
 $ node --test tests/js/nightly-render.test.mjs
-17 passed, 0 failed
+21 passed, 0 failed
 ```
 
-- pytest 覆盖 unit / contract / loopback e2e（fixture + `http.server`，无外网）；相对 Task 14 基线 `612` 新增 23 个测试：
-  真实冒烟驱动的 3 个修复（run 查询收窄 2、网络重试 7、`--max-log-jobs` 14）+ 1 个模型/日志相关调整。
-- JS 单测为 dev-only；站点运行不依赖 Node。
+- pytest 覆盖 unit / contract / loopback e2e（fixture + `http.server`，无外网）；相对 Task 14 基线 `612` 新增 63 个测试：
+  真实冒烟驱动的 3 个修复（run 查询收窄 2、网络重试 7、`--max-log-jobs` 14）+ 评审修复（slot coverage、排除 job、持续失败、
+  log 状态、解析隔离、未知 job 计数、0644、打包/JS/contract 断言等）。
+- JS 单测为 dev-only；站点运行不依赖 Node；评审修复后 21 项（+4 项：slot coverage 状态、missed/未知 job 计数、持续失败徽章、
+  日志提示）。
 
 ### 3.2 真实采集（非 fixture）
 
@@ -89,13 +96,16 @@ $ node --test tests/js/nightly-render.test.mjs
 
 | 运行 | 参数 | 耗时 | runs / jobs | 日志 fetched / cached / errors | warnings | 输出 |
 |---|---|---:|---:|---|---|---|
-| A 2 天有界 | `--days 2 --max-log-jobs 6` | 113.3s | 10 / 660 | 23 / 1 / 0 | 7（4×cap + 3×unparsed） | 先写入 `site/`（后续被 C 覆盖） |
-| B 缓存复跑 | `--days 2 --max-log-jobs 6`，同 `data/`，输出到临时 site | 36.1s | 10 / 660 | **0** / 24 / 0 | 7（同上） | 临时目录（不覆盖 `site/`） |
-| C 14 天有界（当前 `site/`） | `--days 14 --max-log-jobs 6` | **342.2s** | **88 / 5301** | **6** / 24 / 0 | **8**（5×cap + 3×unparsed） | `site/api/nightly-ci/`（7d/14d + 88 个 run 详情） |
+| A 2 天有界（历史，排除 job 前） | `--days 2 --max-log-jobs 6` | 113.3s | 10 / 660 | 23 / 1 / 0 | 7（4×cap + 3×unparsed） | 先写入 `site/`（后续被 C 覆盖） |
+| B 缓存复跑（历史，排除 job 前） | `--days 2 --max-log-jobs 6`，同 `data/`，输出到临时 site | 36.1s | 10 / 660 | **0** / 24 / 0 | 7（同上） | 临时目录（不覆盖 `site/`） |
+| C 14 天有界（历史，排除 job 前） | `--days 14 --max-log-jobs 6` | **342.2s** | **88 / 5301** | **6** / 24 / 0 | **8**（5×cap + 3×unparsed） | 旧 `site/`；5301 含 50 个后已排除的 job |
+| **D 14 天有界缓存复跑（当前 `site/`）** | `--days 14 --max-log-jobs 6` | **293.1s** | **88 / 5251** | **0** / **30** / 0 | **8**（5×cap + 3×unparsed） | `site/api/nightly-ci/`（7d/14d + 88 个 run 详情）；50 个分析/推荐 job 已排除 |
 
 - A 的 `logs_cached=1` 来自 A 之前一次网络抖动失败的首次尝试（已缓存 1 个日志）；那次尝试同时暴露了网络重试缺陷（§3.5）。
 - C 复用 A 的 24 个缓存日志，只为 `nv_weekly` 新下载 6 个（`logs_fetched=6`）；B 证明相同选择下缓存命中 24、下载 0。
-- 日志缓存：`data/cache/nightly-ci/logs/` 共 30 个文件、105.2 MB（单文件 0.3–10.8 MB）；`site/api/` 共 14.5 MB。
+- D 在评审修复后从缓存复跑：30 个日志全部命中缓存（fetched 0），未新下载；`generated_at=2026-12-24T07:25:44.477412Z`；
+  `jobs` 由 5301 降为 5251（50 个排除 job）；runs/通过率/窗口计数不变。D 的耗时 293.1s 主要来自 run/job 列表拉取。
+- 日志缓存：`data/cache/nightly-ci/logs/` 共 30 个文件、105.2 MB（单文件 0.3–10.8 MB）；`site/api/` 约 14.5 MB。
 - 所有采集退出码均为 0（有 warnings 时 `degraded=true`，仍正常发布）；stderr 为空。
 
 ### 3.3 数据核对（14 天快照）
@@ -108,23 +118,46 @@ $ node --test tests/js/nightly-render.test.mjs
 - **通过率复算**（14d，`passed/(passed+failed)`，`other` 不计分母）：`npu_nightly` 0/14 = 0.0%；`npu_nightly_pr` 16/24 = 66.7%；
   `npu_image` 13/13 builds = 100.0%；`nv_pr` 1/23 = 4.3%；`nv_nightly` 0/7 = 0.0%；`nv_weekly` 0/2 = 0.0%。
   与页面卡片一致；`cancelled` 5 条计入 `other`、不进分母（例如 `npu_nightly_pr` 7d 共 13 条 = 7 pass + 5 fail + 1 other）。
-- **job / 矩阵**：`jobs_detail_coverage = {with_jobs: 88, completed: 88, failed_fetches: 0, missing_logs: 0, unparsed_logs: 3, logs_fetched: 6, logs_cached: 24, jobs_total: 5301}`；
+- **槽位覆盖（评审修复新增；D 快照，14d）**：`npu_nightly` 14 expected / 14 met / 0 missed / 0 pending；**`npu_nightly_pr` 28 / 25 / 2 / 1**
+  （missed 本地 2026-12-11 04:00、2026-12-12 04:00，scheduled 分别为 `2026-12-10T20:00:00Z`、`2026-12-11T20:00:00Z`；pending 本地
+  2026-12-24 16:00）；`npu_image` 14 / 13 / 0 / 1（pending 本地 12-24 22:00）；`nv_pr` 28 / 27 / 0 / 1（pending 本地 12-24 19:00）；
+  `nv_nightly` 7 / 7 / 0 / 0；`nv_weekly` 2 / 2 / 0 / 0。7d：`npu_nightly_pr` 14 / 13 / 0 / 1；`npu_image` 7 / 6 / 0 / 1；`nv_pr`
+  14 / 13 / 0 / 1；其余全 met。矩阵顶层 `slot_coverage` 与 `LineSummary.slot_coverage` 逐项一致。
+  - **旧结论更正**：旧文称“14 天窗口所有期望槽位都在宽限内被满足/矩阵 missing 0”，这是错误的；实际有 2 个 missed 槽位。矩阵 `missing`
+    单元仍为 0，是因为两个 missed 槽位所在日期各有另一槽位的有效 run（矩阵 cell 表示 run/job 结果，不能被槽位覆盖）；missed 槽位通过
+    线路卡（`Missed slots: 2`，列出 2026-12-11 04:00 / 2026-12-12 04:00）、日报 12-11/12-12（`Missed slots: 1`）与矩阵顶层
+    `slot_coverage` 暴露。
+- **job / 矩阵**：`jobs_detail_coverage = {with_jobs: 88, completed: 88, failed_fetches: 0, missing_logs: 0, unparsed_logs: 3, logs_fetched: 0, logs_cached: 30, jobs_total: 5251}`；
   矩阵 98 行（`npu_nightly` 29、`npu_nightly_pr` 13、`npu_image` 6、`nv_pr` 33、`nv_nightly` 10、`nv_weekly` 7）。
-  14d 矩阵单元状态：pass 857、fail 204、skip 75、conditional 26、not_scheduled 210，`missing` 0（窗口内所有期望槽位都在宽限内被满足；
-  `missing` 由 unit/e2e 测试覆盖）。条件 job 实测出现 skip/fail/conditional（如 `multi-node-poc-accuracy-odd-day/even-day`）。
-- **真实日志解析**（取每线最新 run 的缓存日志；共 30 个日志）：27 个 job 解析出 Test Summary/TIMINGS；3 个 NV 日志无任何可解析标记
-  （`simulator-test-gpu`、`simulator-test-cpu`、`nightly-test-diffusion`）→ `LOG_UNPARSED`，测试数保持 `null`/`—`，job 结论与链接保留。
-  3071 个 test-like job 因 `--max-log-jobs 6` 未取日志，测试数保持未知（`null`/`—`，不是 0）。
-  - `npu_nightly` 最新 run `51377200404`：`nightly-test-2-npu-a3` 14/14；`nightly-test-1-npu-a3` **29/30**，失败文件
-    `test/registered/npu/.../speculative_inference/test_npu_ngram_mla.py`，`exit code 1`；`set-image-config` 为 gate（无测试数）；
-    `multi-node-poc-accuracy-even-day` 失败、`multi-node-poc-accuracy-odd-day` skipped（条件 job）。
-  - `nv_nightly` run `51351345919`：`nightly-test-1-gpu-large` **19/22**，3 个失败文件、`exit code 1`；总 Tests 91/94。
-  - `nv_weekly` run `50557636736`：40/44、3 个 job 无计数；失败文件 exit code 实测 `1`、`-9`、`5`（只作事实展示）。
-  - `npu_nightly_pr` run `51427093950`：122/122，4 个 job 出现 `Test Summary` 与 `TIMINGS` 数量不一致的 parse warning（如 6/6 vs 8/8），
-    两者均保留；`nv_pr` run `51459873654`：24/24 等。
-  - `nv_pr` run `51459873654` 共 156 个 job，`base-a-test-cpu` 等大量 NV job 正常归一化入矩阵（33 行）；`call-pr-test-extra` 等前缀 job 归一化正确。
-- **构建线**：`npu_image` 14d 13 个 scheduled run 全部 success；矩阵 6 行（4×build + 2×merge），无测试数；PR 触发的
-  `release-docker-npu-nightly` run 未进入；`npu_image` 不进入测试通过率/趋势（页面测试通过）。
+  14d 矩阵单元状态：pass 857、fail 204、skip 75、conditional 26、not_scheduled 210；7d：pass 417、fail 118、skip 46、conditional 14、
+  not_scheduled 91。条件 job 实测出现 skip/fail/conditional（如 `multi-node-poc-accuracy-odd-day/even-day`）；条件 job 在 valid-run 日缺席
+  标 `conditional`，线路槽位 missed 时 `missing` 优先。
+- **持续失败（评审修复新增）**：14d 共 31 行 `persistent_failure=true`（`npu_nightly` 12、`npu_nightly_pr` 1、`nv_pr` 13、`nv_nightly` 5）；
+  7d 共 17 行。示例：`npu_nightly/nightly-test-1-npu-a3` failure_count 5、`npu_nightly/nightly-acc-test-2-npu-a3` 8、
+  `nv_pr/extra-b-test-8-gpu-b300` 5 且 trailing 5、`npu_nightly_pr/multimodal-gen-test-4-npu-a3` 3。
+- **排除分析/推荐 job（评审修复新增）**：14 天窗口排除 50 个 job（5301 → 5251）；`npu_nightly_pr` 最新 run `51427093950` 由 29 →
+  **27 jobs**（22 success / 2 failure / 3 skipped；Tests 122/122；6 个已解析 job；13 个 test-like 未知；4 个 Summary/TIMINGS mismatch warnings：
+  6/6 vs 8/8、3/3 vs 15/15、4/4 vs 17/17、5/5 vs 7/7）。88 个 run 详情与 `status-days-*.json` 均不含 `Analyze failure report`、
+  `cross-reference failures with recommendations`、`Recommend tests from coverage`、`recommend-tests-from-coverage`；`check-changes`、
+  `set-image-config`、`pr-gate`、`Build sgl-router` 等保留；`npu_nightly` run `48588954126` 的 `check-all-jobs`、`set-image-config`、
+  `Build sgl-router` 保留。旧验收把“整页无 AI 术语”当作 no-AI 证据、却未检查 `npu_nightly_pr` 的 job 行，已更正。
+- **真实日志解析**（30 个缓存日志）：27 个 job 解析出 Test Summary/TIMINGS；3 个 NV 日志无任何可解析标记
+  （`simulator-test-gpu`、`simulator-test-cpu`、`nightly-test-diffusion`）→ `LOG_UNPARSED`；三者为 `log_available: true` /
+  `log_parsed: false`，测试数保持 `null`/`—`，job 结论与链接保留；页面显示 `log fetched; no Test Summary/TIMINGS`（旧验收误报为
+  `log_available: false`/“unavailable”，已更正）。3,071 个 test-like job 因 `--max-log-jobs 6` 未取日志，测试数保持未知（`null`/`—`，不是 0）。
+  - `npu_nightly` 最新 run `51377200404`：35 jobs；6 个已解析（`nightly-test-1-npu-a3` **29/30**，失败文件
+    `test/registered/npu/.../speculative_inference/test_npu_ngram_mla.py`、`exit code 1`；`nightly-test-2-npu-a3` 14/14；
+    `nightly-perf-test-2-npu-a3` 10/10；`nightly-perf-test-16` 1/1；`nightly-perf-test-4` 2/2；`nightly-test-8-npu-a3` 3/3）；
+    `set-image-config` 为 config（无测试数）；`multi-node-poc-accuracy-even-day`/`odd-day` 条件 job 行为保留。
+  - `nv_nightly` 最新 run `51351345919`：27 jobs；`nightly-test-1-gpu-large` **19/22**，3 个失败文件、`exit code 1`；总 Tests 91/94；
+    `nightly-test-diffusion` 未解析（`log_available: true` / `log_parsed: false`）。
+  - `nv_weekly` 最新 run `50557636736`：18 jobs；40/44、3 个 job 无计数；失败文件 exit code 实测 `1`、`-9`、`5`（只作事实展示）。
+  - `npu_nightly_pr` 最新 run `51427093950`：27 jobs；122/122；4 个 job 出现 `Test Summary` 与 `TIMINGS` 数量不一致的 parse warning
+    （6/6 vs 8/8、3/3 vs 15/15、4/4 vs 17/17、5/5 vs 7/7），两者均保留；13 个 test-like job 无计数。
+  - `nv_pr` 最新 run `51459873654`：156 jobs、6 个缓存日志（4 解析 + 2 未解析）、33 矩阵行；`base-a-test-cpu` 等大量 NV job 正常归一化入矩阵；
+    `call-pr-test-extra` 等前缀 job 归一化正确；`simulator-test-gpu`/`simulator-test-cpu` 为 fetched-but-unparsed。
+- **构建线**：`npu_image` 14d 13 个 scheduled run 全部 success（7d 6/6）；槽位覆盖 14 / 13 / 0 / 1（pending 本地 12-24 22:00）；矩阵 6 行
+  （4×build + 2×merge），无测试数；PR 触发的 `release-docker-npu-nightly` run 未进入；`npu_image` 不进入测试通过率/趋势（页面测试通过）。
 - **unknown 不为 0**：页面实测 capped/未解析 job 显示 `—`；真实快照内未出现 `0/0`；`set-image-config` 等非测试 job 不贡献测试数。
 
 ### 3.4 构建、预览与浏览器冒烟
@@ -137,15 +170,18 @@ $ python -m http.server 8000 --bind 127.0.0.1 --directory site
 # HTTP 验证：/nightly-ci/、status-days-7/14.json、runs/<id>.json、nightly.js、nightly-render.js、chart.umd.min.js、app.css、404.html、/ 全部 200
 ```
 
-- 真实快照 headless Chrome（CDP）冒烟：
-  - 2 天快照（`nv_weekly` 无 run）：**34/34** 通过；`nv_weekly` 显示 `Unknown` 卡、禁用 run 选择器、矩阵空态。
-  - 14 天快照（当前 `site/`）：**38/38** 通过；6 张卡、7d/14d 切换、默认 `npu_nightly` 自动选 `51377200404`、
+- 真实快照 headless Chrome（CDP）冒烟（Task 15 历史记录；评审修复后最终 smoke **23/23** 见 §3.9）：
+  - 2 天快照（`nv_weekly` 无 run）：**34/34** 通过；`nv_weekly` 显示 `Unknown` 卡、禁用 run 选择器、矩阵空态（旧行为；
+    修复后仅有日程证据时按 slot coverage 显示，见 §3.9）。
+  - 14 天快照（Task 15 历史 `site/`）：**38/38** 通过；6 张卡、7d/14d 切换、默认 `npu_nightly` 自动选 `51377200404`、
     35 个真实 job、失败文件/exit code、capped 警告（8 条）、图表、日视图、29 行矩阵、6 条解释、构建线（`npu_image` 6 job/6 行、Tests `—`）、
     `nv_weekly`（18 job、40/44、exit code 1/-9/5、7 行矩阵）、`nv_nightly`（27 job、19/22、10 行）、`nv_pr`（156 job、33 行）、
-    `npu_nightly_pr`（29 job、122/122、mismatch warnings）均通过。
-  - 无意外 console/page 错误（仅忽略 favicon）；页面资源全部同源本地文件（含本地 Chart.js）；页面文本无
-    AI Analysis / AI Review / Analyze failure report / failure_report / Suspect PR / cause-fix / CI Monitor / Failures by PR Author。
-  - 静态快照提示、`Updated …`、`Snapshot generated 2026-12-24 14:39`、`7 days`/`14 days` 范围可见；无残留 loading/error 占位。
+    `npu_nightly_pr`（当时 29 job、122/122、mismatch warnings；修复后为 27 job，见 §3.9）均通过。
+  - 无意外 console/page 错误（仅忽略 favicon）；页面资源全部同源本地文件（含本地 Chart.js）。
+  - **旧“无 AI”证据更正**：当时只对整页文本扫描 AI 术语、且未在 `npu_nightly_pr` 上核对排除 job；实际 `npu_nightly_pr` 的
+    Test Results 仍渲染了 `Analyze failure report` 等 job（它们不含上述 AI 术语）。修复后在 `npu_nightly_pr` 与全页数据区
+    （cards/daily/run-summary/run-jobs/matrix/warnings）核对：无任何排除 job 名，也无 AI 术语（§3.9）。
+  - 静态快照提示、`Updated …`、`Snapshot generated 2026-12-24 14:39`（历史；D 快照为 15:25）、`7 days`/`14 days` 范围可见；无残留 loading/error 占位。
 - 截图（`.superpowers/sdd/2026-12-24-nightly-ci/`，gitignored）：`task-15-real-desktop.png`、`task-15-real-narrow.png`、
   `task-15-real-14d.png`、`task-15-real-image-build.png`、`task-15-real-nv-nightly.png`、`task-15-real-nv-weekly.png`（14 天快照）。
   2 天快照的截图与 14 天快照同名、已被后者覆盖；2 天快照的检查输出保留在 `task-15-smoke-real-2day.txt`，可用 `smoke_real_2day.py` 重跑复现。
@@ -159,6 +195,8 @@ $ python -m http.server 8000 --bind 127.0.0.1 --directory site
 | 3 | 2 天窗口真实会选中 358 个日志（`npu_nightly` 60、`npu_nightly_pr` 54、`nv_pr` 230、`nv_nightly` 14），14 天全量更慢，无法在合理时间内完成冒烟 | 新增 `--max-log-jobs N`（每线、最新 run 优先、缓存命中计入、0 关闭）；被截断线路写 `LOG_FETCH_CAPPED` 且 `degraded=true`，被截断 job 测试数未知、不记 missing/unparsed（`a9373f0`） | `test_logs.py`（选择/上限/缓存/0）、`test_service.py`（cap 告警、0、满额不降级、校验）、`test_cli.py`（参数/透传/help） |
 
 - 其余产品逻辑未改；页面在真实数据上未发现渲染缺陷。上述修复均先写失败测试再实现；`pytest` 612 → 635。
+- 最终全分支评审另发现并修复 8 类问题（多槽位 missed、排除 job、持续失败标记、条件/missed 文案、log 状态、解析隔离、
+  job 计数未知态、打包/权限）；修复与复测见 §3.9。
 
 ### 3.6 验收标准对照（AC-NC-01..14）
 
@@ -168,13 +206,13 @@ $ python -m http.server 8000 --bind 127.0.0.1 --directory site
 | AC-NC-02 真实 job 归一化/解析 | 真机核对 ≥3 个 job：`nightly-test-2-npu-a3` success 14/14、`nightly-test-1-npu-a3` failure 29/30 + 失败文件 + exit 1、`set-image-config` gate、`multi-node-poc-accuracy-odd-day` skipped、`nv_nightly` 19/22、`nv_weekly` 40/44；解析值与缓存原始日志一致（`logparse` 单测 + 真机抽查） |
 | AC-NC-03 事件过滤 | 真机 88 条 run 全为 `schedule`；窗口内真实 PR/dispatch/构建 PR run 均未出现；`test_source.py`/`test_service.py` 覆盖 |
 | AC-NC-04 running / 跨天 | `test_aggregate.py`/`test_matrix.py`/`test_schedule.py` 覆盖 in_progress、跨天 running 与日报归属；本次真机采集时刻无 queued/in_progress run（未产生 false running；真实 running 场景未命中，见 §3.7） |
-| AC-NC-05 not_scheduled / missed / conditional | 真机矩阵：pass 857 / fail 204 / skip 75 / conditional 26 / not_scheduled 210；条件 job 实测 skip/fail/conditional；`missing` 真机 0（槽位均满足），由 `test_matrix.py`/`test_schedule.py`/e2e fixture 覆盖；宽限 240 分钟可配 |
-| AC-NC-06 日志缺失/解析失败 | 真机 3 个 NV 日志 `LOG_UNPARSED` → 测试数 `—`/`null`、结论/链接保留、无 0；capped job 同样未知；`test_service.py` 覆盖日志获取失败/未解析/多机豁免 |
+| AC-NC-05 not_scheduled / missed / conditional | 真机 14d 槽位覆盖：`npu_nightly_pr` 28 期望 / 25 met / 2 missed（2026-12-11 04:00、2026-12-12 04:00 本地）/ 1 pending；其余线路无 missed；矩阵 pass 857 / fail 204 / skip 75 / conditional 26 / not_scheduled 210；`missing` 矩阵单元 0 是因 missed 槽位所在日期另有 run，由 `slot_coverage` 暴露；条件 job 实测 skip/fail/conditional；宽限 240 分钟可配 |
+| AC-NC-06 日志缺失/解析失败 | 真机 3 个 NV 日志 `LOG_UNPARSED` 且 `log_available: true`/`log_parsed: false`（页面 `log fetched; no Test Summary/TIMINGS`），测试数 `—`/`null`、结论/链接保留、无 0；capped job 未知；`LOG_PARSE_FAILED` 单 job 隔离与 `JOB_FETCH_FAILED` 计数未知态由 unit/JS 覆盖 |
 | AC-NC-07 自动选最新有效 run | 真机默认选 `npu_nightly/51377200404`、`nv_pr/51459873654`、`nv_weekly/50557636736` 等；cancelled run 计入 `other` 不进分母、不被选为 latest；`test_aggregate.py`/JS 测试覆盖 |
 | AC-NC-08 链接 | 真机 job/run 均含 Actions 链接（`html_url`），页面 Links 列可跳转；“No link” 由 JS/unit/e2e fixture 覆盖；`log_url` 当前恒为 `null`（页面显示 Actions 链接 + log_available） |
-| AC-NC-09 无 AI | 页面文本 + HTML + 交互后全页检查均无 AI/失败分析术语；无 AI 模块/假功能 |
+| AC-NC-09 无 AI | 排除规则过滤 `Analyze failure report`/`cross-reference failures with recommendations`/`Recommend tests from coverage`/`recommend-tests-from-coverage`；真实 `site/api` 全量扫描与 `npu_nightly_pr` 页面数据区均无这些 job 名或 AI 术语；无 AI 模块/假功能 |
 | AC-NC-10 NV 三线 | 真机 `nv_pr` 156 job/33 行、`nv_nightly` 27 job/10 行、`nv_weekly` 18 job/7 行；结构同 NPU；未解析日志保持未知并说明 |
-| AC-NC-11 口径可复算 | 解释区列出 6 条线路、事件过滤、槽位/宽限、窗口、时区、通过率、构建线、日志来源；§3.3 通过率/计数均按原始数据复算一致 |
+| AC-NC-11 口径可复算 | 解释区列出 6 条线路、事件过滤、槽位/宽限（含 slot coverage 与条件/missed 优先级）、窗口、时区、通过率、持续失败、排除 job、构建线、日志状态；§3.3 通过率/槽位/计数均按原始数据复算一致 |
 | AC-NC-12 构建线 | 真机 13 个 builds 全 success（7d 6 个）；矩阵仅 build/merge 6 行；Tests `—`；不进测试通过率/趋势；PR 构建 run 未进入；单测/e2e 覆盖 |
 | AC-NC-13 英文 UI / 公共壳 | 真机英文界面；静态快照 + Updated + generated time；404 页；本地资源（无 CDN）；无 Copy/CSV；loading/error/empty/degraded 由 Task 14 fixture CDP + 2 天真机 `nv_weekly` 空态覆盖 |
 | AC-NC-14 失败展示 | 真机失败 job + Actions 链接 + 文件级失败 + exit code（1、-9、5；137 在 fixture/单测中验证）；无根因/分类/AI 文案 |
@@ -182,23 +220,68 @@ $ python -m http.server 8000 --bind 127.0.0.1 --directory site
 ### 3.7 未覆盖、后置与限制
 
 - **完整 14 天全量日志回填未执行**：默认 `--days 14` 会取最近 7 天全部测试 job + 全部失败 job；按 2 天窗口实测 358 个日志推算，
-  全量需数千个日志、105 MB 仅 30 个日志，耗时以小时计。当前 14 天快照为 `--max-log-jobs 6` 有界采集（每线 6 个日志 + 24 缓存），
-  已显式标 `LOG_FETCH_CAPPED`/`degraded`；`jobs_detail_coverage` 显示 27 个已解析 job、3071 个未知 test-like job。
-- **真实 running / missed / 空态**：采集时刻无 in_progress run，故真实数据未命中 running；14 天窗口所有期望槽位均满足，故真机无 `missing` 单元；
-  两者由 unit/e2e 覆盖。真实空态由 2 天窗口的 `nv_weekly`（无 run → `Unknown`/空矩阵/禁用选择器）覆盖；真实缺失快照/缺失 run 错误态未在真机快照上触发
-  （Task 14 fixture CDP 已覆盖）。
-- **NV 日志形状**：`simulator-test-gpu`、`simulator-test-cpu`、`nightly-test-diffusion` 无 Test Summary/TIMINGS → 保持未知；是否补解析/真实日志 fixture 待定。
+  全量需数千个日志、105 MB 仅 30 个日志，耗时以小时计。当前 14 天快照为 `--max-log-jobs 6` 有界采集（30 个日志全部命中缓存，0 新下载；
+  6 新取 + 24 缓存来自更早 Task 15 采集），已显式标 `LOG_FETCH_CAPPED`/`degraded`；`jobs_detail_coverage` 显示 27 个已解析 job、
+  3 个 fetched-but-unparsed NV job、3,071 个未知 test-like job、总 jobs 5,251。
+- **真实 running / missed / 空态**：采集时刻无 in_progress run，故真实数据未命中 running（unit 覆盖）；missed 槽位已真机命中：
+  `npu_nightly_pr` 14 天 2 个（2026-12-11 04:00、2026-12-12 04:00 本地）；`missing` 矩阵单元 0 是因 missed 槽位所在日期另有 run，
+  不能作为“槽位全部满足”的证据（旧结论错误，已更正）。真实空态由 2 天窗口的 `nv_weekly`（旧行为 `Unknown`/空矩阵/禁用选择器）覆盖；
+  修复后有 `slot_coverage` 的线路按 missed/not_scheduled 显示（§3.9）。真实缺失快照/缺失 run 错误态未在真机快照上触发（Task 14 fixture CDP 已覆盖）。
+- **NV 日志形状**：`simulator-test-gpu`、`simulator-test-cpu`、`nightly-test-diffusion` 无 Test Summary/TIMINGS → 保持未知；现在明确
+  `log_available: true` / `log_parsed: false`（页面 fetched 提示）；是否补解析/真实日志 fixture 待定。
 - **Test Summary/TIMINGS 不一致**：真实 NPU PR 日志出现，保留两者并展示 parse warning；不自动修正。
-- **v1 限制**：无 run 线路显示 `Unknown` 且无矩阵行（`LineSummary` 无日程状态字段）；矩阵未到期槽位显示 `not_scheduled`（无 `pending` 状态）；
-  run 搜索/状态筛选、趋势 hover 链接、30d、Copy/CSV、时区切换、GitHub Status、localStorage 后置；`base_path` 非空仅 builder 测试。
+- **v1 限制**：无 run 线路在无 `slot_coverage` 的旧快照显示 `Unknown` 且无矩阵行；修复后按 coverage 显示 `missed`/`not_scheduled`；矩阵未到期
+  槽位仍显示 `not_scheduled`（无 `pending` cell 状态，卡片显示 pending 计数）；run 搜索/状态筛选、趋势 hover 链接、30d、Copy/CSV、时区切换、
+  GitHub Status、localStorage 后置；`base_path` 非空仅 builder 测试。
 - **部署**：仅本地预览；未做 GitHub Actions 定时、专用 token、静态托管。
 - **浏览器证据**：CDP 脚本与截图在 `.superpowers/`（gitignored）；提交内由 pytest/JS/e2e 覆盖。
 
 ### 3.8 证据文件
 
-- 报告：`.superpowers/sdd/2026-12-24-nightly-ci/task-15-report.md`
-- 采集 stdout/耗时：`task-15-collect-*.json/.txt`、`task-15-collect14-*`、`task-15-cachecheck-*`
+- 报告：`.superpowers/sdd/2026-12-24-nightly-ci/task-15-report.md`（历史记录 + 顶部/§13 更正）、`final-fix-report.md`（最终评审批次）
+- 采集 stdout/耗时：`task-15-collect-*.json/.txt`、`task-15-collect14-*`、`task-15-cachecheck-*`；最终评审复跑：
+  `final-fix-collect-stdout.json`/`final-fix-collect-stderr.txt`、`final-fix-real-analysis.txt`、`final-fix-real-stats.txt`
+- 最终评审浏览器冒烟：`smoke_final_fix.py`（23/23）、`final-fix-smoke.txt`、`final-fix-npu-nightly-pr-14d.png`
 - 浏览器冒烟：`smoke_real.py`（14 天快照，38/38）、`smoke_real_2day.py`（2 天快照，34/34）、`task-15-smoke-real-14day.txt`、
   `task-15-smoke-real-2day.txt` 及 `task-15-real-*.png` 截图
 - 文档：`README.md`、`HANDOFF.md` §3.1、`docs/design/02-data-contracts.md`（警告码/覆盖字段补充）、
   `docs/plans/2026-12-24-nightly-ci.md`（实施状态）
+
+
+### 3.9 最终全分支评审批次修复（2026-12-24）
+
+> 触发：最终 whole-branch review 对 `feat/nightly-ci`（HEAD `9129b64`）提出 8 类问题 + 若干 pre-deployment 项。
+> 代码/测试/契约提交：`fb055e5`；本文档等验收文档在随后的文档提交（`git log`）。
+> 结论：全部修复；回归测试、干净安装、真机缓存复跑与 headless 冒烟通过；无范围扩张（仍无 AI/失败分析、无其他页面、无部署）。
+
+#### 3.9.1 修复清单与验证
+
+| # | 问题 | 修复 | 验证 |
+|---|---|---|---|
+| 1 | 干净 checkout `pip install -e ".[dev]"` 失败（无 build-system + flat-layout 多包）；裸 `pytest` 不可用 | `pyproject.toml` 增加 setuptools `build-system`、`[tool.setuptools.packages.find] include=["collector*"]`、`pythonpath=["."]`；`.gitignore` 加 `*.egg-info/` | 干净副本 + 全新 venv：`pip install -e ".[dev]"` 成功；从源码目录外 `import collector` 成功；裸 `pytest -q` 与 `python -m pytest -q` 均 675 passed, 2 skipped |
+| 2 | 多槽位 missed 槽位被静默丢弃、旧证据称全部满足 | `aggregate.slot_coverage` 计算 expected/met/missed/pending + missed/pending slots（ISO UTC + local_date）；`LineSummary`、daily 块、矩阵顶层均输出；`lineState` 用 coverage（有 missed 至少 warn；无 run 时 missed/not_scheduled，不再 Unknown）；卡片显示 `Missed slots: N` + 本地时间；日报单元格显示 `Missed slots: N` + tooltip；矩阵 cell 不被覆盖；条件 job 与 missed 优先级文案更新 | 真实 14d：`npu_nightly_pr` 28/25/2/1；卡片、日报 12-11/12-12、矩阵顶层一致；unit/contract/JS/e2e 测试；旧“全部满足”表述已删改 |
+| 3 | 排除的 `Analyze failure report`/推荐 job 出现在 `npu_nightly_pr` Test Results/计数；旧“无 AI”证据不充分 | `normalize.is_excluded_job`/`filter_excluded_jobs`（大小写不敏感，匹配 analyze failure report / cross-reference failures with recommendations / recommend tests from coverage / recommend-tests-from-coverage）；service 归一化后过滤；aggregate/matrix/export 直接调用也防御性过滤；保留 gate/build/config job | 真实 14 天 5301→5251 jobs；`npu_nightly_pr` 最新 run 29→27 jobs；全 `site/api` 扫描与页面 `npu_nightly_pr` 数据区均无排除 job 名；`check-all-jobs`/`set-image-config`/`pr-gate`/`Build sgl-router` 保留；unit/service/export/JS/contract 测试 |
+| 4 | FR-NC-06 持续失败无行级标记 | 矩阵行新增 `failure_count`、`trailing_fail_streak`、`persistent_failure`（≥3 fail 日或最新连续 ≥2 fail）；`renderMatrix` 行徽章 `Persistent failure (N fails)`、`matrix-row--persistent` 高亮 + CSS | 真实 14d 31 行 / 7d 17 行；`npu_nightly`/`npu_nightly_pr` 页面徽章；unit/contract/JS 测试（3 次 fail、2 连续、单次 fail、稳定 pass、missing 不延长 streak） |
+| 5 | 条件 job 与 missed 文案矛盾 | 说明区/README/契约统一为：条件 job 在 valid-run 日缺席标 `conditional`；线路槽位 missed 时 `missing` 优先，并显示 missed slot coverage | `test_build_site` 文案断言 + 契约/README 更新；矩阵既有优先级测试通过 |
+| 6 | 已取但未解析日志 `log_available` 误报 false | 模型/服务显式 `log_fetched`/`log_parsed`；导出/日视图输出 `log_available`（=取到原始日志）与 `log_parsed`；页面区分 `log unavailable` 与 `log fetched; no Test Summary/TIMINGS`；未取日志保持 unavailable | 真实 3 个 NV 未解析日志均为 `log_available: true`/`log_parsed: false`，页面显示 fetched 提示；service/export/aggregate/JS/contract 测试 |
+| 7 | 单 job 解析异常可中断整条采集 | `service._parse_logs` 逐 job try/except；异常 → `LOG_PARSE_FAILED` warning（source `<line_id>/run/<run_id>`）、degraded=true、该 job 测试数 null（raw log 仍记为 fetched/unparsed）、其余 job 继续 | unit 测试 monkeypatch parser 抛错：仅目标 job 未解析、其余 job 正常、run 详情仍发布、不重复计 LOG_UNPARSED |
+| 8 | job 列表获取失败时日报显示 0 passed/0 failed/0 skipped | `renderDailyCell` 在 `run_count>0 && jobs_total==0` 时显示 `Jobs: —`（tooltip 说明），不显示 0；`JOB_FETCH_FAILED` warning 保留 | JS 测试；真实采集未出现 job fetch 失败（0），无假数据 |
+| 9 | 发布文件权限/可读性 | `export.write_json` 与 `logs.LogStore.write` 在 `os.replace` 前 `os.chmod(tmp, 0o644)`；文档说明 | 单测 spy 验证 chmod 0o644 且临时文件在替换前；POSIX 权限测试（Windows skip）；真实文件 `chmod` 生效 |
+| 10 | 文档/证据与契约不一致 | 更新 `02-data-contracts.md`（slot_coverage、持久失败字段、矩阵顶层 coverage、log_parsed、source.commit 空串语义、0644、排除 job、条件/missed 优先级、badge 映射）；README/HANDOFF/review log/plan/decisions/task-15-report 更正 | 见 §3.9.2 与提交 diff；`git diff --check`、LF 校验 |
+
+#### 3.9.2 最终自动化与真机证据
+
+- 自动化：`python -m pytest -q` → **675 passed, 2 skipped**（11.07s）；`node --test tests/js/nightly-render.test.mjs` → **21 passed**。
+- 干净安装：干净副本 + 全新 venv，`python -m pip install -e ".[dev]"` 成功（含 requests/PyYAML/croniter/Jinja2/pytest）；
+  在源码目录外 `import collector` 成功；裸 `pytest -q` 与 `python -m pytest -q` 均 675 passed, 2 skipped。
+- 真机缓存复跑（D）：`--days 14 --max-log-jobs 6`，293.1s，exit 0，stderr 空；88 runs / 5251 jobs；logs fetched 0 / cached 30 / errors 0；
+  8 warnings（5×cap + 3×unparsed）；generated_at `2026-12-24T07:25:44.477412Z`；`site/api` 重新生成。
+- 数据核对：`npu_nightly_pr` 槽位 28/25/2/1；其余线路 14/14、14/13/0/1、28/27/0/1、7/7、2/2；矩阵 98 行、14d 状态 pass 857 / fail 204 /
+  skip 75 / conditional 26 / not_scheduled 210；持续失败 31 行；排除 50 job（无排除 job 名出现在 site/api）；3 个 NV 日志 fetched-but-unparsed
+  为 true/false；`check-all-jobs` 等保留。
+- Headless 冒烟（`smoke_final_fix.py`，真实 `site/` + loopback + Chrome CDP）：**23/23** 通过；覆盖 `npu_nightly_pr` 卡与日报 missed slots
+  （含真实时间）、14d 28/25/2/1、27 jobs 且无排除 job 名、gate/config 行、`check-all-jobs` run `48588954126`、矩阵 `Persistent failure`
+  徽章、3 个 NV 未解析日志 fetched 提示、无 console/page 错误；页面数据区与全页文本无排除 job 名/AI 术语；截图
+  `final-fix-npu-nightly-pr-14d.png`。
+- 残留/后置：完整 14 天全量日志回填（仍只缓存 30 个日志；本次 0 新下载）；真实 running/job fetch 失败未出现（测试覆盖）；矩阵无
+  `pending` cell 状态；`source.commit` 固定空字符串；部署/定时/专用 token 未做。详见 `final-fix-report.md`。

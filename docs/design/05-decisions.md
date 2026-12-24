@@ -14,7 +14,7 @@
 | 事件过滤（`Q-B24`） | **只计 `schedule`**；`latest` = 最新 scheduled 有效 run | PR 分支临时触发的 nightly run 排除；`workflow_dispatch` 标 `manual`、默认不计入通过率/趋势 |
 | 日程/聚合模型（`Q-B28`） | **run 槽位模型** | 每条线路配置 cron 槽位 + 时区 + 宽限（默认 **4h**，可配）；多条 run/日按 run 计通过率、按天汇总；日状态任一有效 run 失败即 fail；条件 job（奇偶日/星期轮换/`job_filter`）不判 missing、标 `conditional`；跨天 run 在健康卡算 running、日报归开始日期 |
 | 首版模块（`Q-S2` Nightly 部分） | **按推荐 MVP** | 线路健康卡、7d/14d、Daily Run Overview、Pass Rate Trend、Test Results（job + 文件级 TIMINGS）、Job Status Matrix、自动选 latest、Actions/日志链接、降级/空态；30d/Copy/导出后置 |
-| AI/失败分析（`Q-B2`） | **全部不做** | AI Analysis/Fix、AI Review、CI Monitor Daily Report、失败聚类/cause-fix、Failures by PR Author、Suspect PR comments、`Analyze failure report`、`failure_report.md` 采集/展示全部本期不做 |
+| AI/失败分析（`Q-B2`） | **全部不做** | AI Analysis/Fix、AI Review、CI Monitor Daily Report、失败聚类/cause-fix、Failures by PR Author、Suspect PR comments、`Analyze failure report`、其 `cross-reference failures with recommendations` 子 job、`Recommend tests from coverage`/`recommend-tests-from-coverage`、`failure_report.md` 采集/展示全部本期不做（最终评审后过滤规则落地；gate/build/config job 保留） |
 | 窗口/回填/解析深度（`Q-B3`/`Q-E13`） | **7d/14d；回填 14 天；文件级最近 7 天 + 全部失败 job** | job 级结果全量；文件级 TIMINGS 先覆盖最近 7 天与所有失败 job；job 级日志缓存、限并发、失败不写 0；不把未解析当 0 |
 | 时间/日期口径（`Q-E6`） | **UTC 存储 + Asia/Shanghai 归日/默认显示** | 时区切换后置；跨天 run 归开始日期并标注 ongoing |
 | 失败展示深度（`Q-B25`） | **状态 + 失败 job/链接 + 文件级失败 + exit code** | 不做根因/分类/AI/人工备注；`exit code 137` 仅作事实展示 |
@@ -40,3 +40,11 @@
 - **验收形式（`Q-P3`）**：默认本地运行 URL + 页面走查 + 数据核验记录；如需截图/录屏/部署地址请说明。
 - **四页集合（`Q-S1`）**：本轮未单独重问；按此前 4 页推断，Nightly 优先；其他页后置。
 - **Nightly 验收细节**：默认按 `002-nightly-ci/spec.md` 的 AC；如对某个模块/文案有特定要求，plan 前可调整。
+
+
+## 4. 最终评审批次（2026-12-24，实现修正，无范围变更）
+
+- 维持既有决策：不做 AI/失败分析；`Analyze failure report`、`cross-reference failures with recommendations`、`Recommend tests from coverage` / `recommend-tests-from-coverage` 从采集与展示中排除；gate/build/config job 保留。
+- `Q-B28` run-slot 模型新增 `slot_coverage`，暴露多槽位线路的 missed/pending 槽位（如 `npu_nightly_pr` 14 天 28 期望 / 25 met / 2 missed / 1 pending），矩阵 cell 仍只表示 run/job 结果；条件 job 在 valid-run 日缺席标 `conditional`，线路槽位 missed 时 `missing` 优先。
+- FR-NC-06 持续失败用矩阵行标记实现（`failure_count`/`trailing_fail_streak`/`persistent_failure`）；FR-NC-10 日志状态区分 `log_available`（已取原始日志）与 `log_parsed`（解析出结构化发现）；单 job 解析异常隔离为 `LOG_PARSE_FAILED`；job 列表获取失败时每日计数显示 `—`；发布文件 0644；打包/`pythonpath` 修复。
+- 无新增页面/功能范围；完整 14 天全量日志回填与生产部署/定时/专用 token 仍后置。

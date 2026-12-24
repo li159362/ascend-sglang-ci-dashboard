@@ -10,7 +10,7 @@
 
 **Spec:** [docs/specs/002-nightly-ci/spec.md](../specs/002-nightly-ci/spec.md) · Decisions: [05-decisions.md](../design/05-decisions.md) · Contract: [02-data-contracts.md](../design/02-data-contracts.md) · Design: [01-architecture.md](../design/01-architecture.md)
 
-> **实施状态（2026-12-24）：** Tasks 1–14 已实现并评审通过（提交 `e1ce100..5666ad2`；进度见 SDD ledger）；Task 15 真机冒烟、文档与验收证据已完成（真机发现并修复 3 个缺陷：`8619881`、`a1b6222`、`a9373f0`；证据见 [docs/design/04-review-log.md](../design/04-review-log.md) §3 与 `.superpowers/sdd/2026-12-24-nightly-ci/task-15-report.md`）。下方复选框保留为原计划步骤记录，Task 15 已勾选；完整 14 天**全量日志**回填与生产部署后置（见 review log §3.7）。
+> **实施状态（2026-12-24）：** Tasks 1–14 已实现并评审通过（提交 `e1ce100..5666ad2`；进度见 SDD ledger）；Task 15 真机冒烟、文档与验收证据已完成（真机发现并修复 3 个缺陷：`8619881`、`a1b6222`、`a9373f0`）；随后完成最终全分支评审批次修复（`fb055e5` + 文档提交：slot coverage、排除分析/推荐 job、持续失败标记、`log_available`/`log_parsed`、解析隔离、job 计数未知态、0644、打包/`pythonpath`；更正后的真实数字见 [docs/design/04-review-log.md](../design/04-review-log.md) §3.9 与 `.superpowers/sdd/2026-12-24-nightly-ci/final-fix-report.md`）。下方复选框保留为原计划步骤记录，Task 15 已勾选；完整 14 天**全量日志**回填与生产部署后置（见 review log §3.7/§3.9）。
 
 ## Global Constraints
 
@@ -20,7 +20,7 @@
 - UTC storage; `Asia/Shanghai` date grouping and default display; all run/job timestamps ISO 8601 with UTC.
 - Nightly lines: `npu_nightly` (nightly-test-npu), `npu_nightly_pr` (nightly-pr-test-npu), `npu_image` (release-docker-npu-nightly, `image_build`), `nv_pr` (pr-test), `nv_nightly` (nightly-test-nvidia), `nv_weekly` (weekly-test-nvidia).
 - Only `event=schedule` counts for health/trend/latest; `pull_request` and `workflow_dispatch` excluded; `latest` = latest scheduled valid run.
-- Run-slot model: expected slots from cron + tz; grace default 240 min; multi-run/day per-run pass-rate + daily aggregate; conditional jobs never `missing`; cross-day run = running, daily attributed to start date.
+- Run-slot model: expected slots from cron + tz; grace default 240 min; multi-run/day per-run pass-rate + daily aggregate; `slot_coverage` surfaces expected/met/missed/pending slots (a multi-slot line can be missed on a day that has a run) without overwriting matrix run outcomes; conditional jobs are `conditional` when absent on a valid-run day, while a missed line slot still shows `missing`; cross-day run = running, daily attributed to start date.
 - `image_build` line: build/merge jobs only; no tests; not part of test pass-rate/trend; independent line.
 - Windows 7/14; backfill 14 days; file-level TIMINGS covers recent 7 days + all failed jobs; job-level logs cached (no large logs in git), concurrency ≤3, timeouts/retries, partial failures become warnings.
 - English UI; static snapshot / Updated / empty / error / degraded / 404 / local assets; Copy/CSV/GitHub Status/timezone switch/30d deferred.
@@ -35,6 +35,7 @@
 3. **Conditional/multi-node jobs**: odd/even-day, dataset rotation, `job_filter` jobs must not become `missing`; multi-node case names and partition jobs must aggregate without duplicate counts. Tests: Task 5 (normalize), Task 10 (matrix).
 4. **Log heterogeneity**: missing/truncated logs, Test Summary vs TIMINGS mismatch, `exit code 137`, malformed TIMINGS lines, build/gate jobs with no logs — all must degrade to `null`/warning, never 0 or fabricated pass. Tests: Task 6 (logparse), Task 7 (selection/cache), Task 12 (service).
 5. **Build line and NV lines**: `release-docker-npu-nightly` PR-path runs are excluded; build/merge failures count for the build line only; NV lines with unseen job/log shapes must not break the page. Tests: Task 4/5 (source/normalize), Task 9/10 (summary/matrix), Task 12 (service), Task 14 (real smoke).
+6. **Review-fix invariants**: excluded failure-analysis/recommendation jobs never enter any output; real missed slots surface via `slot_coverage` (card/daily/matrix top-level) without overwriting matrix cells; persistent-failure rows are computed from fail cells; `log_available` and `log_parsed` are distinct; one pathological log cannot abort collection; a failed job-list fetch renders `—` job counts, never 0. Tests: Tasks 5/6/9/10/11/12/13/14 + final-fix unit/contract/JS/e2e tests.
 
 ---
 
@@ -322,12 +323,12 @@
 - [x] **Step 3:** Full 14-day backfill `python3 -m collector.cli collect nightly-ci --site site --data data` (cache reuses logs); verify 7/14 window counts and `jobs_detail_coverage`; record elapsed time/log warnings.
 - [x] **Step 4:** NV real sample: verify NV three lines collect and render; if job/log shape differs, record unknown states (no crash) and add fixture/notes; do not fake NV results.
 - [x] **Step 5:** `python3 -m pytest -q` and `node --test tests/js/nightly-render.test.mjs` all pass; update README with exact commands and `HANDOFF.md` with status; commit `docs: add Nightly CI runbook and acceptance evidence`.
-- [x] **Step 6:** Acceptance checklist: all AC in `002-nightly-ci/spec.md` checked; no AI content; no 0-for-missing; build line separated; evidence attached to final report.
+- [x] **Step 6:** Acceptance checklist: all AC in `002-nightly-ci/spec.md` checked; no AI content (re-verified on `npu_nightly_pr` and all `site/api` after excluding analysis/recommendation jobs); no 0-for-missing; build line separated; evidence attached to final report and corrected in review log §3.9.
 
 ---
 
 ## Self-Review Notes
 
-- Spec coverage: FR-NC-01..17 mapped to Tasks 8–14; AC-NC-01..14 covered by unit/contract/e2e/real smoke; build line covered Tasks 2/4/5/9/10/12/14; AI exclusion enforced by scope + tests.
+- Spec coverage: FR-NC-01..17 mapped to Tasks 8–14; AC-NC-01..14 covered by unit/contract/e2e/real smoke; build line covered Tasks 2/4/5/9/10/12/14; AI exclusion enforced by scope + tests, and tightened in the final review-fix wave (`normalize.is_excluded_job` filtering + real `site/api`/page verification).
 - Type consistency: `RunMeta`/`JobMeta`/`NormalizedJob` names and fields fixed in Tasks 4/5; `Slot`/`slot_state` in Task 8; aggregate/matrix/export signatures match.
 - Review Focus items each have assigned tests as listed above.

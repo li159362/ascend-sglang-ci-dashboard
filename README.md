@@ -23,21 +23,36 @@ this release. The upstream `Ascend/sglang` fork is out of scope.
 
 - `event=schedule` only: `pull_request` and `workflow_dispatch` runs never affect health, pass rates, the
   trend, `latest`, or the matrix.
-- Line health cards (latest scheduled valid run, pass rate with numerator/denominator, streak, running),
-  7d/14d windows, Daily Run Overview (Asia/Shanghai), Pass Rate Trend (test lines only), Test Results
+- Line health cards (latest scheduled valid run, pass rate with numerator/denominator, streak, running)
+  **plus expected-slot coverage** (`slot_coverage`: expected/met/missed/pending and the local times of
+  missed slots; a line with missed slots is at least `warn`, and a line with no valid run but missed slots
+  is `missed`, not `Unknown`), 7d/14d windows, Daily Run Overview (Asia/Shanghai; per-day missed slots, and
+  `Jobs: —` when the job list was not fetched), Pass Rate Trend (test lines only), Test Results
   (auto-selected latest valid run, job table, file-level TIMINGS, failed files + exit codes, Actions links),
-  Job Status Matrix (pass/fail/skip/missing/not_scheduled/conditional/running), and an explanation section.
+  Job Status Matrix (pass/fail/skip/missing/not_scheduled/conditional/running, plus a
+  `Persistent failure (N fails)` row badge when a row has 3+ failed days or 2+ consecutive latest failures),
+  and an explanation section.
 - `npu_image` is an independent **image build line**: build/merge jobs only, no test counts, excluded from
   test pass rates and the trend, visually tagged `Image build`.
+- **Excluded failure-analysis/recommendation jobs**: `Analyze failure report`, its
+  `cross-reference failures with recommendations` child, and `Recommend tests from coverage` /
+  `recommend-tests-from-coverage` are filtered out after normalization. They never appear in run detail,
+  daily job/test counts, `jobs_total`, log selection, or the matrix. Gate/build/config jobs
+  (`check-all-jobs`, `pr-gate`, `build`, `merge`, `check-changes`, `set-image-config`) remain.
 - Log parsing: `Test Summary`, `TIMINGS` JSONL, `FAILED`/`TIMEOUT` lines, `exit code N` (shown as fact only).
+  A job whose log was never fetched is `log_available: false` (`log unavailable`); a fetched log with no
+  `Test Summary`/`TIMINGS` markers is `log_available: true`, `log_parsed: false` and renders
+  `log fetched; no Test Summary/TIMINGS` (never `0`). A parser exception on one job is isolated as a
+  `LOG_PARSE_FAILED` warning; other jobs/lines continue.
 - Degraded/static-snapshot states, warnings, empty/error states, local assets, 404 page.
-- Job logs are cached locally under `data/`; cache hits are reused on every run.
+- Job logs are cached locally under `data/` (files chmod `0644`); cache hits are reused on every run.
 
 ### Out of scope
 
 - **No AI or failure analysis**: no AI Analysis/Fix/Review, CI Monitor Daily Report, failure clustering,
   cause-fix, Suspect PR comments, `Analyze failure report`, `failure_report.md`, or PR-author failure
-  rankings. Failure information is limited to job status, links, failed files, and exit codes.
+  rankings. Failure-analysis and test-recommendation jobs are filtered out of collection and rendering.
+  Failure information is limited to job status, links, failed files, and exit codes.
 - Other pages (Coverage, Day-0, NPU PRs, Benchmarks, Runner Health, Docker Images, PR Test page) and
   excluded workflows (`full-test-npu`, `pr-test-npu`, `coverage-collection-npu`, `release-docker-npu`,
   `ci-failure-monitor-*`).
@@ -64,6 +79,12 @@ python -m pip install -e ".[dev]"
 
 Dependencies: `requests`, `PyYAML`, `croniter`, `Jinja2`; dev: `pytest`. Commands below use `python` from
 the activated venv (on machines where only `python3` exists, use `python3`).
+
+`pyproject.toml` declares a setuptools build backend and packages only `collector*` (so a clean checkout no
+longer fails with setuptools' flat-layout multiple-package error), and `pythonpath = ["."]` lets bare
+`pytest` run from the repo root. The install command above was verified in a fresh repo copy and fresh
+venv with the full `pip install -e ".[dev]"`; `import collector` then works from outside the source tree,
+and both `pytest -q` and `python -m pytest -q` pass there. `*.egg-info/` is gitignored.
 
 ## Token
 
@@ -116,17 +137,21 @@ python -m collector.cli collect nightly-ci --site site --data data --days 2 --ma
 ```
 
 Because the cap is per line and newest-run-first, re-running with the same options reuses the cached
-logs (the second 2-day smoke fetched 0 logs and read 24 from cache) and the selection is stable. A
-bounded snapshot is intentionally marked degraded with `LOG_FETCH_CAPPED` warnings so it is not mistaken
-for a full backfill.
+logs and the selection is stable: the final 14-day cache rerun (`--days 14 --max-log-jobs 6`) fetched
+0 logs and read 30 from cache in 293.1 s (run/job listing dominates). A bounded snapshot is
+intentionally marked degraded with `LOG_FETCH_CAPPED` warnings so it is not mistaken for a full
+backfill.
 
 ### What the collector writes
 
-- `site/api/nightly-ci/status-days-7.json`, `status-days-14.json` — window health, daily, trend/matrix
-  inputs, `jobs_detail_coverage`, warnings, effective `config`.
+- `site/api/nightly-ci/status-days-7.json`, `status-days-14.json` — window health (with per-line
+  `slot_coverage`), daily (with per-day `slot_coverage`), matrix (with persistent-failure row fields and
+  top-level `slot_coverage`), `jobs_detail_coverage`, warnings, effective `config`.
 - `site/api/nightly-ci/runs/<run_id>.json` — per-run job details (tests, TIMINGS, failed files, parse
-  warnings, links).
-- `data/cache/nightly-ci/logs/<job_id>.log` — raw job logs (cache only; never committed).
+  warnings, `log_available`/`log_parsed`, links); excluded failure-analysis/recommendation jobs are absent.
+- `data/cache/nightly-ci/logs/<job_id>.log` — raw job logs (cache only; never committed; chmod `0644`).
+- Published JSON files are written atomically and chmodded to `0644` before the replace, so a static server
+  running as another user can read them.
 
 Notes from real runs:
 
@@ -135,9 +160,16 @@ Notes from real runs:
 - Transient network failures (TLS/connection resets, timeouts, truncated bodies) are retried with
   exponential backoff (3 retries by default); a failure after retries becomes a per-line or per-job warning
   and never stops the other lines. HTTP 404/permission 403 fail immediately.
-- A failed log fetch leaves the job conclusion and Actions link intact and its test fields `null` (never `0`).
+- A failed log fetch leaves the job conclusion and Actions link intact, `log_available: false`, and its
+  test fields `null` (never `0`).
 - Logs with no Test Summary, TIMINGS, failed files, or parse warnings for `test`/`perf`/`accuracy` jobs are
-  reported as `LOG_UNPARSED` and counted in `unparsed_logs`.
+  reported as `LOG_UNPARSED` and counted in `unparsed_logs`; their raw log was fetched, so they publish
+  `log_available: true`, `log_parsed: false` and the page shows `log fetched; no Test Summary/TIMINGS`.
+- A parser exception on one job is isolated: it becomes a `LOG_PARSE_FAILED` warning (`source`
+  `<line_id>/run/<run_id>`), sets `degraded=true`, keeps that job's test fields `null`, and lets the other
+  jobs/lines continue.
+- Excluded failure-analysis/recommendation jobs are filtered before log selection: 50 such jobs were
+  removed from the real 14-day snapshot (5,301 → 5,251 jobs), and none appear in any `site/api` JSON.
 
 ## Build and preview
 
@@ -167,7 +199,8 @@ node --test tests/js/nightly-render.test.mjs   # dev-only; optional
   `npm run test:js`) and exists so ESM imports resolve on UNC/Windows workspaces. The site has no Node
   runtime dependency.
 
-As of 2026-12-24: `635 passed` (pytest) and `17 passed` (Node). Counts grow with new tests.
+As of 2026-12-24 (final review fix wave): `675 passed, 2 skipped` (pytest; the two skips are POSIX-only
+file-mode checks on Windows) and `21 passed` (Node). Counts grow with new tests.
 
 ## Repository layout
 
@@ -190,49 +223,88 @@ site/                 generated static site + API JSON (gitignored)
 - **Validity**: a test run needs at least one terminal test-like job with a conclusion/test result (pure
   gate/config/skipped runs are not valid); an image build run needs a terminal build/merge job.
 - **Run-slot schedule**: expected slots come from each line's cron + timezone; grace is 4 hours by default.
-  `missed` = expected slot passed its grace with no valid run. Conditional jobs never become `missing`.
+  Every line card and daily cell reports `slot_coverage` (`expected`/`met`/`missed`/`pending`, plus missed
+  and pending slot times). `missed` = expected slot passed its grace with no valid run; future/pending
+  slots count in `expected`. Multi-slot lines can have a missed slot on a day that also has a run: matrix
+  cells stay run/job outcomes, while the missed slot is surfaced on the card, the daily cell, and the
+  matrix's top-level `slot_coverage`. Conditional jobs are marked `conditional` when absent on a
+  valid-run day; a missed line slot still shows `missing` (line/date precedence).
+- **Slot coverage (real 14-day snapshot)**: `npu_nightly` 14 expected / 14 met; `npu_nightly_pr` 28
+  expected / 25 met / 2 missed (local 2026-12-11 04:00 and 2026-12-12 04:00) / 1 pending; `npu_image`
+  14/13/0/1; `nv_pr` 28/27/0/1; `nv_nightly` 7/7/0/0; `nv_weekly` 2/2/0/0.
 - **Dates**: stored in UTC; grouped and displayed in `Asia/Shanghai`; a cross-midnight run belongs to its
   start date.
 - **Pass rate**: completed valid scheduled runs only, `passed / (passed + failed)`; in-progress and
   cancelled runs are excluded from the denominator. The build line's rate is build/merge run success and
   never enters test pass rates or the trend.
-- **Missing data**: unknown values are `null`/`—`, never `0`. Build-line cells have no test counts.
+- **Persistent failures**: a matrix row is tagged `Persistent failure (N fails)` and highlighted when it
+  has at least 3 failed days in the window or at least 2 consecutive failed cells ending at the newest
+  date. Real 14-day matrix: 31 persistent rows (7-day: 17).
+- **Excluded jobs**: failure-analysis/recommendation jobs are filtered out after normalization and never
+  enter run detail, daily counts, `jobs_total`, logs, or the matrix; gate/build/config rows remain.
+- **Missing data**: unknown values are `null`/`—`, never `0`. Build-line cells have no test counts. When a
+  run exists but its job-list fetch failed (`jobs_total: 0`), the daily table shows `Jobs: —` (never
+  `0 passed/0 failed/0 skipped`) and keeps the `JOB_FETCH_FAILED` warning.
 - **Logs**: `Test Summary` gives tests passed/total; `TIMINGS` gives file-level results; failed files keep
   `exit_code`/`timeout_seconds` as facts. A Test Summary/TIMINGS count mismatch keeps both and records a
-  parse warning. `Begin (i/n)` is never used as a total.
+  parse warning. `Begin (i/n)` is never used as a total. `log_available` means the raw log was fetched or
+  cached; `log_parsed` means at least one structured finding was parsed. Fetched-but-unparsed logs publish
+  `true/false` and render `log fetched; no Test Summary/TIMINGS`; never-fetched jobs publish `false/false`
+  and render `log unavailable`. In the real snapshot the three unparsed NV logs (`simulator-test-gpu`,
+  `simulator-test-cpu`, `nightly-test-diffusion`) are `log_available: true`, `log_parsed: false`.
 
 ## Known limitations and deferred work
 
-- **Full 14-day log backfill is deferred.** Acceptance used bounded runs (`--days 2` and `--days 14` with
-  `--max-log-jobs 6` each). A full default `--days 14` run fetches every eligible log (recent 7 days + all
+- **Full 14-day log backfill is deferred.** Acceptance uses bounded runs (`--days 2` and `--days 14` with
+  `--max-log-jobs 6`). A full default `--days 14` run fetches every eligible log (recent 7 days + all
   failed jobs) and can take hours; run it incrementally or with a larger cap when the network allows. The
-  bounded 14-day snapshot published during acceptance has complete run/job status data for 88 runs but only
-  6 freshly fetched (plus 24 cached) logs; capped lines are flagged degraded.
+  final bounded 14-day snapshot (cache rerun) has complete run/job status for 88 runs and 5,251 jobs
+  (after excluding 50 analysis/recommendation jobs), 30 cached logs (0 new on the rerun), 27 parsed jobs,
+  3 unparsed NV logs, and 3,071 test-like jobs with unknown counts; capped lines are flagged degraded.
 - **NV log shapes**: most NVIDIA logs parse, but `simulator-test-gpu`, `simulator-test-cpu`, and
   `nightly-test-diffusion` logs contain no `Test Summary`/`TIMINGS` markers, so their tests stay unknown
-  (`LOG_UNPARSED`; job conclusions kept). No parser guessing or fake zeros.
+  (`LOG_UNPARSED`; job conclusions kept; `log_available: true`, `log_parsed: false`; page shows
+  `log fetched; no Test Summary/TIMINGS`). No parser guessing or fake zeros.
 - **Test Summary/TIMINGS mismatch** appears in real NPU PR job logs (for example 6/6 vs 8/8). Both are kept
-  and shown as a parse warning; the page does not silently pick one.
-- **Lines with no observed runs** show an `Unknown` card and no matrix rows (`LineSummary` has no
-  schedule-state field; a line that never ran in the backfill window cannot be called `missed` or
-  `not_scheduled`). In the bounded 2-day smoke `nv_weekly` hit this; the 14-day snapshot observes it.
-- **Pending slots in the matrix** (for example today's `npu_image` 22:00 slot before it is due) render as
-  `not_scheduled`; the matrix has no `pending` state.
+  and shown as a parse warning; the page does not silently pick one. The latest `npu_nightly_pr` run has 4
+  such warnings (6/6 vs 8/8, 3/3 vs 15/15, 4/4 vs 17/17, 5/5 vs 7/7).
+- **Lines with no observed runs**: line cards and daily cells now use `slot_coverage`, so a line with
+  missed slots shows `Missed` and a line whose expected slots are only pending shows `Not scheduled`
+  (never `Unknown` when schedule evidence exists). The matrix still creates rows only from observed jobs,
+  so a line that never ran has no matrix rows. `Unknown` remains only when no schedule evidence exists
+  (for example a partial/legacy snapshot without `slot_coverage` or matrix rows).
+- **Pending slots**: matrix cells for a not-yet-due slot still render `not_scheduled` (the matrix has no
+  `pending` cell state); the line card shows `N slot(s) pending` and the matrix's top-level
+  `slot_coverage` counts pending slots. Real 14-day examples: today's `npu_image` 22:00 and `nv_pr` 19:00
+  slots, and `npu_nightly_pr` 16:00, were pending at collection time.
+- **Missed slots vs matrix `missing` cells**: the real 14-day matrix has 0 `missing` cells because the two
+  missed `npu_nightly_pr` slots (2026-12-11 04:00 and 2026-12-12 04:00 Asia/Shanghai) fell on dates where
+  the other slot's run existed. Matrix cells express run/job results; the missed slots are reported by
+  `slot_coverage` (card `Missed slots: 2`, daily `Missed slots: 1` on 12-11/12-12). This corrected an
+  earlier acceptance claim that all slots were met.
+- **Job-list fetch failure rendering**: real collection had 0 job-list fetch failures; the `Jobs: —` state
+  for `run_count > 0 && jobs_total == 0` and the `JOB_FETCH_FAILED` warning are covered by JS/unit tests.
 - **Deferred UI/scope**: run-number/date search and status filter (`FR-NC-12` Should), clickable trend
   tooltip links (tooltips show values and run counts), 30d, Copy/CSV, timezone switch, GitHub Status,
   localStorage; `base_path` is builder-tested but was browser-smoked only at the root path; the site is
   local preview only (no deployment/scheduling/CI workflow yet).
-- **Browser evidence is local**: the CDP smoke scripts and screenshots live under `.superpowers/` (gitignored).
-  Committed coverage is pytest + JS tests + the loopback e2e test.
+- **Browser evidence is local**: the CDP smoke scripts, check output, and screenshot live under
+  `.superpowers/` (gitignored). The final review fix smoke passed 23/23 checks on the real snapshot
+  (`npu_nightly_pr`, missed-slot cards/daily, excluded jobs, persistent failures, unparsed NV log hints,
+  no console errors). Committed coverage is pytest + JS tests + the loopback e2e test.
 - Logs are fetched on demand from GitHub, which retains Actions logs for a limited period; very old runs
   cannot be backfilled.
 
 ## Acceptance evidence
 
 - `docs/design/04-review-log.md` §3 — real-data smoke commands, counts, warnings, cache reuse, browser
-  checks, AC mapping, and deferred items (2026-12-24).
-- `HANDOFF.md` — current project state, how to run, and next steps.
-- Full Task 15 report and smoke artifacts: `.superpowers/sdd/2026-12-24-nightly-ci/` (local, gitignored).
+  checks, AC mapping, and deferred items; §3.9 corrects the final whole-branch review findings and records
+  the post-fix real rerun numbers (2026-12-24).
+- `HANDOFF.md` — current project state, how to run, and next steps (updated with the review fix wave).
+- Full Task 15 report and final review-fix report/artifacts:
+  `.superpowers/sdd/2026-12-24-nightly-ci/` (local, gitignored): `task-15-report.md`,
+  `final-fix-report.md`, `final-fix-collect-stdout.json`, `final-fix-real-analysis.txt`,
+  `final-fix-smoke.txt`, `final-fix-npu-nightly-pr-14d.png`.
 
 ## Documentation map
 
