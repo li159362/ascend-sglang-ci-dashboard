@@ -351,6 +351,7 @@ def test_collect_nightly_exports_7_and_14_day_status_and_run_detail_files(
         "completed": 2,
         "failed_fetches": 0,
         "missing_logs": 0,
+        "unparsed_logs": 0,
         "logs_fetched": 4,
         "logs_cached": 0,
         "jobs_total": 11,
@@ -811,6 +812,7 @@ def test_collect_nightly_reuses_cached_logs_on_second_call(
         "completed": 2,
         "failed_fetches": 0,
         "missing_logs": 0,
+        "unparsed_logs": 0,
         "logs_fetched": 0,
         "logs_cached": 4,
         "jobs_total": 11,
@@ -871,6 +873,7 @@ def test_log_fetch_failure_records_warning_and_keeps_job_conclusion_and_link(
         "completed": 2,
         "failed_fetches": 0,
         "missing_logs": 1,
+        "unparsed_logs": 0,
         "logs_fetched": 3,
         "logs_cached": 0,
         "jobs_total": 11,
@@ -913,6 +916,294 @@ def test_log_fetch_failure_records_warning_and_keeps_job_conclusion_and_link(
     assert cell_for(nightly_row, "2026-12-23")["state"] == "fail"
     assert cell_for(nightly_row, "2026-12-23")["tests_passed"] is None
     assert cell_for(nightly_row, "2026-12-23")["tests_total"] is None
+
+
+@pytest.mark.parametrize(
+    "bad_log",
+    [
+        "",
+        "2026-12-22T16:10:00Z runner started\nno structured markers in this log\n",
+    ],
+    ids=["empty", "unparseable"],
+)
+def test_empty_or_unparseable_test_log_warns_and_keeps_job_conclusion_and_link(
+    config: NightlyConfig, tmp_path: Path, bad_log: str
+) -> None:
+    client = make_client(
+        logs={
+            NPU_FAILED_JOB_ID: bad_log,
+            NPU_SUCCESS_JOB_ID: SUCCESS_LOG,
+            NPU_MULTI_NODE_JOB_ID: FAILED_LOG,
+            NPU_ACCURACY_EVEN_JOB_ID: SUCCESS_LOG,
+        }
+    )
+
+    summary, site, data = run_collect(client, config, tmp_path)
+
+    expected_warning = {
+        "code": "LOG_UNPARSED",
+        "message": (
+            "Log for job 14000000002 "
+            "(nightly-test-1-npu-a3 / nightly-test-1-npu-a3 (0)) "
+            "produced no Test Summary, TIMINGS, failed files, or parse warnings"
+        ),
+        "source": f"npu_nightly/run/{NPU_RUN_ID}",
+        "at": NOW_ISO,
+    }
+    assert summary.warnings == [expected_warning]
+    assert summary.degraded is True
+    assert summary.log_errors == 0
+    assert summary.logs_fetched == 4
+    assert summary.logs_cached == 0
+    assert summary.runs == 2
+    assert summary.jobs == 11
+
+    status = status_for(site, 7)
+    assert status["degraded"] is True
+    assert status["warnings"] == [expected_warning]
+    assert status["jobs_detail_coverage"] == {
+        "with_jobs": 2,
+        "completed": 2,
+        "failed_fetches": 0,
+        "missing_logs": 0,
+        "unparsed_logs": 1,
+        "logs_fetched": 4,
+        "logs_cached": 0,
+        "jobs_total": 11,
+    }
+    jobs = jobs_by_id(run_detail_for(site, NPU_RUN_ID))
+    failed = jobs[NPU_FAILED_JOB_ID]
+    assert failed["conclusion"] == "failure"
+    assert failed["html_url"] == (
+        "https://github.com/sgl-project/sglang/actions/runs/"
+        f"{NPU_RUN_ID}/job/{NPU_FAILED_JOB_ID}"
+    )
+    assert failed["tests_passed"] is None
+    assert failed["tests_total"] is None
+    assert failed["tests_summary"] is None
+    assert failed["tests"] == []
+    assert failed["failed_files"] == []
+    assert failed["parse_warnings"] == []
+    assert failed["log_available"] is False
+    # Other test jobs are still parsed; the unparsed job is unknown, never 0.
+    assert jobs[NPU_SUCCESS_JOB_ID]["tests_passed"] == 30
+    daily = daily_for(status, "2026-12-23")["workflows"]["npu_nightly"]
+    assert daily["tests_known_jobs"] == 3
+    assert daily["tests_unknown_jobs"] == 2
+    assert daily["tests_passed"] == 69
+    assert daily["tests_total"] == 70
+
+    # The same unparsed log is reused from cache and warns again on the next run.
+    second = collect_nightly(client, config, site, data, NOW)
+    assert second.warnings == [expected_warning]
+    assert second.degraded is True
+    assert second.log_errors == 0
+    assert second.logs_fetched == 0
+    assert second.logs_cached == 4
+    status2 = status_for(site, 7)
+    assert status2["jobs_detail_coverage"] == {
+        "with_jobs": 2,
+        "completed": 2,
+        "failed_fetches": 0,
+        "missing_logs": 0,
+        "unparsed_logs": 1,
+        "logs_fetched": 0,
+        "logs_cached": 4,
+        "jobs_total": 11,
+    }
+
+
+def test_multi_node_empty_log_is_exempt_from_unparsed_warning(
+    config: NightlyConfig, tmp_path: Path
+) -> None:
+    client = make_client(
+        logs={
+            NPU_FAILED_JOB_ID: FAILED_LOG,
+            NPU_SUCCESS_JOB_ID: SUCCESS_LOG,
+            NPU_MULTI_NODE_JOB_ID: "",
+            NPU_ACCURACY_EVEN_JOB_ID: SUCCESS_LOG,
+        }
+    )
+
+    summary, site, _ = run_collect(client, config, tmp_path)
+
+    assert summary.warnings == []
+    assert summary.degraded is False
+    assert summary.log_errors == 0
+    assert summary.logs_fetched == 4
+    status = status_for(site, 7)
+    assert status["degraded"] is False
+    assert status["warnings"] == []
+    assert status["jobs_detail_coverage"] == {
+        "with_jobs": 2,
+        "completed": 2,
+        "failed_fetches": 0,
+        "missing_logs": 0,
+        "unparsed_logs": 0,
+        "logs_fetched": 4,
+        "logs_cached": 0,
+        "jobs_total": 11,
+    }
+    jobs = jobs_by_id(run_detail_for(site, NPU_RUN_ID))
+    multi_node = jobs[NPU_MULTI_NODE_JOB_ID]
+    assert multi_node["kind"] == "multi-node"
+    assert multi_node["conclusion"] == "failure"
+    assert multi_node["html_url"] == (
+        "https://github.com/sgl-project/sglang/actions/runs/"
+        f"{NPU_RUN_ID}/job/{NPU_MULTI_NODE_JOB_ID}"
+    )
+    assert multi_node["tests_passed"] is None
+    assert multi_node["tests_total"] is None
+    assert multi_node["tests"] == []
+    assert multi_node["failed_files"] == []
+    assert multi_node["parse_warnings"] == []
+    assert multi_node["log_available"] is False
+    # Known test totals exclude the empty multi-node log instead of zero-filling.
+    daily = daily_for(status, "2026-12-23")["workflows"]["npu_nightly"]
+    assert daily["tests_known_jobs"] == 3
+    assert daily["tests_unknown_jobs"] == 2
+    assert daily["tests_passed"] == 69
+    assert daily["tests_total"] == 70
+    row = matrix_row(
+        status, "npu_nightly", "multi-node-poc", "deepseek_v4_flash_w8a8"
+    )
+    cell = cell_for(row, "2026-12-23")
+    assert cell["state"] == "fail"
+    assert cell["job_ids"] == [NPU_MULTI_NODE_JOB_ID]
+    assert cell["tests_passed"] is None
+    assert cell["tests_total"] is None
+
+
+def test_unparsed_log_warning_covers_test_perf_and_accuracy_but_not_multi_node(
+    config: NightlyConfig, tmp_path: Path
+) -> None:
+    run_id = 7001
+    job_ids = [16000000001, 16000000002, 16000000003, 16000000004]
+    names = [
+        "nightly-test-1-npu-a3 / nightly-test-1-npu-a3 (0)",
+        "nightly-perf-test-2-npu-a3 / nightly-perf-test-2-npu-a3 (0)",
+        "nightly-acc-test-1-npu-a3 / nightly-acc-test-1-npu-a3 (0)",
+        (
+            "multi-node-poc (deepseek_v4_flash_w8a8, 1, 1, 1, "
+            "test/registered/npu/test_v4_flash.py / case)"
+        ),
+    ]
+    jobs: list[dict[str, Any]] = []
+    for index, (job_id, name) in enumerate(zip(job_ids, names)):
+        jobs.append(
+            {
+                "id": job_id,
+                "run_id": run_id,
+                "run_attempt": 1,
+                "name": name,
+                "status": "completed",
+                "conclusion": "success",
+                "created_at": "2026-12-23T16:00:05Z",
+                "started_at": "2026-12-23T16:00:10Z",
+                "completed_at": f"2026-12-23T16:0{index + 1}:00Z",
+                "labels": ["self-hosted", "linux-aarch64-a3-2-"],
+                "runner_name": f"linux-aarch64-a3-2-runner-{index + 1:02d}",
+                "html_url": (
+                    "https://github.com/sgl-project/sglang/actions/runs/"
+                    f"{run_id}/job/{job_id}"
+                ),
+            }
+        )
+    client = make_client(
+        runs_by_workflow={
+            "nightly-test-npu.yml": [
+                scheduled_run_record(run_id, "2026-12-23T16:00:00Z")
+            ]
+        },
+        jobs_by_run={run_id: jobs},
+        logs={job_id: "" for job_id in job_ids},
+    )
+
+    summary, site, _ = run_collect(client, config, tmp_path)
+
+    expected_ids = job_ids[:3]
+    assert len(summary.warnings) == 3
+    assert [warning["code"] for warning in summary.warnings] == ["LOG_UNPARSED"] * 3
+    assert [warning["source"] for warning in summary.warnings] == [
+        f"npu_nightly/run/{run_id}"
+    ] * 3
+    assert [warning["at"] for warning in summary.warnings] == [NOW_ISO] * 3
+    for job_id, name, warning in zip(expected_ids, names[:3], summary.warnings):
+        assert f"job {job_id}" in warning["message"]
+        assert name in warning["message"]
+    assert all(str(job_ids[3]) not in warning["message"] for warning in summary.warnings)
+    assert summary.degraded is True
+    assert summary.jobs == 4
+
+    status = status_for(site, 7)
+    assert status["degraded"] is True
+    assert status["jobs_detail_coverage"] == {
+        "with_jobs": 1,
+        "completed": 1,
+        "failed_fetches": 0,
+        "missing_logs": 0,
+        "unparsed_logs": 3,
+        "logs_fetched": 4,
+        "logs_cached": 0,
+        "jobs_total": 4,
+    }
+    jobs_detail = jobs_by_id(run_detail_for(site, run_id))
+    assert list(jobs_detail) == job_ids
+    assert [jobs_detail[job_id]["kind"] for job_id in job_ids] == [
+        "test",
+        "perf",
+        "accuracy",
+        "multi-node",
+    ]
+    for job_id in job_ids:
+        detail_job = jobs_detail[job_id]
+        assert detail_job["conclusion"] == "success"
+        assert detail_job["html_url"] == (
+            "https://github.com/sgl-project/sglang/actions/runs/"
+            f"{run_id}/job/{job_id}"
+        )
+        assert detail_job["tests_passed"] is None
+        assert detail_job["tests_total"] is None
+        assert detail_job["tests"] == []
+        assert detail_job["failed_files"] == []
+        assert detail_job["parse_warnings"] == []
+        assert detail_job["log_available"] is False
+
+
+def test_log_with_parse_warnings_only_is_not_treated_as_unparsed(
+    config: NightlyConfig, tmp_path: Path
+) -> None:
+    malformed_timings = (
+        "========== TIMINGS BEGIN ==========\n"
+        "not json\n"
+        "========== TIMINGS END ==========\n"
+    )
+    client = make_client(
+        logs={
+            NPU_FAILED_JOB_ID: malformed_timings,
+            NPU_SUCCESS_JOB_ID: SUCCESS_LOG,
+            NPU_MULTI_NODE_JOB_ID: FAILED_LOG,
+            NPU_ACCURACY_EVEN_JOB_ID: SUCCESS_LOG,
+        }
+    )
+
+    summary, site, _ = run_collect(client, config, tmp_path)
+
+    assert summary.warnings == []
+    assert summary.degraded is False
+    status = status_for(site, 7)
+    assert status["degraded"] is False
+    assert status["warnings"] == []
+    assert status["jobs_detail_coverage"]["unparsed_logs"] == 0
+    assert status["jobs_detail_coverage"]["missing_logs"] == 0
+    failed = jobs_by_id(run_detail_for(site, NPU_RUN_ID))[NPU_FAILED_JOB_ID]
+    assert failed["conclusion"] == "failure"
+    assert failed["parse_warnings"] == ["TIMINGS line 2: malformed JSON"]
+    assert failed["tests_passed"] is None
+    assert failed["tests_total"] is None
+    assert failed["tests"] == []
+    assert failed["failed_files"] == []
+    assert failed["log_available"] is True
 
 
 def test_line_fetch_failure_records_warning_and_continues_other_lines(
@@ -964,6 +1255,7 @@ def test_line_fetch_failure_records_warning_and_continues_other_lines(
         "completed": 1,
         "failed_fetches": 1,
         "missing_logs": 0,
+        "unparsed_logs": 0,
         "logs_fetched": 0,
         "logs_cached": 0,
         "jobs_total": 2,
@@ -1013,6 +1305,7 @@ def test_job_fetch_failure_records_warning_and_keeps_run_without_jobs(
         "completed": 2,
         "failed_fetches": 1,
         "missing_logs": 0,
+        "unparsed_logs": 0,
         "logs_fetched": 4,
         "logs_cached": 0,
         "jobs_total": 9,
@@ -1070,6 +1363,7 @@ def test_run_without_an_id_is_skipped_with_warning(
         "completed": 0,
         "failed_fetches": 0,
         "missing_logs": 0,
+        "unparsed_logs": 0,
         "logs_fetched": 0,
         "logs_cached": 0,
         "jobs_total": 0,
@@ -1121,6 +1415,7 @@ def test_unexpected_log_fetcher_failure_keeps_jobs_and_warns(
         "completed": 1,
         "failed_fetches": 0,
         "missing_logs": 1,
+        "unparsed_logs": 0,
         "logs_fetched": 0,
         "logs_cached": 0,
         "jobs_total": 9,
@@ -1215,6 +1510,7 @@ def test_overrides_control_backfill_since_and_log_workers(
     status = status_for(site, 14)
     assert run_ids_for(status, "2026-12-20") == [6001]
     assert run_ids_for(status, "2026-12-24") == [6002]
+    assert status["config"]["backfill_days"] == 14
 
     # backfill_days=2 narrows the fetch start to local 12-23 (12-22T16:00Z), so
     # only the run created on local 12-24 remains; max_workers overrides the
@@ -1235,11 +1531,27 @@ def test_overrides_control_backfill_since_and_log_workers(
     status2 = status_for(site2, 14)
     assert run_ids_for(status2, "2026-12-20") == []
     assert run_ids_for(status2, "2026-12-24") == [6002]
+    # The effective config published for both windows records the override.
+    for days in (7, 14):
+        effective = status_for(site2, days)
+        assert effective["config"] == {
+            "windows": [7, 14],
+            "backfill_days": 2,
+            "file_level_recent_days": 7,
+            "log_max_workers": 3,
+            "events": ["schedule"],
+        }
+        assert effective["days"] == days
 
     # A backfill larger than the largest window never fetches runs before the
-    # 14-day window start (local 12-11), so the 12-09 run stays excluded.
-    summary3, _, _ = run_collect(client, config, tmp_path / "wide", backfill_days=30)
+    # 14-day window start (local 12-11), so the 12-09 run stays excluded; the
+    # published effective config records the clamped 14-day backfill actually
+    # used.
+    summary3, site3, _ = run_collect(
+        client, config, tmp_path / "wide", backfill_days=30
+    )
     assert summary3.runs == 2
+    assert status_for(site3, 7)["config"]["backfill_days"] == 14
 
 
 @pytest.mark.parametrize(

@@ -22,6 +22,31 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 REPO_CONFIG = REPO_ROOT / "config" / "nightly_ci.yml"
 
 
+def read_status(site: Path, days: int) -> dict[str, Any]:
+    path = site / "api" / "nightly-ci" / f"status-days-{days}.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+class EmptyGitHubClient:
+    """Fake client returning no runs/jobs for the CLI-to-service wiring test."""
+
+    def __init__(self, token: str) -> None:
+        self.token = token
+        self.paths: list[str] = []
+
+    def get_paginated(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        per_page: int = 100,
+    ) -> list[dict[str, Any]]:
+        self.paths.append(path)
+        return []
+
+    def download_job_log(self, repo: str, job_id: int) -> str:
+        raise AssertionError("no logs should be downloaded when there are no runs")
+
+
 def make_summary(**overrides: Any) -> CollectSummary:
     values: dict[str, Any] = {
         "lines": ["npu_nightly", "npu_image"],
@@ -368,6 +393,92 @@ def test_main_invalid_now_prints_error_and_returns_1(
     assert captured.err.startswith("error:")
     assert "not-a-timestamp" in captured.err
     assert collected == []
+
+
+def test_main_days_override_is_published_in_effective_status_config(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    clients: list[EmptyGitHubClient] = []
+
+    def make_client(token: str) -> EmptyGitHubClient:
+        client = EmptyGitHubClient(token)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(cli, "resolve_token", lambda: "test-token")
+    monkeypatch.setattr(cli, "GitHubClient", make_client)
+
+    common = [
+        "collect",
+        "nightly-ci",
+        "--config",
+        str(REPO_CONFIG),
+        "--now",
+        "2026-12-24T12:00:00Z",
+    ]
+
+    # Without --days the config file's backfill_days (14) is published.
+    default_site = tmp_path / "default-site"
+    code = main(
+        common
+        + [
+            "--site",
+            str(default_site),
+            "--data",
+            str(tmp_path / "default-data"),
+        ]
+    )
+    assert code == 0
+    default_output = capsys.readouterr()
+    assert default_output.err == ""
+    default_summary = json.loads(default_output.out)
+    assert default_summary["windows"] == [7, 14]
+    assert default_summary["runs"] == 0
+    assert default_summary["degraded"] is False
+    for days in (7, 14):
+        status = read_status(default_site, days)
+        assert status["config"]["backfill_days"] == 14
+        assert status["config"]["windows"] == [7, 14]
+        assert status["days"] == days
+        assert status["generated_at"] == "2026-12-24T12:00:00Z"
+        assert status["degraded"] is False
+        assert status["warnings"] == []
+
+    # --days 2 is reflected in the published effective config of both windows.
+    site = tmp_path / "site"
+    code = main(
+        common
+        + [
+            "--site",
+            str(site),
+            "--data",
+            str(tmp_path / "data"),
+            "--days",
+            "2",
+        ]
+    )
+    assert code == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    summary = json.loads(output.out)
+    assert summary["windows"] == [7, 14]
+    assert summary["runs"] == 0
+    assert summary["degraded"] is False
+    for days in (7, 14):
+        status = read_status(site, days)
+        assert status["config"] == {
+            "windows": [7, 14],
+            "backfill_days": 2,
+            "file_level_recent_days": 7,
+            "log_max_workers": 3,
+            "events": ["schedule"],
+        }
+        assert status["days"] == days
+        assert status["generated_at"] == "2026-12-24T12:00:00Z"
+    assert [client.token for client in clients] == ["test-token", "test-token"]
+    assert all(client.paths for client in clients)
 
 
 # --- module entry point ------------------------------------------------------
