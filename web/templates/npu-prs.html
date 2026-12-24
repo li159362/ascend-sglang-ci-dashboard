@@ -9,8 +9,24 @@
   <div class="col">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
       <div>
-        <h1 class="display-6"><i class="bi bi-git"></i> NPU PR Tracker</h1>
-        <p class="text-muted mb-0">NPU-related pull requests in sgl-project/sglang — merged trend, authors and open PRs</p>
+        <h1 class="display-5 mb-1"><i class="bi bi-git"></i> NPU PR Tracker</h1>
+        <nav aria-label="breadcrumb">
+          <ol class="breadcrumb mb-1">
+            <li class="breadcrumb-item"><a href="{{ base_path }}/">Home</a></li>
+            <li class="breadcrumb-item active">NPU PR Tracker</li>
+          </ol>
+        </nav>
+        <p class="text-muted mb-0 small">NPU pull requests in <code>sgl-project/sglang</code> carrying <code>label:npu</code> — merged trend, authors and the current open snapshot. Merged dates use Asia/Shanghai.</p>
+      </div>
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <div class="btn-group btn-group-sm" role="group" aria-label="Repository" id="repo-buttons">
+          <button type="button" class="btn btn-danger" data-repo="sgl-project/sglang" aria-pressed="true">SGLang</button>
+          <button type="button" class="btn btn-outline-secondary" disabled title="Other repositories are pending business confirmation (P-04); only sgl-project/sglang is tracked in v1">Other repos <span class="badge bg-secondary bg-opacity-75 ms-1">pending</span></button>
+        </div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Quick links" id="npu-prs-links">
+          <a href="#" class="btn btn-outline-primary" id="link-upstream" target="_blank" rel="noopener" hidden><i class="bi bi-github"></i> SGLang Upstream</a>
+          <a href="#" class="btn btn-outline-danger" id="link-npu-search" target="_blank" rel="noopener" hidden><i class="bi bi-search"></i> Search NPU PRs</a>
+        </div>
       </div>
     </div>
   </div>
@@ -19,21 +35,280 @@
 <div class="alert alert-info d-flex align-items-start gap-2" role="status" id="npu-prs-pending">
   <i class="bi bi-hourglass-split mt-1"></i>
   <div>
-    <strong>NPU PR data is pending collection.</strong>
-    <p class="mb-0">NPU PR tracking is not collected yet; pending rules: repository scope, PR section classification. No PR counts are shown until the first snapshot is published.</p>
+    <strong>Pending business confirmation.</strong>
+    <ul class="mb-0 small mt-1">
+      <li><strong>Repository scope (P-04):</strong> only <code>sgl-project/sglang</code> is tracked in v1; other repositories (for example <code>sgl-kernel-npu</code>) are pending confirmation. The SGLang repository button is active; other repositories are disabled.</li>
+      <li><strong>PR section classification (NQ-13):</strong> section rules are pending business confirmation. Every PR is shown as <span class="badge rounded-pill text-bg-light border section-badge">Uncategorized</span> for now; a PR will be able to belong to multiple sections once rules land.</li>
+      <li><strong>Inclusion (NQ-10):</strong> only PRs carrying <code>label:npu</code> are counted; <code>run-ci-npu-extra</code> is not part of the inclusion rule.</li>
+    </ul>
   </div>
 </div>
 
-<div class="card" id="npu-prs-empty">
-  <div class="card-body text-center py-5">
-    <div class="display-6 text-muted mb-2"><i class="bi bi-git"></i></div>
-    <h5 class="mb-2">NPU PR data is not available yet</h5>
-    <p class="text-muted mb-3">The merged-per-day trend, author ranking and open PR lists will appear here once the NPU PR snapshot is published.</p>
-    <span class="badge bg-secondary"><i class="bi bi-hourglass-split"></i> Pending</span>
+<div id="main-loading" class="text-center py-5" role="status">
+  <div class="spinner-border text-primary" aria-hidden="true"></div>
+  <p class="mt-2 text-muted">Loading NPU PR data from the published snapshot…</p>
+</div>
+<div id="main-error" class="d-none" role="alert"></div>
+
+<div id="dashboard" class="d-none">
+  <div id="npu-prs-warnings" aria-live="polite"></div>
+  <div id="npu-prs-coverage" class="alert alert-warning d-none" role="status"></div>
+
+  <div class="row g-3 mb-3" id="summary-cards">
+    <div class="col-6 col-lg-3">
+      <div class="card h-100 pr-summary-card" id="summary-merged">
+        <div class="card-body py-2 d-flex align-items-center gap-2">
+          <div class="pr-summary-icon text-danger"><i class="bi bi-check2-circle"></i></div>
+          <div class="min-w-0">
+            <div class="pr-summary-value" id="summary-merged-value">—</div>
+            <div class="pr-summary-label">Merged <span class="text-muted d-block pr-summary-note" id="summary-merged-note">in selected window</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-3">
+      <div class="card h-100 pr-summary-card" id="summary-open">
+        <div class="card-body py-2 d-flex align-items-center gap-2">
+          <div class="pr-summary-icon text-warning"><i class="bi bi-hourglass-split"></i></div>
+          <div class="min-w-0">
+            <div class="pr-summary-value" id="summary-open-value">—</div>
+            <div class="pr-summary-label">Open now <span class="text-muted d-block pr-summary-note" id="summary-open-note">current snapshot</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-3">
+      <div class="card h-100 pr-summary-card" id="summary-contributors">
+        <div class="card-body py-2 d-flex align-items-center gap-2">
+          <div class="pr-summary-icon text-primary"><i class="bi bi-people"></i></div>
+          <div class="min-w-0">
+            <div class="pr-summary-value" id="summary-contributors-value">—</div>
+            <div class="pr-summary-label">Contributors <span class="text-muted d-block pr-summary-note" id="summary-contributors-note">authors of merged PRs in window</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-3">
+      <div class="card h-100 pr-summary-card" id="summary-avg">
+        <div class="card-body py-2 d-flex align-items-center gap-2">
+          <div class="pr-summary-icon text-secondary"><i class="bi bi-speedometer2"></i></div>
+          <div class="min-w-0">
+            <div class="pr-summary-value" id="summary-avg-value">—</div>
+            <div class="pr-summary-label">Avg / day <span class="text-muted d-block pr-summary-note" id="summary-avg-note">covered days in window</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-lg-8 d-flex flex-column gap-3">
+      <div class="card" id="section-card">
+        <div class="card-header py-2">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h6 class="mb-0"><i class="bi bi-diagram-3"></i> By Section</h6>
+            <small class="text-muted" id="section-window"></small>
+          </div>
+        </div>
+        <div class="card-body py-2">
+          <div class="section-tiles" id="section-tiles"></div>
+          <p class="text-muted small mb-0 mt-2" id="section-note">Section rules are pending business confirmation (NQ-13). Until they are configured, every PR is shown as Uncategorized; once rules land a PR may belong to several sections.</p>
+        </div>
+      </div>
+
+      <div class="card flex-grow-1" id="trend-card">
+        <div class="card-header py-2">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <h6 class="mb-0"><i class="bi bi-bar-chart"></i> <span id="trend-title">Merged per Day</span></h6>
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+              <span class="badge text-bg-light border" id="trend-criteria" title="Confirmed inclusion rule (NQ-10): label:npu only; run-ci-npu-extra is not included">label:npu</span>
+              <div class="btn-group btn-group-sm" role="group" aria-label="Time range of the chart, summary cards, author table and merged list" id="trend-ranges">
+                <button type="button" class="btn btn-outline-danger" id="trend-range-7" data-window="7d">7d</button>
+                <button type="button" class="btn btn-outline-danger" id="trend-range-30" data-window="30d">30d</button>
+                <button type="button" class="btn btn-outline-danger" id="trend-range-90" data-window="90d">90d</button>
+                <button type="button" class="btn btn-outline-danger" id="trend-range-365" data-window="1y">1y</button>
+                <button type="button" class="btn btn-outline-danger" id="trend-range-730" data-window="2y">2y</button>
+                <button type="button" class="btn btn-outline-danger" id="trend-range-ytd" data-window="ytd" title="Since January 1 (Asia/Shanghai)">YTD</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card-body py-2">
+          <div class="small mb-2" id="trend-summary"></div>
+          <div id="trend-status" class="text-muted small py-3">
+            <span class="spinner-border spinner-border-sm text-danger me-2" role="status"></span>Loading merged PRs per day...
+          </div>
+          <div style="position: relative; height: 240px; display: none;" id="trend-chart-box">
+            <canvas id="trend-chart" aria-label="Upstream and NPU PRs merged per day in Asia/Shanghai"></canvas>
+          </div>
+          <p class="text-muted small mb-0 mt-2">
+            Every PR merged into upstream <code>main</code> per Asia/Shanghai day, or per week (from Monday) when the range is too wide for a bar a day.
+            Grey is all other upstream merges; red is NPU PRs carrying <code>label:npu</code> (NPU merges use the Asia/Shanghai date of <code>merged_at</code>; upstream counts are the same merged PRs re-bucketed by <code>merged_at</code>).
+            A 2y request shows the available 1y coverage and says so above; days without collected data are gaps, not zeros. Today is a partial day.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-4 author-col">
+      <div class="card author-card" id="author-card">
+        <div class="card-header py-2">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-1">
+            <h6 class="mb-0"><i class="bi bi-people"></i> PRs by Author</h6>
+            <small class="text-muted" id="author-window"></small>
+          </div>
+        </div>
+        <div class="card-body py-2">
+          <div id="author-status" class="text-muted small py-3">
+            <span class="spinner-border spinner-border-sm text-danger me-2" role="status"></span>Loading PRs by author...
+          </div>
+          <div id="author-table" class="flex-column" style="display: none; flex: 1 1 auto; min-height: 0;">
+            <div class="small mb-1" id="author-summary"></div>
+            <div class="author-scroll">
+              <table class="table table-sm table-hover mb-0" style="font-size: 0.82rem;">
+                <thead>
+                  <tr>
+                    <th style="width: 2.6em;">#</th>
+                    <th>Person</th>
+                    <th class="rank-col text-end" data-rank="merged" title="NPU PRs merged in the chart's range that they authored">Merged</th>
+                    <th class="rank-col text-end" data-rank="open" title="Open NPU PRs they authored in the current snapshot">Open</th>
+                    <th class="rank-col text-end" data-rank="total" title="Merged in range plus open now">Total</th>
+                  </tr>
+                </thead>
+                <tbody id="author-rows"></tbody>
+              </table>
+            </div>
+          </div>
+          <p class="text-muted small mb-0 mt-2">
+            Over the NPU PRs merged into <code>main</code> in the chart's range, plus the current open snapshot:
+            <strong>Merged</strong> authored and merged in the selected window,
+            <strong>Open</strong> open now (open PRs do not count as merged),
+            <strong>Total</strong> merged + open. Click a column to rank by it, and a person to list their PRs. Follows the selected section.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row mb-4">
+    <div class="col-12">
+      <div class="card border-danger" id="prs-card">
+        <div class="card-header bg-danger text-white py-2">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <div class="d-flex align-items-center gap-2">
+              <h6 class="mb-0"><i class="bi bi-git"></i> NPU PRs</h6>
+              <small class="opacity-75" id="prs-updated-time"></small>
+            </div>
+            <button class="btn btn-light btn-sm" type="button" id="npu-prs-refresh" title="Reload the published snapshot" aria-label="Reload the published snapshot">
+              <i class="bi bi-arrow-clockwise"></i>
+            </button>
+          </div>
+        </div>
+        <ul class="nav nav-tabs nav-fill" id="prTabs" role="tablist" style="margin-top: -1px;">
+          <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="merged-tab" data-bs-toggle="tab" data-bs-target="#merged-pane" type="button" role="tab" aria-controls="merged-pane" aria-selected="true">
+              <i class="bi bi-check-circle text-success"></i> Merged <span class="badge bg-danger" id="merged-count">0</span>
+            </button>
+          </li>
+          <li class="nav-item" role="presentation">
+            <button class="nav-link" id="open-tab" data-bs-toggle="tab" data-bs-target="#open-pane" type="button" role="tab" aria-controls="open-pane" aria-selected="false">
+              <i class="bi bi-hourglass-split text-warning"></i> Open <span class="badge bg-warning text-dark" id="open-count">0</span>
+            </button>
+          </li>
+        </ul>
+        <div class="tab-content" id="prTabsContent">
+          <div class="tab-pane fade show active" id="merged-pane" role="tabpanel" aria-labelledby="merged-tab">
+            <div class="card-body py-2">
+              <div class="d-flex justify-content-between align-items-center mb-2 gap-2 flex-wrap">
+                <p class="text-muted mb-0" id="prs-filter-info"><small><i class="bi bi-funnel"></i> Loading merged PRs…</small></p>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                  <div class="input-group input-group-sm pr-search-box">
+                    <span class="input-group-text"><i class="bi bi-search"></i></span>
+                    <input type="search" class="form-control" id="merged-search" placeholder="Search #, title, author, label…" aria-label="Search merged NPU PRs">
+                  </div>
+                  <div id="prs-pagination" class="btn-group btn-group-sm" role="group" aria-label="Merged PR pages"></div>
+                </div>
+              </div>
+              <div id="prs-loading" class="py-3">
+                <div class="d-flex align-items-center">
+                  <div class="spinner-border spinner-border-sm text-danger me-2" role="status"></div>
+                  <span>Loading merged PRs from the published snapshot…</span>
+                </div>
+              </div>
+              <div id="prs-empty" style="display: none;"></div>
+              <div id="prs-table" style="display: none;">
+                <div class="table-responsive">
+                  <table class="table table-sm table-striped table-hover table-wrap mb-0 pr-table" style="font-size: 0.85rem;">
+                    <thead class="table-danger">
+                      <tr>
+                        <th style="width: 70px;">PR</th>
+                        <th>Title</th>
+                        <th style="width: 150px;">Section</th>
+                        <th style="width: 110px;">Author</th>
+                        <th style="width: 96px;">Merged</th>
+                        <th>Labels</th>
+                      </tr>
+                    </thead>
+                    <tbody id="prs-rows"></tbody>
+                  </table>
+                </div>
+              </div>
+              <p class="text-muted small mb-0 mt-2">
+                Merged = <code>merged_at</code> is not null (closed-unmerged PRs are excluded), counted once per PR on its Asia/Shanghai merged date inside the window selected above.
+                Only PRs merged into upstream <code>main</code> with <code>label:npu</code> are included; <code>run-ci-npu-extra</code> is not an inclusion trigger.
+              </p>
+            </div>
+          </div>
+          <div class="tab-pane fade" id="open-pane" role="tabpanel" aria-labelledby="open-tab">
+            <div class="card-body py-2">
+              <div id="open-prs-loading" class="py-3">
+                <div class="d-flex align-items-center">
+                  <div class="spinner-border spinner-border-sm text-warning me-2" role="status"></div>
+                  <span>Loading open PRs from the published snapshot…</span>
+                </div>
+              </div>
+              <div id="open-prs-empty" style="display: none;"></div>
+              <div id="open-prs-table" style="display: none;">
+                <div class="d-flex justify-content-between align-items-center mb-2 gap-2 flex-wrap">
+                  <p class="text-muted mb-0" id="open-prs-filter-info"><small><i class="bi bi-funnel"></i> Loading open PRs…</small></p>
+                  <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <div class="input-group input-group-sm pr-search-box">
+                      <span class="input-group-text"><i class="bi bi-search"></i></span>
+                      <input type="search" class="form-control" id="open-search" placeholder="Search #, title, author, label…" aria-label="Search open NPU PRs">
+                    </div>
+                    <div id="open-prs-pagination" class="btn-group btn-group-sm" role="group" aria-label="Open PR pages"></div>
+                  </div>
+                </div>
+                <div class="table-responsive">
+                  <table class="table table-sm table-striped table-hover table-wrap mb-0 pr-table" style="font-size: 0.85rem;">
+                    <thead class="table-warning">
+                      <tr>
+                        <th style="width: 70px;">PR</th>
+                        <th>Title</th>
+                        <th style="width: 150px;">Section</th>
+                        <th style="width: 110px;">Author</th>
+                        <th style="width: 96px;">Created</th>
+                        <th>Labels</th>
+                      </tr>
+                    </thead>
+                    <tbody id="open-prs-rows"></tbody>
+                  </table>
+                </div>
+              </div>
+              <p class="text-muted small mb-0 mt-2">
+                Open snapshot at collection time: open + draft + bot PRs carrying <code>label:npu</code>; closed-unmerged and merged PRs are not open.
+                Open PRs are not part of the merged window or the merged-per-day chart.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ base_path }}/static/vendor/chart.umd.min.js"></script>
 <script type="module" src="{{ base_path }}/static/js/npu-prs.js"></script>
 {% endblock %}

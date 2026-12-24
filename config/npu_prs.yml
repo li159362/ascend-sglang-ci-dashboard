@@ -1,0 +1,69 @@
+# NPU PRs collector configuration (v1).
+#
+# Confirmed business rules (docs/design/02-data-contracts.md §8.2,
+# docs/design/05-decisions.md §7, NQ-10/11/12/13):
+#   * v1 tracks the upstream main repository only; other repositories are
+#     pending P-04 and are not guessed here.
+#   * Inclusion is `label:npu` only. `label:run-ci-npu-extra` is NOT included,
+#     and no title/author rule is active (criteria is always ["label:npu"]).
+#   * Merged history is backfilled for 1 year (365 local days, end inclusive).
+#     Merged PRs are counted on the Asia/Shanghai date of `merged_at`;
+#     closed-unmerged PRs never count as merged.
+#   * Open PRs are a snapshot of open PRs carrying `label:npu` (open + draft +
+#     bots; closed-unmerged PRs are not open).
+#   * Upstream (NQ-11 A) is the unfiltered merged-PR background line for the
+#     same repository and window; it is a chart overlay, never a second list.
+#   * Sections (NQ-13) are still pending business rules. A PR may belong to
+#     multiple sections once rules exist; until then every PR is Uncategorized
+#     and `sections_version` stays "pending". Do not copy AMD section rules.
+
+version: 1
+timezone: Asia/Shanghai
+history_days: 365
+bucket: month
+
+repos:
+  - repo: sgl-project/sglang
+    label: SGLang
+    enabled: true
+  # P-04 (pending business): other repositories such as sgl-kernel-npu are not
+  # tracked in v1. Add them here only after the business confirms the scope.
+
+inclusion:
+  mode: label
+  labels: ["npu"]
+  title_regex: []
+  authors: []
+
+sections:
+  status: pending
+  pending_reason: >-
+    NQ-13: PR section rules are pending business confirmation. A PR may belong
+    to multiple sections once configured; until then every PR is Uncategorized.
+  uncategorized_id: uncategorized
+  uncategorized_label: Uncategorized
+  rules: []
+
+upstream:
+  enabled: true
+  repo: sgl-project/sglang
+  method: daily_search
+
+# Business-maintained author list (reserved for a future People criterion).
+# Confirmed v1 inclusion is label:npu only, so this list stays empty.
+authors: []
+
+# Notes surfaced on the NPU PRs page and in merged-trend.json `pending`.
+pending:
+  - id: repo_scope
+    note: >-
+      Only sgl-project/sglang is tracked in v1. Other repositories (for example
+      sgl-kernel-npu) are pending business confirmation (P-04).
+  - id: sections
+    note: >-
+      PR section classification rules are pending business confirmation
+      (NQ-13). Every PR is shown as Uncategorized for now.
+  - id: run_ci_npu_extra
+    note: >-
+      The run-ci-npu-extra label is not part of the inclusion rule (NQ-10);
+      only PRs carrying label:npu are counted.
