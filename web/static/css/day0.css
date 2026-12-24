@@ -1,6 +1,247 @@
-/* Day-0 page styles (placeholder).
+/* Day-0 page styles.
  *
- * The shared shell styles live in amd-style.css and app.css. Day-0 model
- * cards, CI coverage matrix and checkpoint tables will be added here when the
- * Day-0 page implementation lands.
+ * Mirrors the AMD Day-0 Models page (Bootstrap 5.3 layout, cards, dark Models
+ * header, compact table, footnote grid) with NPU-specific pending, parser
+ * readiness and status-badge styles. AMD's global stylesheet is vendored as
+ * amd-style.css; shared shell rules live in app.css.
  */
+
+/* --- Pending panel ------------------------------------------------------- */
+
+#day0-pending {
+  border-color: #ffe69c;
+}
+
+#day0-pending .card-header {
+  background-color: #fff3cd;
+  border-bottom-color: #ffe69c;
+}
+
+.day0-pending-item {
+  height: 100%;
+  padding: 0.55rem 0.65rem;
+  background: #fffdf5;
+  border: 1px solid #ffe69c;
+  border-radius: 0.5rem;
+}
+
+.day0-pending-item p {
+  line-height: 1.35;
+}
+
+/* --- Header actions / summary -------------------------------------------- */
+
+#day0-actions .btn {
+  white-space: nowrap;
+}
+
+.day0-stat-card .fs-4 {
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.day0-stat-card .small {
+  line-height: 1.35;
+}
+
+#day0-recipe-card .day0-parser-stat {
+  background: #fbfcfd;
+}
+
+#day0-recipe-card code {
+  font-size: 0.78em;
+}
+
+/* --- Status badges (AMD-style palette, Bootstrap-compatible) -------------- */
+
+.day0-status {
+  display: inline-block;
+  padding: 0.2em 0.45em;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.day0-status i {
+  font-size: 0.72em;
+  margin-right: 0.15rem;
+}
+
+.day0-status--passing {
+  background-color: #d1e7dd;
+  color: #0f5132;
+  border-color: #a3cfbb;
+}
+
+.day0-status--failing {
+  background-color: #f8d7da;
+  color: #842029;
+  border-color: #f1aeb5;
+}
+
+.day0-status--no_result,
+.day0-status--none,
+.day0-status--unknown,
+.day0-status--untested {
+  background-color: #e2e3e5;
+  color: #41464b;
+  border-color: #ced4da;
+}
+
+.day0-status--shared_only {
+  background-color: #d2f4ea;
+  color: #0f5132;
+  border-color: #a3dfd2;
+}
+
+.day0-status--not_scheduled {
+  background-color: #ede7f6;
+  color: #4527a0;
+  border-color: #d5c8ea;
+}
+
+.day0-status--in_progress {
+  background-color: #cfe2ff;
+  color: #084298;
+  border-color: #9ec5fe;
+}
+
+.day0-status--pending {
+  background-color: #fff3cd;
+  color: #664d03;
+  border-color: #ffe69c;
+}
+
+.day0-pass {
+  display: inline-block;
+  padding: 0.25em 0.5em;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.day0-pass--ok {
+  background-color: #198754;
+  color: #fff;
+}
+
+.day0-pass--warn {
+  background-color: #ffc107;
+  color: #000;
+}
+
+.day0-pass--bad {
+  background-color: #dc3545;
+  color: #fff;
+}
+
+/* --- Models table -------------------------------------------------------- */
+
+#day0-models .card-header {
+  background-color: #212529;
+}
+
+.day0-table th {
+  white-space: nowrap;
+}
+
+.day0-table td {
+  vertical-align: middle;
+}
+
+.day0-model-row {
+  cursor: pointer;
+}
+
+.day0-model-row:hover > td {
+  background-color: rgba(13, 110, 253, 0.04);
+}
+
+.day0-model-row:focus-visible {
+  outline: 2px solid #0d6efd;
+  outline-offset: -2px;
+}
+
+.day0-detail > td {
+  border-top: 0;
+}
+
+.day0-detail-table {
+  font-size: 0.78rem;
+}
+
+.day0-detail-table th {
+  white-space: nowrap;
+}
+
+.day0-empty-copy {
+  max-width: 640px;
+}
+
+.day0-image-line {
+  margin-bottom: 0.2rem;
+  white-space: nowrap;
+}
+
+.day0-image {
+  display: inline-block;
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  padding: 0 0.25rem;
+  background: #f8f9fa;
+  border-radius: 0.25rem;
+  font-size: 0.72rem;
+  color: #495057;
+}
+
+/* --- Signals / legend ---------------------------------------------------- */
+
+.day0-signals summary {
+  user-select: none;
+}
+
+.day0-signal-chip {
+  white-space: normal;
+  text-align: left;
+}
+
+#day0-legend {
+  line-height: 1.9;
+}
+
+/* --- Footnote / mobile --------------------------------------------------- */
+
+#day0-footnote code {
+  font-size: 0.78em;
+}
+
+#day0-footnote strong {
+  color: #495057;
+}
+
+@media (max-width: 575.98px) {
+  #day0-header h1 {
+    font-size: 1.7rem;
+  }
+
+  #day0-header .text-muted {
+    font-size: 0.85rem;
+  }
+
+  .day0-image {
+    max-width: 96px;
+  }
+
+  .day0-stat-card .fs-4 {
+    font-size: 1.25rem;
+  }
+}

@@ -1,0 +1,1701 @@
+"""Day-0 collection service: parse recipes, apply status rules, publish status.
+
+The v1 page is intentionally pending-driven: the model list (P-01), Day-0
+workflow list (P-02) and checkpoint list/source (P-03) are still awaiting
+business answers, so the shipped config has ``models: []`` and the published
+``api/day0/status.json`` has ``available: false`` and
+``pending: ["model_list", "workflows", "checkpoint_source"]``. The recipe
+parser still runs against the local sglang cache and reports readiness
+statistics (parsed files, NPU cells, images, limitations); those statistics are
+never added to ``models`` and are not presented as model coverage.
+
+When business provides a model list, the same collector computes model records
+using these rules (NQ-04 / NQ-05/06 / NQ-07 / NQ-08/09):
+
+* **Required cells** come from the recipe cells with ``match.hw`` in
+  ``a3``/``a5`` (``hw``/``variant``/``quant``/``strategy``/``nodes`` and any
+  extra match dimensions). No separate required-cell list is requested.
+* **Status v1**: 14-day local window; ``nightly-test-npu.yml``,
+  ``nightly-pr-test-npu.yml`` and ``pr-test-npu.yml`` count; manual
+  ``full-test-npu.yml`` runs are kept out of the status (documented as
+  ``separate_not_counted``). ``shared_only`` means only shared/generic coverage
+  with no model-dedicated job. A model with no CI mapping is ``untested``; a
+  mapped model with no CI data source is ``none``; a mapped model with no job in
+  the window is ``not_scheduled``. CI mapping is ``job -> suite -> model`` via
+  the model's ``ci.suites`` / ``ci.shared_suites``; unmapped jobs never count.
+* **CI pass rate** uses the newest job per mapped suite in the window. Only
+  model-dedicated suites decide pass rate; shared suites count as coverage
+  only. A model passes only when it has at least one dedicated result and every
+  dedicated result passes.
+* **Cell coverage** (``required_cells[].status`` / ``coverage_matrix``): a cell
+  is covered when a mapped job on the cell's hardware ran in the window
+  (dedicated or shared). If the suite mapping carries cell dimensions
+  (``variant``/``quant``/``strategy``/``nodes``) they must match the cell;
+  otherwise coverage is hardware-level only (documented limitation, since CI
+  jobs do not carry quant/variant/strategy in v1). Coverage is ``pending``
+  while the workflows/mapping or CI data are not available; gaps are
+  ``missing``.
+* **Images**: ``image.source`` is ``recipe`` or ``unknown``; a missing A3/A5
+  recipe image is non-blocking (NQ-07 A) and reported as ``recipe 未声明``. A
+  CI default image is never used as a recipe image.
+* **Checkpoints**: only displayed when the checkpoint source is no longer
+  pending; links only, no download/availability verification, no NPU Model
+  Inventory gate, runner weight caches are not shown.
+* **Signals** are deterministic rule output (missing recipe image, failing CI,
+  coverage gaps); they never claim an AI/root-cause conclusion. While the model
+  list is pending, ``signals`` is empty and the Signals module is pending.
+
+``collect_day0(client, config, site_dir, data_dir, now)`` is the public entry
+point. ``client`` is accepted for interface symmetry with other collectors and
+is currently unused (no network access is required or performed). It parses
+``data_dir/cache/sglang/docs/src/snippets/configs/**/*.jsx``, resolves the
+recipe commit from the local checkout, optionally loads CI observations from
+``site_dir/api/nightly-ci/runs/*.json`` (only when the workflow input is no
+longer pending), writes ``site_dir/api/day0/status.json`` atomically, and
+returns the published document.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import replace
+from datetime import datetime, time, timedelta
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Sequence
+from zoneinfo import ZoneInfo
+
+from collector.common.timeutil import UTC
+from collector.day0.config import (
+    Day0Config,
+    Day0ConfigError,
+    load_config,
+    parse_config_dict,
+)
+from collector.day0.export import SCHEMA_VERSION, write_status
+from collector.day0.recipes import (
+    CELL_DIMENSIONS,
+    MISSING_IMAGE_NOTE,
+    build_catalog,
+)
+from collector.day0.recipes import _cell_key  # shared identity helper
+
+STATUS_ENUM: tuple[str, ...] = (
+    "passing",
+    "failing",
+    "no_result",
+    "shared_only",
+    "not_scheduled",
+    "untested",
+    "in_progress",
+    "none",
+    "unknown",
+    "pending",
+)
+CHECKPOINT_SOURCES = ("huggingface", "modelscope", "internal", "unknown")
+CHECKPOINT_STATUSES = ("confirmed", "unverified", "missing", "pending")
+_GROUP_ORDER = ("nightly", "pr")
+_TRUTHY_RUNNING = {"in_progress", "queued", "waiting", "pending", "requested"}
+
+
+# ---------------------------------------------------------------------------
+# Small utilities
+# ---------------------------------------------------------------------------
+
+
+def _iso_utc(value: datetime) -> str:
+    return (
+        value.astimezone(UTC)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
+def _warning(code: str, message: str, source: str, at: str) -> dict[str, str]:
+    return {"code": code, "message": message, "source": source, "at": at}
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, str) and value.strip():
+        text = value.strip()
+        if text.endswith(("Z", "z")):
+            text = text[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    else:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _norm_name(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
+def _empty_summary() -> dict[str, Any]:
+    return {
+        "models": None,
+        "by_status": None,
+        "with_ci": None,
+        "with_recipe": None,
+        "with_checkpoint": None,
+        "deployable": None,
+        "ci": {
+            "jobs_passing": None,
+            "jobs_rated": None,
+            "pass_rate": None,
+        },
+        "required_cells": {
+            "covered": None,
+            "missing": None,
+            "total": None,
+        },
+    }
+
+
+def _fallback_config(source_path: str | None) -> Day0Config:
+    config = parse_config_dict(
+        {
+            "version": 1,
+            "models": [],
+            "status": {"workflows_pending": True},
+            "checkpoint_policy": {"source_pending": True},
+        }
+    )
+    return replace(config, source_path=source_path)
+
+
+# ---------------------------------------------------------------------------
+# Recipe commit resolution and CI observation loading
+# ---------------------------------------------------------------------------
+
+
+def _resolve_recipe_commit(
+    repo_dir: Path, configured: str | None
+) -> tuple[str | None, str | None]:
+    """Resolve the recipe source commit from config or the local git checkout."""
+    if configured:
+        return configured.strip(), None
+    git_dir = repo_dir / ".git"
+    if git_dir.is_file():
+        try:
+            text = git_dir.read_text(encoding="utf-8").strip()
+        except OSError:
+            text = ""
+        if text.startswith("gitdir:"):
+            git_dir = (repo_dir / text.split(":", 1)[1].strip()).resolve()
+    head_file = git_dir / "HEAD"
+    if not head_file.is_file():
+        return None, f"no git metadata at {repo_dir}"
+    try:
+        head = head_file.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        return None, f"cannot read {head_file}: {exc}"
+    if head.startswith("ref: "):
+        ref = head[5:].strip()
+        ref_file = git_dir / ref
+        if ref_file.is_file():
+            try:
+                sha = ref_file.read_text(encoding="utf-8").strip()
+            except OSError:
+                sha = ""
+            if sha:
+                return sha, None
+        packed = git_dir / "packed-refs"
+        if packed.is_file():
+            try:
+                for line in packed.read_text(encoding="utf-8").splitlines():
+                    parts = line.strip().split()
+                    if len(parts) >= 2 and parts[1] == ref:
+                        return parts[0], None
+            except OSError:
+                pass
+        return None, f"ref {ref} not found in {repo_dir}"
+    if re.fullmatch(r"[0-9a-fA-F]{7,64}", head):
+        return head, None
+    return None, f"unrecognised HEAD in {repo_dir}"
+
+
+def _nightly_status_workflows(site_dir: Path, window_days: int) -> dict[str, str]:
+    """Read line-id -> workflow filename mapping from the Nightly snapshot."""
+    path = site_dir / "api" / "nightly-ci" / f"status-days-{window_days}.json"
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    workflows = payload.get("workflows") if isinstance(payload, dict) else None
+    if not isinstance(workflows, dict):
+        return {}
+    mapping: dict[str, str] = {}
+    for line_id, meta in workflows.items():
+        if not isinstance(meta, dict):
+            continue
+        workflow = meta.get("workflow_file")
+        if isinstance(workflow, str) and workflow.strip():
+            mapping[str(line_id)] = workflow.replace("\\", "/").split("/")[-1]
+    return mapping
+
+
+def _load_ci_jobs(
+    site_dir: Path, config: Day0Config, *, at: str
+) -> tuple[list[dict[str, Any]], bool, list[dict[str, str]]]:
+    """Load CI job observations from published Nightly run details.
+
+    Only called when the workflow input is confirmed (``workflows_pending`` is
+    false). Returns ``(jobs, available, warnings)``; a missing run-detail
+    directory is reported as an actionable warning and ``available=False``.
+    """
+    generated_at = at
+    runs_dir = site_dir / "api" / "nightly-ci" / "runs"
+    if not runs_dir.is_dir():
+        return (
+            [],
+            False,
+            [
+                _warning(
+                    "CI_SOURCE_MISSING",
+                    (
+                        "Day-0 workflow mapping is configured but Nightly CI run details "
+                        f"were not found at {runs_dir}; model statuses cannot be computed."
+                    ),
+                    str(runs_dir),
+                    generated_at,
+                )
+            ],
+        )
+    aliases = dict(config.workflow_aliases)
+    aliases.update(_nightly_status_workflows(site_dir, config.window_days))
+    jobs: list[dict[str, Any]] = []
+    warnings: list[dict[str, str]] = []
+    for run_file in sorted(runs_dir.glob("*.json")):
+        try:
+            payload = json.loads(run_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            warnings.append(
+                _warning(
+                    "CI_RUN_PARSE_FAILED",
+                    f"could not read Nightly run detail {run_file.name}: {exc}",
+                    str(run_file),
+                    generated_at,
+                )
+            )
+            continue
+        if not isinstance(payload, dict):
+            continue
+        raw_jobs = payload.get("jobs")
+        if not isinstance(raw_jobs, list):
+            continue
+        run_id = payload.get("run_id")
+        for raw in raw_jobs:
+            if not isinstance(raw, dict):
+                continue
+            job = dict(raw)
+            if job.get("run_id") is None and run_id is not None:
+                job["run_id"] = run_id
+            line_id = job.get("line_id")
+            workflow = None
+            if isinstance(line_id, str):
+                workflow = aliases.get(line_id)
+            if workflow is None:
+                candidate = job.get("workflow")
+                if isinstance(candidate, str) and candidate.strip():
+                    workflow = candidate.replace("\\", "/").split("/")[-1]
+            job["workflow"] = workflow
+            jobs.append(job)
+    return jobs, True, warnings
+
+
+# ---------------------------------------------------------------------------
+# CI job normalization / window filter
+# ---------------------------------------------------------------------------
+
+
+def _resolve_workflow(job: Mapping[str, Any], config: Day0Config) -> str | None:
+    candidate: Any = job.get("workflow") or job.get("workflow_file") or job.get("line_id")
+    if not isinstance(candidate, str) or not candidate.strip():
+        return None
+    workflow = candidate.strip().replace("\\", "/").split("/")[-1]
+    workflow = config.workflow_aliases.get(workflow, workflow)
+    return workflow
+
+
+def _job_verdict(job: Mapping[str, Any]) -> str:
+    status = str(job.get("status") or "").strip().lower()
+    conclusion = job.get("conclusion")
+    c = str(conclusion).strip().lower() if conclusion is not None else None
+    if status in _TRUTHY_RUNNING:
+        return "in_progress"
+    if c == "success":
+        return "passing"
+    if c in ("failure", "timed_out", "startup_failure"):
+        return "failing"
+    return "no_result"
+
+
+def _job_timestamp(job: Mapping[str, Any]) -> datetime | None:
+    for field_name in ("completed_at", "created_at", "started_at"):
+        parsed = _parse_dt(job.get(field_name))
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _window_start(now: datetime, config: Day0Config) -> datetime:
+    tz = ZoneInfo(config.timezone)
+    today = now.astimezone(tz).date()
+    start_local = today - timedelta(days=config.window_days - 1)
+    return datetime.combine(start_local, time.min, tzinfo=tz).astimezone(UTC)
+
+
+def _filter_ci_jobs(
+    ci_jobs: Iterable[Mapping[str, Any]], config: Day0Config, now: datetime
+) -> tuple[list[dict[str, Any]], int]:
+    """Filter and normalize CI jobs for the Day-0 status window.
+
+    Returns ``(included_jobs, manual_jobs_count)``. Only the configured
+    ``include_workflows`` count; manual workflows stay separate
+    (``manual_policy: separate_not_counted``) and unknown workflows are ignored.
+    """
+    include = set(config.include_workflows)
+    manual = set(config.manual_workflows)
+    start = _window_start(now, config)
+    jobs: list[dict[str, Any]] = []
+    manual_count = 0
+    for raw in ci_jobs:
+        if not isinstance(raw, Mapping):
+            continue
+        workflow = _resolve_workflow(raw, config)
+        if workflow is None:
+            continue
+        if workflow in manual:
+            manual_count += 1
+            continue
+        if workflow not in include:
+            continue
+        when = _job_timestamp(raw)
+        if when is None or when < start or when > now:
+            continue
+        suite = raw.get("suite")
+        if not isinstance(suite, str) or not suite.strip():
+            continue
+        job_id = raw.get("job_id", raw.get("id"))
+        run_id = raw.get("run_id")
+        group = config.workflow_groups.get(workflow, "other")
+        jobs.append(
+            {
+                "suite": suite.strip(),
+                "workflow": workflow,
+                "group": group,
+                "job_id": job_id if isinstance(job_id, int) else None,
+                "run_id": run_id if isinstance(run_id, int) else None,
+                "hardware": raw.get("hardware")
+                if isinstance(raw.get("hardware"), str)
+                else None,
+                "status": raw.get("status"),
+                "conclusion": raw.get("conclusion"),
+                "verdict": _job_verdict(raw),
+                "html_url": raw.get("html_url")
+                if isinstance(raw.get("html_url"), str)
+                else None,
+                "name": raw.get("name") if isinstance(raw.get("name"), str) else None,
+                "created_at": raw.get("created_at")
+                if isinstance(raw.get("created_at"), str)
+                else None,
+                "completed_at": raw.get("completed_at")
+                if isinstance(raw.get("completed_at"), str)
+                else None,
+                "time": when,
+            }
+        )
+    return jobs, manual_count
+
+
+# ---------------------------------------------------------------------------
+# Recipe matching / model recipe block
+# ---------------------------------------------------------------------------
+
+
+def _recipe_identity_tokens(entry: Mapping[str, Any]) -> set[str]:
+    tokens: set[str] = set()
+    model_name = entry.get("model_name")
+    if isinstance(model_name, str):
+        tokens.add(_norm_name(model_name))
+    cookbook = entry.get("cookbook_path")
+    if isinstance(cookbook, str) and cookbook.strip():
+        tokens.add(_norm_name(cookbook.strip().split("/")[-1]))
+    recipe_path = entry.get("recipe_path")
+    if isinstance(recipe_path, str) and recipe_path:
+        tokens.add(_norm_name(Path(recipe_path).stem))
+    tokens.discard("")
+    return tokens
+
+
+def _match_recipes(
+    model: Mapping[str, Any], recipe_entries: Sequence[Mapping[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Match a configured model to recipe entries.
+
+    Explicit ``model.recipes`` paths win; otherwise exact normalised names
+    (model name/key/aliases against recipe modelName, cookbook model basename
+    and recipe filename stem) are used. No fuzzy/substring guessing.
+    """
+    recipe_entries = [dict(entry) for entry in recipe_entries if entry.get("kind") == "recipe"]
+    explicit = model.get("recipes") or []
+    explicit_paths = [str(path).strip() for path in explicit if str(path).strip()]
+    if explicit_paths:
+        matched: list[dict[str, Any]] = []
+        missing: list[str] = []
+        for raw_path in explicit_paths:
+            wanted = raw_path.replace("\\", "/").lstrip("./")
+            found = None
+            for entry in recipe_entries:
+                entry_path = entry.get("path", "")
+                entry_rel = entry.get("recipe_path", "")
+                if (
+                    wanted == entry_path
+                    or wanted == entry_rel
+                    or entry_path.endswith("/" + wanted)
+                    or wanted.endswith("/" + entry_rel)
+                ):
+                    found = entry
+                    break
+            if found is None:
+                missing.append(raw_path)
+            elif found not in matched:
+                matched.append(found)
+        return matched, {
+            "mode": "explicit",
+            "missing_paths": missing,
+        }
+
+    model_tokens = {
+        _norm_name(model.get("key")),
+        _norm_name(model.get("name")),
+    }
+    for alias in model.get("aliases") or []:
+        model_tokens.add(_norm_name(alias))
+    model_tokens.discard("")
+    matched = [
+        entry
+        for entry in recipe_entries
+        if model_tokens & _recipe_identity_tokens(entry)
+    ]
+    return matched, {
+        "mode": "auto" if matched else "none",
+        "missing_paths": [],
+    }
+
+
+def _dedupe_cells(
+    entries: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Combine NPU cells across matched recipes, deduped by cell identity."""
+    seen: set[str] = set()
+    cells: list[dict[str, Any]] = []
+    for entry in entries:
+        recipe_path = entry.get("path")
+        for raw in entry.get("npu_cells", []) or []:
+            cell = dict(raw)
+            key = cell.get("key") or _cell_key(cell.get("match", {}))
+            if key in seen:
+                continue
+            seen.add(key)
+            cell["recipe_path"] = recipe_path
+            cells.append(cell)
+    return cells, [dict(cell) for cell in cells]
+
+
+def _image_block(
+    entries: Sequence[Mapping[str, Any]],
+    recipe_available: bool,
+    matched: bool,
+) -> dict[str, Any]:
+    images: dict[str, Any] = {}
+    for hw in ("a3", "a5"):
+        if not recipe_available:
+            images[hw] = {
+                "value": None,
+                "source": "unknown",
+                "status": "pending",
+                "note": "recipe parser unavailable",
+            }
+            continue
+        if not matched:
+            images[hw] = {
+                "value": None,
+                "source": "unknown",
+                "status": "missing",
+                "note": "no recipe matched",
+            }
+            continue
+        values: list[str] = []
+        for entry in entries:
+            image = (entry.get("npu_images") or {}).get(hw)
+            if isinstance(image, dict) and isinstance(image.get("value"), str):
+                if image["value"] not in values:
+                    values.append(image["value"])
+        if len(values) == 1:
+            images[hw] = {
+                "value": values[0],
+                "source": "recipe",
+                "status": "confirmed",
+                "note": None,
+            }
+        elif len(values) > 1:
+            images[hw] = {
+                "value": None,
+                "source": "unknown",
+                "status": "pending",
+                "note": "recipe declares conflicting images",
+                "values": values,
+            }
+        else:
+            images[hw] = {
+                "value": None,
+                "source": "unknown",
+                "status": "missing",
+                "note": MISSING_IMAGE_NOTE,
+            }
+    return images
+
+
+def _run_mode(entries: Sequence[Mapping[str, Any]]) -> str:
+    modes: set[str] = set()
+    for entry in entries:
+        for mode in entry.get("run_modes") or []:
+            if isinstance(mode, str):
+                modes.add(mode)
+    if modes == {"python"}:
+        return "python"
+    if modes == {"docker"}:
+        return "docker"
+    return "unknown"
+
+
+def _build_recipe_block(
+    model: Mapping[str, Any],
+    matched_entries: Sequence[Mapping[str, Any]],
+    match_info: Mapping[str, Any],
+    *,
+    recipe_available: bool,
+) -> tuple[dict[str, Any], list[str]]:
+    """Build the ``ModelRecord.recipe`` block and its field status."""
+    if not recipe_available:
+        block = {
+            "status": "pending",
+            "match_mode": match_info.get("mode", "none"),
+            "missing_paths": list(match_info.get("missing_paths", [])),
+            "files": [],
+            "supported_hardware": [],
+            "cells": [],
+            "required_cells": [],
+            "image": _image_block([], False, False),
+            "run_mode": "unknown",
+            "cookbook_url": None,
+            "cookbook_urls": [],
+            "cookbook_paths": [],
+        }
+        return block, "pending"
+
+    matched = bool(matched_entries)
+    hardware: list[str] = []
+    for entry in matched_entries:
+        for hw in entry.get("supported_hardware", []) or []:
+            if isinstance(hw, str) and hw not in hardware:
+                hardware.append(hw)
+    cells, required = _dedupe_cells(matched_entries)
+    urls = [
+        entry.get("source_url")
+        for entry in matched_entries
+        if isinstance(entry.get("source_url"), str)
+    ]
+    cookbook_paths = [
+        entry.get("cookbook_path")
+        for entry in matched_entries
+        if isinstance(entry.get("cookbook_path"), str)
+    ]
+    images = _image_block(matched_entries, True, matched)
+    block = {
+        "status": "matched" if matched else "missing",
+        "match_mode": match_info.get("mode", "none"),
+        "missing_paths": list(match_info.get("missing_paths", [])),
+        "files": [entry.get("path") for entry in matched_entries],
+        "supported_hardware": hardware,
+        "cells": cells,
+        "required_cells": required,
+        "image": images,
+        "run_mode": _run_mode(matched_entries) if matched else "unknown",
+        "cookbook_url": urls[0] if urls else None,
+        "cookbook_urls": urls,
+        "cookbook_paths": cookbook_paths,
+    }
+    if not matched:
+        return block, "missing"
+    partial = any(entry.get("parse_status") != "ok" for entry in matched_entries)
+    return block, "partial" if partial else "confirmed"
+
+
+# ---------------------------------------------------------------------------
+# CI mapping / status rules
+# ---------------------------------------------------------------------------
+
+
+def _mapping_entries(model: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Normalize ``model.ci`` suites into dedicated/shared mapping entries."""
+    raw_ci = model.get("ci")
+    if not isinstance(raw_ci, Mapping):
+        return []
+    entries: list[dict[str, Any]] = []
+    for scope, field_name in (("model", "suites"), ("shared", "shared_suites")):
+        raw_suites = raw_ci.get(field_name) or []
+        if not isinstance(raw_suites, list):
+            continue
+        for raw in raw_suites:
+            if isinstance(raw, str):
+                suite = raw.strip()
+                dims: dict[str, Any] = {}
+            elif isinstance(raw, Mapping):
+                suite_raw = raw.get("suite")
+                if not isinstance(suite_raw, str) or not suite_raw.strip():
+                    continue
+                suite = suite_raw.strip()
+                dims = {}
+                match = raw.get("match")
+                if isinstance(match, Mapping):
+                    for dim, value in match.items():
+                        if isinstance(value, (str, int, float, bool)) and value is not None:
+                            dims[str(dim)] = value
+                for dim in ("hw", "variant", "quant", "strategy", "nodes"):
+                    if dim in raw and isinstance(raw[dim], (str, int, float, bool)):
+                        dims[dim] = raw[dim]
+            else:
+                continue
+            entries.append({"suite": suite, "scope": scope, "dims": dims})
+    return entries
+
+
+def _entry_matches_job(entry: Mapping[str, Any], job: Mapping[str, Any]) -> bool:
+    hw = entry.get("dims", {}).get("hw")
+    if hw is not None:
+        if isinstance(hw, list):
+            if job.get("hardware") not in hw:
+                return False
+        elif job.get("hardware") != hw:
+            return False
+    return True
+
+
+def _mapping_covers_cell(
+    entry: Mapping[str, Any], job: Mapping[str, Any], cell: Mapping[str, Any]
+) -> bool:
+    """Does a mapped job cover a required cell?
+
+    Hardware must be known and equal (from the job or the mapping). Dimensions
+    present on the mapping (``match`` or top-level) must equal the cell's
+    dimensions; when the mapping carries no cell dimensions, coverage is
+    hardware-level only.
+    """
+    cell_hw = cell.get("hw")
+    job_hw = job.get("hardware")
+    dims = entry.get("dims", {})
+    entry_hw = dims.get("hw")
+    if job_hw is not None:
+        if cell_hw is not None and job_hw != cell_hw:
+            return False
+    elif entry_hw is not None:
+        if cell_hw is not None and entry_hw != cell_hw:
+            return False
+    else:
+        # No hardware anywhere: do not claim coverage.
+        return False
+    if entry_hw is not None and cell_hw is not None and entry_hw != cell_hw:
+        return False
+    for dim, value in dims.items():
+        if dim == "hw":
+            continue
+        if dim in CELL_DIMENSIONS:
+            if cell.get(dim) != value:
+                return False
+        else:
+            if (cell.get("match") or {}).get(dim) != value:
+                return False
+    return True
+
+
+def _public_job(job: Mapping[str, Any], entry: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "suite": job["suite"],
+        "workflow": job["workflow"],
+        "run_id": job.get("run_id"),
+        "job_id": job.get("job_id"),
+        "status": job["verdict"],
+        "verdict": job["verdict"],
+        "hardware": job.get("hardware"),
+        "group": job.get("group"),
+        "scope": entry.get("scope"),
+        "html_url": job.get("html_url"),
+        "created_at": job.get("created_at"),
+        "completed_at": job.get("completed_at"),
+    }
+
+
+def _matrix_from_cells(
+    required: Sequence[Mapping[str, Any]], mapping_pending: bool
+) -> dict[str, dict[str, str]]:
+    """Aggregate required-cell coverage into ``{A3: {quant: status}}``."""
+    priority = {"pending": 4, "unknown": 3, "missing": 2, "covered": 1}
+    matrix: dict[str, dict[str, str]] = {}
+    for cell in required:
+        hw = str(cell.get("hw") or "unknown").upper()
+        quant = str(cell.get("quant") or "unknown")
+        status = "pending" if mapping_pending else cell.get("status", "unknown")
+        column = matrix.setdefault(hw, {})
+        current = column.get(quant)
+        if current is None or priority.get(status, 0) > priority.get(current, 0):
+            column[quant] = status
+    return matrix
+
+
+def _status_detail(
+    status: str,
+    *,
+    dedicated: Sequence[Mapping[str, Any]],
+    shared: Sequence[Mapping[str, Any]],
+    config: Day0Config,
+    mapping_exists: bool,
+) -> str:
+    if status == "pending":
+        return "CI workflow mapping pending business confirmation (P-02)"
+    if status == "untested":
+        return "no CI suite mapping configured for this model"
+    if status == "none":
+        return "CI data source is not available"
+    if status == "not_scheduled":
+        return f"mapped CI suites have no job in the {config.window_days}-day window"
+    if status == "shared_only":
+        return (
+            f"only shared/generic CI coverage ({len(shared)} suite"
+            f"{'s' if len(shared) != 1 else ''}); no model-dedicated job"
+        )
+    if status == "failing":
+        hws = sorted({str(job.get("hardware") or "").upper() for _, job in dedicated if job.get("hardware")})
+        hw_text = f" ({', '.join(hws)})" if hws else ""
+        failing = sum(1 for _, job in dedicated if job["verdict"] == "failing")
+        return (
+            f"{failing} of {len(dedicated)} model CI job"
+            f"{'s' if len(dedicated) != 1 else ''} failing{hw_text}"
+        )
+    if status == "in_progress":
+        return "model CI job in progress"
+    if status == "passing":
+        hws = sorted({str(job.get("hardware") or "").upper() for _, job in dedicated if job.get("hardware")})
+        hw_text = f" ({', '.join(hws)})" if hws else ""
+        return (
+            f"{len(dedicated)} model CI job{'s' if len(dedicated) != 1 else ''} passing{hw_text}"
+        )
+    if status == "no_result":
+        passing = sum(1 for _, job in dedicated if job["verdict"] == "passing")
+        no_result = sum(
+            1 for _, job in dedicated if job["verdict"] in ("no_result", "in_progress")
+        )
+        return (
+            f"{passing} passing, {no_result} with no result; not all model CI jobs pass"
+        )
+    return "model status unknown"
+
+
+def _checkpoint_block(
+    model: Mapping[str, Any], config: Day0Config
+) -> tuple[list[dict[str, Any]], str]:
+    if config.checkpoint_source_pending:
+        return [], "pending"
+    raw_items = model.get("checkpoints") or []
+    checkpoints: list[dict[str, Any]] = []
+    if not isinstance(raw_items, list):
+        return [], "pending"
+    for raw in raw_items:
+        if isinstance(raw, str):
+            text = raw.strip()
+            if not text:
+                continue
+            source = "unknown"
+            if "huggingface.co" in text:
+                source = "huggingface"
+            elif "modelscope" in text:
+                source = "modelscope"
+            is_url = text.startswith(("http://", "https://"))
+            checkpoints.append(
+                {
+                    "source": source,
+                    "id": None if is_url else text,
+                    "url": text if is_url else None,
+                    "status": "unverified",
+                }
+            )
+        elif isinstance(raw, Mapping):
+            source = raw.get("source") if raw.get("source") in CHECKPOINT_SOURCES else "unknown"
+            status = raw.get("status") if raw.get("status") in CHECKPOINT_STATUSES else "unverified"
+            item = {
+                "source": source,
+                "id": raw.get("id") if isinstance(raw.get("id"), str) else None,
+                "url": raw.get("url") if isinstance(raw.get("url"), str) else None,
+                "status": status,
+            }
+            if item["id"] or item["url"]:
+                checkpoints.append(item)
+    if not checkpoints:
+        return [], "missing"
+    if all(item["status"] == "confirmed" for item in checkpoints):
+        return checkpoints, "confirmed"
+    return checkpoints, "partial"
+
+
+def _build_ci_block(
+    model: Mapping[str, Any],
+    recipe: Mapping[str, Any],
+    config: Day0Config,
+    now: datetime,
+    ci_jobs: Sequence[Mapping[str, Any]] | None,
+    ci_available: bool,
+) -> tuple[dict[str, Any], str, str, str, list[dict[str, Any]]]:
+    """Build the ``ci`` block.
+
+    Returns ``(ci, status, status_detail, fields_status.ci, required_cells)``
+    where ``required_cells`` carries the final covered/missing/pending status.
+    """
+    mapping_entries = _mapping_entries(model)
+    mapping_exists = bool(mapping_entries)
+    mapping_pending = config.workflows_pending
+    required_cells = [dict(cell) for cell in recipe.get("required_cells", [])]
+
+    def base_ci(
+        *,
+        mapping_status: str,
+        jobs: list[dict[str, Any]],
+        cells: list[dict[str, Any]],
+        groups: list[str],
+    ) -> dict[str, Any]:
+        return {
+            "pass_rate": None,
+            "jobs_passed": None,
+            "jobs_total": None,
+            "jobs_observed": None,
+            "jobs_failed": None,
+            "jobs_no_result": None,
+            "jobs_in_progress": None,
+            "groups": groups,
+            "jobs": jobs,
+            "coverage_matrix": _matrix_from_cells(
+                cells, mapping_pending or not mapping_exists or not ci_available
+            ),
+            "mapping_status": mapping_status,
+            "coverage_basis": "mapping_dims_or_hardware",
+            "window_days": config.window_days,
+            "include_workflows": list(config.include_workflows),
+            "manual_workflows": list(config.manual_workflows),
+            "manual_policy": config.manual_policy,
+            "shared_only_definition": config.shared_only_definition,
+        }
+
+    def pending_or_unavailable_cells(default: str = "pending") -> list[dict[str, Any]]:
+        cells: list[dict[str, Any]] = []
+        for cell in required_cells:
+            item = dict(cell)
+            item["status"] = default
+            item["suites"] = []
+            cells.append(item)
+        return cells
+
+    if mapping_pending:
+        cells = pending_or_unavailable_cells("pending")
+        ci = base_ci(mapping_status="pending", jobs=[], cells=cells, groups=[])
+        return (
+            ci,
+            "pending",
+            _status_detail("pending", dedicated=[], shared=[], config=config, mapping_exists=False),
+            "pending",
+            cells,
+        )
+
+    if not mapping_exists:
+        cells = pending_or_unavailable_cells("pending")
+        ci = base_ci(mapping_status="missing", jobs=[], cells=cells, groups=[])
+        return (
+            ci,
+            "untested",
+            _status_detail("untested", dedicated=[], shared=[], config=config, mapping_exists=False),
+            "missing",
+            cells,
+        )
+
+    if not ci_available:
+        cells = pending_or_unavailable_cells("pending")
+        ci = base_ci(mapping_status="configured", jobs=[], cells=cells, groups=[])
+        return (
+            ci,
+            "none",
+            _status_detail("none", dedicated=[], shared=[], config=config, mapping_exists=True),
+            "pending",
+            cells,
+        )
+
+    filtered_jobs, _manual_count = _filter_ci_jobs(ci_jobs or [], config, now)
+    matched: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for entry in mapping_entries:
+        candidates = [
+            job
+            for job in filtered_jobs
+            if job["suite"] == entry["suite"] and _entry_matches_job(entry, job)
+        ]
+        if not candidates:
+            continue
+        latest = max(
+            candidates,
+            key=lambda job: (
+                job["time"],
+                job.get("job_id") if isinstance(job.get("job_id"), int) else 0,
+            ),
+        )
+        matched.append((entry, latest))
+
+    dedicated = [(entry, job) for entry, job in matched if entry["scope"] == "model"]
+    shared = [(entry, job) for entry, job in matched if entry["scope"] == "shared"]
+    jobs_out = [_public_job(job, entry) for entry, job in matched]
+    group_set = {job.get("group") for _, job in dedicated if job.get("group")}
+    groups = [group for group in _GROUP_ORDER if group in group_set]
+    groups.extend(sorted(group_set - set(groups)))
+
+    # Evaluate coverage for every required cell.
+    cells: list[dict[str, Any]] = []
+    for cell in required_cells:
+        covering = [
+            (entry, job)
+            for entry, job in matched
+            if _mapping_covers_cell(entry, job, cell)
+        ]
+        item = dict(cell)
+        item["status"] = "covered" if covering else "missing"
+        item["suites"] = sorted({entry["suite"] for entry, _job in covering})
+        cells.append(item)
+
+    # Status from the dedicated jobs (shared jobs count as coverage only).
+    verdicts = [job["verdict"] for _entry, job in dedicated]
+    failing = sum(1 for verdict in verdicts if verdict == "failing")
+    in_progress = sum(1 for verdict in verdicts if verdict == "in_progress")
+    passing = sum(1 for verdict in verdicts if verdict == "passing")
+    no_result = sum(1 for verdict in verdicts if verdict == "no_result")
+    if not dedicated:
+        status = "shared_only" if shared else "not_scheduled"
+    elif failing:
+        status = "failing"
+    elif in_progress:
+        status = "in_progress"
+    elif passing == len(dedicated):
+        status = "passing"
+    else:
+        status = "no_result"
+
+    rated = passing + failing
+    ci = base_ci(
+        mapping_status="configured",
+        jobs=jobs_out,
+        cells=cells,
+        groups=groups,
+    )
+    ci.update(
+        {
+            "jobs_passed": passing,
+            "jobs_total": rated,
+            "jobs_observed": len(dedicated),
+            "jobs_failed": failing,
+            "jobs_no_result": no_result,
+            "jobs_in_progress": in_progress,
+            "pass_rate": round(100.0 * passing / rated, 1) if rated else None,
+        }
+    )
+    ci["coverage_matrix"] = _matrix_from_cells(cells, False)
+
+    if not dedicated:
+        field_status = "partial"
+    else:
+        field_status = "confirmed"
+    detail = _status_detail(
+        status,
+        dedicated=dedicated,
+        shared=shared,
+        config=config,
+        mapping_exists=True,
+    )
+    return ci, status, detail, field_status, cells
+
+
+# ---------------------------------------------------------------------------
+# Signals and model records
+# ---------------------------------------------------------------------------
+
+
+def _model_signals(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    signals: list[dict[str, Any]] = []
+    recipe = record.get("recipe") or {}
+    key = record["key"]
+    required = recipe.get("required_cells") or []
+    image = recipe.get("image") or {}
+    missing_hws: list[str] = []
+    for hw in ("a3", "a5"):
+        if not any(cell.get("hw") == hw for cell in required):
+            continue
+        image_state = image.get(hw) or {}
+        if image_state.get("status") == "missing":
+            missing_hws.append(hw.upper())
+    if missing_hws:
+        signals.append(
+            {
+                "type": "missing_image",
+                "severity": "info",
+                "message": (
+                    f"Recipe does not declare an {', '.join(missing_hws)} image; "
+                    "missing images are non-blocking (NQ-07 A)."
+                ),
+                "url": recipe.get("cookbook_url"),
+                "model": key,
+                "count": len(missing_hws),
+            }
+        )
+    ci = record.get("ci") or {}
+    if record.get("status") == "failing":
+        failing_jobs = [
+            job
+            for job in ci.get("jobs", [])
+            if job.get("scope") == "model" and job.get("verdict") == "failing"
+        ]
+        signals.append(
+            {
+                "type": "ci_failing",
+                "severity": "warning",
+                "message": record.get("status_detail") or "model CI job is failing",
+                "url": failing_jobs[0].get("html_url") if failing_jobs else recipe.get("cookbook_url"),
+                "model": key,
+                "count": len(failing_jobs) or 1,
+            }
+        )
+    if ci.get("mapping_status") == "configured":
+        missing_cells = [cell for cell in required if cell.get("status") == "missing"]
+        if missing_cells:
+            signals.append(
+                {
+                    "type": "coverage_gap",
+                    "severity": "warning",
+                    "message": (
+                        f"{len(missing_cells)} required recipe cell"
+                        f"{'s' if len(missing_cells) != 1 else ''} have no mapped CI coverage"
+                    ),
+                    "url": recipe.get("cookbook_url"),
+                    "model": key,
+                    "count": len(missing_cells),
+                }
+            )
+    return signals
+
+
+def _build_model_record(
+    model: Mapping[str, Any],
+    recipe_entries: Sequence[Mapping[str, Any]],
+    *,
+    recipe_available: bool,
+    config: Day0Config,
+    now: datetime,
+    ci_jobs: Sequence[Mapping[str, Any]] | None,
+    ci_available: bool,
+) -> dict[str, Any]:
+    key = str(model["key"]).strip()
+    name = str(model["name"]).strip()
+    family = str(model["family"]).strip()
+    raw_variants = model.get("variants")
+    if isinstance(raw_variants, list):
+        variants: str | None = ", ".join(str(item) for item in raw_variants if str(item).strip()) or None
+    elif isinstance(raw_variants, str) and raw_variants.strip():
+        variants = raw_variants.strip()
+    else:
+        variants = None
+    aliases = [str(item) for item in model.get("aliases") or [] if str(item).strip()]
+
+    matched, match_info = _match_recipes(model, recipe_entries)
+    recipe, recipe_field = _build_recipe_block(
+        model, matched, match_info, recipe_available=recipe_available
+    )
+    ci, status, status_detail, ci_field, cells = _build_ci_block(
+        model, recipe, config, now, ci_jobs, ci_available
+    )
+    recipe["required_cells"] = cells
+    checkpoints, checkpoint_field = _checkpoint_block(model, config)
+
+    record: dict[str, Any] = {
+        "key": key,
+        "family": family,
+        "name": name,
+        "variants": variants,
+        "aliases": aliases,
+        "status": status,
+        "status_detail": status_detail,
+        "fields_status": {
+            "ci": ci_field,
+            "recipe": recipe_field,
+            "checkpoints": checkpoint_field,
+            "deployment": "pending",
+            "prs": "pending",
+        },
+        "ci": ci,
+        "checkpoints": checkpoints,
+        "recipe": recipe,
+        "deployment": {"kinds": [], "status": "pending", "pending": True},
+        "prs": {"total": None, "merged": None, "items": [], "pending": True},
+    }
+    record["signals"] = _model_signals(record)
+    return record
+
+
+def _build_summary(
+    records: Sequence[Mapping[str, Any]],
+    config: Day0Config,
+    *,
+    ci_available: bool,
+) -> dict[str, Any]:
+    by_status = {status: 0 for status in STATUS_ENUM}
+    for record in records:
+        status = record.get("status", "unknown")
+        by_status[status] = by_status.get(status, 0) + 1
+    with_recipe = sum(
+        1
+        for record in records
+        if record["fields_status"].get("recipe") in ("confirmed", "partial")
+    )
+    if config.workflows_pending or not ci_available:
+        with_ci: int | None = None
+        ci_summary = {"jobs_passing": None, "jobs_rated": None, "pass_rate": None}
+    else:
+        with_ci = sum(
+            1
+            for record in records
+            if len((record.get("ci") or {}).get("jobs") or []) > 0
+        )
+        jobs_passed = sum(
+            int((record.get("ci") or {}).get("jobs_passed") or 0) for record in records
+        )
+        jobs_rated = sum(
+            int((record.get("ci") or {}).get("jobs_total") or 0) for record in records
+        )
+        ci_summary = {
+            "jobs_passing": jobs_passed,
+            "jobs_rated": jobs_rated,
+            "pass_rate": round(100.0 * jobs_passed / jobs_rated, 1)
+            if jobs_rated
+            else None,
+        }
+    if config.checkpoint_source_pending:
+        with_checkpoint: int | None = None
+    else:
+        with_checkpoint = sum(1 for record in records if record.get("checkpoints"))
+
+    total_cells = sum(
+        len((record.get("recipe") or {}).get("required_cells") or [])
+        for record in records
+    )
+    has_mapping = any(_mapping_entries(model) for model in config.models)
+    if config.workflows_pending or not has_mapping or not ci_available:
+        covered: int | None = None
+        missing: int | None = None
+    else:
+        covered = sum(
+            1
+            for record in records
+            for cell in (record.get("recipe") or {}).get("required_cells") or []
+            if cell.get("status") == "covered"
+        )
+        missing = sum(
+            1
+            for record in records
+            for cell in (record.get("recipe") or {}).get("required_cells") or []
+            if cell.get("status") == "missing"
+        )
+    return {
+        "models": len(records),
+        "by_status": by_status,
+        "with_ci": with_ci,
+        "with_recipe": with_recipe,
+        "with_checkpoint": with_checkpoint,
+        "deployable": None,
+        "ci": ci_summary,
+        "required_cells": {
+            "covered": covered,
+            "missing": missing,
+            "total": total_cells if records else None,
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Document assembly
+# ---------------------------------------------------------------------------
+
+
+def _recipe_parser_block(
+    stats: Mapping[str, Any] | None,
+    *,
+    config: Day0Config,
+    recipe_commit: str | None,
+    limitations: Sequence[str],
+    error: str | None,
+) -> dict[str, Any]:
+    if stats is None:
+        return {
+            "status": "unavailable",
+            "recipes_root": config.recipe_root,
+            "recipe_commit": recipe_commit,
+            "files_scanned": None,
+            "recipes_parsed": None,
+            "recipe_configs": None,
+            "benchmark_files": None,
+            "index_files": None,
+            "parse_failures": None,
+            "parse_ok": None,
+            "parse_partial": None,
+            "recipes_with_npu_cells": None,
+            "npu_cells": None,
+            "npu_cells_verified": None,
+            "npu_cells_unverified": None,
+            "npu_cells_verification_unknown": None,
+            "recipes_with_a3_cells": None,
+            "recipes_with_a5_cells": None,
+            "npu_recipes_with_a3_image": None,
+            "npu_recipes_with_a5_image": None,
+            "npu_recipes_missing_a3_image": None,
+            "npu_recipes_missing_a5_image": None,
+            "npu_hardware_without_static_cells": None,
+            "npu_benchmark_matches": None,
+            "recipes_with_checkpoint_candidates": None,
+            "checkpoint_candidates": None,
+            "recipes_with_explicit_checkpoints": None,
+            "recipes_with_hf_links": None,
+            "hf_links": None,
+            "limitations": list(limitations),
+            "limitation_counts": None,
+            "error": error,
+            "note": (
+                "Readiness only: recipe parsing is unavailable, so no recipe "
+                "readiness counts are reported. Recipe data is not model coverage."
+            ),
+        }
+    failures = int(stats.get("parse_failures") or 0)
+    return {
+        "status": "ready" if failures == 0 else "partial",
+        "recipes_root": config.recipe_root,
+        "recipe_commit": recipe_commit,
+        "files_scanned": stats.get("files_scanned"),
+        "recipes_parsed": stats.get("recipes_parsed"),
+        "recipe_configs": stats.get("recipe_configs"),
+        "benchmark_files": stats.get("benchmark_files"),
+        "index_files": stats.get("index_files"),
+        "parse_failures": stats.get("parse_failures"),
+        "parse_ok": stats.get("parse_ok"),
+        "parse_partial": stats.get("parse_partial"),
+        "recipes_with_npu_cells": stats.get("recipes_with_npu_cells"),
+        "npu_cells": stats.get("npu_cells"),
+        "npu_cells_verified": stats.get("npu_cells_verified"),
+        "npu_cells_unverified": stats.get("npu_cells_unverified"),
+        "npu_cells_verification_unknown": stats.get("npu_cells_verification_unknown"),
+        "recipes_with_a3_cells": stats.get("recipes_with_a3_cells"),
+        "recipes_with_a5_cells": stats.get("recipes_with_a5_cells"),
+        "npu_recipes_with_a3_image": stats.get("npu_recipes_with_a3_image"),
+        "npu_recipes_with_a5_image": stats.get("npu_recipes_with_a5_image"),
+        "npu_recipes_missing_a3_image": stats.get("npu_recipes_missing_a3_image"),
+        "npu_recipes_missing_a5_image": stats.get("npu_recipes_missing_a5_image"),
+        "npu_hardware_without_static_cells": stats.get("npu_hardware_without_static_cells"),
+        "npu_benchmark_matches": stats.get("npu_benchmark_matches"),
+        "recipes_with_checkpoint_candidates": stats.get("recipes_with_checkpoint_candidates"),
+        "checkpoint_candidates": stats.get("checkpoint_candidates"),
+        "recipes_with_explicit_checkpoints": stats.get("recipes_with_explicit_checkpoints"),
+        "recipes_with_hf_links": stats.get("recipes_with_hf_links"),
+        "hf_links": stats.get("hf_links"),
+        "limitations": list(limitations),
+        "limitation_counts": dict(stats.get("limitation_counts") or {}),
+        "error": None,
+        "note": (
+            "Readiness only: parsed recipe files/cells are not model coverage and "
+            "are never added to the model list. "
+            + (
+                "The model list is pending (P-01)."
+                if config.model_list_pending
+                else "The model list comes from config/day0_models.yml."
+            )
+        ),
+    }
+
+
+def _modules_block(
+    config: Day0Config,
+    *,
+    recipe_status: str,
+    ci_available: bool,
+) -> dict[str, Any]:
+    pending_ids = {item["key"]: item.get("id") for item in config.pending_details()}
+
+    def state(status: str, key: str | None = None) -> dict[str, Any]:
+        return {
+            "status": status,
+            "pending": [pending_ids[key]] if key and key in pending_ids else [],
+        }
+
+    model_pending = config.model_list_pending
+    signals_status = (
+        "pending"
+        if model_pending
+        else ("partial" if config.workflows_pending else "ready")
+    )
+    return {
+        "models": state("pending" if model_pending else "ready", "model_list" if model_pending else None),
+        "ci": state(
+            "pending"
+            if config.workflows_pending
+            else ("ready" if ci_available else "unavailable"),
+            "workflows" if config.workflows_pending else None,
+        ),
+        "recipes": {"status": recipe_status, "pending": []},
+        "checkpoints": state(
+            "pending" if config.checkpoint_source_pending else "ready",
+            "checkpoint_source" if config.checkpoint_source_pending else None,
+        ),
+        "signals": {"status": signals_status, "pending": []},
+        "deployment": {"status": "pending", "pending": []},
+        "prs": {"status": "pending", "pending": []},
+    }
+
+
+def _source_block(
+    config: Day0Config,
+    *,
+    recipe_commit: str | None,
+    stats: Mapping[str, Any] | None,
+    ci_available: bool,
+) -> dict[str, Any]:
+    tree_ref = recipe_commit or "main"
+    return {
+        "models_config_version": config.version,
+        "models_config_path": (
+            str(config.source_path).replace("\\", "/")
+            if config.source_path is not None
+            else None
+        ),
+        "recipe_commit": recipe_commit,
+        "recipe_repo": config.repo,
+        "recipes_dir": config.recipe_root,
+        "recipe_tree_url": f"https://github.com/{config.repo}/tree/{tree_ref}/{config.recipe_root}",
+        "recipes_parsed": stats.get("recipes_parsed") if stats else None,
+        "recipe_configs": stats.get("recipe_configs") if stats else None,
+        "npu_cells": stats.get("npu_cells") if stats else None,
+        "prs_source": "pending",
+        "prs_source_pending": True,
+        "ci_source": "pending" if config.workflows_pending else config.ci_source,
+        "ci_source_pending": config.workflows_pending,
+        "ci_data_loaded": bool(ci_available),
+        "cookbook_base_url": config.cookbook_base_url,
+    }
+
+
+def _coerce_config(
+    config: Day0Config | str | os.PathLike[str] | Mapping[str, Any] | None,
+    *,
+    at: str,
+) -> tuple[Day0Config, list[dict[str, str]], bool]:
+    warnings: list[dict[str, str]] = []
+    degraded = False
+    if isinstance(config, Day0Config):
+        return config, warnings, False
+    source_path: str | None = None
+    try:
+        if config is None:
+            default = Path("config/day0_models.yml")
+            if default.is_file():
+                return load_config(default), warnings, False
+            raise Day0ConfigError(f"no Day-0 config provided and {default} was not found")
+        if isinstance(config, (str, os.PathLike)):
+            source_path = str(config)
+            return load_config(config), warnings, False
+        if isinstance(config, Mapping):
+            return parse_config_dict(config, source="<inline config>"), warnings, False
+        raise Day0ConfigError(
+            f"unsupported config type: {type(config).__name__}"
+        )
+    except (Day0ConfigError, OSError, ValueError) as exc:
+        warnings.append(
+            _warning(
+                "CONFIG_LOAD_FAILED",
+                (
+                    f"Day-0 config could not be loaded: {exc}. "
+                    "Continuing with an empty model list; pending inputs remain pending."
+                ),
+                source_path or "<config>",
+                at,
+            )
+        )
+        degraded = True
+        return _fallback_config(source_path), warnings, degraded
+
+
+def collect_day0(
+    client: Any,
+    config: Day0Config | str | os.PathLike[str] | Mapping[str, Any] | None,
+    site_dir: str | os.PathLike[str],
+    data_dir: str | os.PathLike[str],
+    now: datetime | None = None,
+    *,
+    ci_jobs: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Collect Day-0 recipe readiness, apply pending status rules and publish.
+
+    ``now`` must be timezone-aware (or ``None`` for the current UTC instant).
+    ``config`` may be a :class:`Day0Config`, a path to ``day0_models.yml``, or a
+    raw mapping; an unreadable config becomes an actionable warning and an
+    empty-model status document rather than an invalid/partial JSON file.
+
+    ``ci_jobs`` lets a caller (or a test) supply normalized CI observations;
+    when omitted and the workflow input is confirmed, jobs are read from the
+    published Nightly run details under ``site_dir/api/nightly-ci/runs``. While
+    ``workflows_pending`` is true no CI data affects model statuses: rows stay
+    ``pending``. ``client`` is accepted for interface symmetry and is unused.
+
+    The document is written atomically to ``site_dir/api/day0/status.json`` and
+    returned.
+    """
+    _ = client  # No network access is needed in v1; kept for CLI symmetry.
+    if now is None:
+        now = datetime.now(UTC)
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime")
+    now = now.astimezone(UTC)
+    generated_at = _iso_utc(now)
+
+    site_path = Path(site_dir)
+    data_path = Path(data_dir)
+    warnings: list[dict[str, str]] = []
+    degraded = False
+
+    resolved_config, config_warnings, config_degraded = _coerce_config(
+        config, at=generated_at
+    )
+    warnings.extend(config_warnings)
+    degraded = degraded or config_degraded
+
+    repo_dir = Path(resolved_config.recipe_cache_dir)
+    if not repo_dir.is_absolute():
+        repo_dir = data_path / repo_dir
+    recipe_root = Path(resolved_config.recipe_root)
+    if not recipe_root.is_absolute():
+        recipe_root = repo_dir / recipe_root
+
+    recipe_commit, commit_error = _resolve_recipe_commit(
+        repo_dir, resolved_config.recipe_commit
+    )
+
+    catalog: dict[str, Any] | None = None
+    recipe_error: str | None = None
+    try:
+        catalog = build_catalog(
+            recipe_root, repo=resolved_config.repo, commit=recipe_commit
+        )
+    except FileNotFoundError as exc:
+        recipe_error = str(exc)
+        degraded = True
+        warnings.append(
+            _warning(
+                "RECIPE_SOURCE_MISSING",
+                (
+                    f"Recipe source not found at {recipe_root}: {exc}. "
+                    "Day-0 recipe readiness is unavailable; populate the local sglang "
+                    "cache (data/cache/sglang) to parse the cookbook configs."
+                ),
+                str(recipe_root),
+                generated_at,
+            )
+        )
+    except Exception as exc:  # Root-level failure: report, keep JSON valid.
+        recipe_error = f"{type(exc).__name__}: {exc}"
+        degraded = True
+        warnings.append(
+            _warning(
+                "RECIPE_PARSE_FAILED",
+                f"Recipe catalog could not be built from {recipe_root}: {recipe_error}",
+                str(recipe_root),
+                generated_at,
+            )
+        )
+
+    if catalog is not None:
+        failed_entries = [
+            entry
+            for entry in catalog.get("recipes", [])
+            if entry.get("parse_status") == "failed"
+        ]
+        for entry in failed_entries:
+            warnings.append(
+                _warning(
+                    "RECIPE_PARSE_FAILED",
+                    f"{entry.get('path')}: {entry.get('error', 'parse failed')}",
+                    str(entry.get("path")),
+                    generated_at,
+                )
+            )
+        if failed_entries:
+            degraded = True
+
+    if recipe_commit is None and catalog is not None:
+        degraded = True
+        warnings.append(
+            _warning(
+                "RECIPE_COMMIT_UNKNOWN",
+                (
+                    "Could not resolve the recipe source commit from the local sglang "
+                    f"checkout ({commit_error or 'unknown reason'}). Recipe source links "
+                    "fall back to main; set sources.recipe_commit in config/day0_models.yml "
+                    "to pin it."
+                ),
+                str(repo_dir),
+                generated_at,
+            )
+        )
+
+    stats = catalog.get("stats") if catalog is not None else None
+    recipe_limitations = (
+        list(catalog.get("limitations", [])) if catalog is not None else []
+    )
+    if recipe_error is not None:
+        recipe_limitations.append(recipe_error)
+    recipe_parser = _recipe_parser_block(
+        stats,
+        config=resolved_config,
+        recipe_commit=recipe_commit,
+        limitations=recipe_limitations,
+        error=recipe_error,
+    )
+
+    # CI observations are only loaded/used when the workflow input is confirmed.
+    ci_available = False
+    ci_loaded = False
+    ci_observations: list[Mapping[str, Any]] | None = None
+    if ci_jobs is not None:
+        ci_observations = list(ci_jobs)
+        ci_available = True
+        ci_loaded = True
+    elif not resolved_config.workflows_pending:
+        ci_observations, ci_available, ci_warnings = _load_ci_jobs(
+            site_path, resolved_config, at=generated_at
+        )
+        ci_loaded = True
+        warnings.extend(ci_warnings)
+        if ci_warnings:
+            degraded = True
+        if not ci_available:
+            degraded = True
+
+    recipe_entries: list[Mapping[str, Any]] = (
+        list(catalog.get("recipes", [])) if catalog is not None else []
+    )
+    recipe_available = catalog is not None
+    records: list[dict[str, Any]] = []
+    signals: list[dict[str, Any]] = []
+    if resolved_config.models:
+        for model in resolved_config.models:
+            record = _build_model_record(
+                model,
+                recipe_entries,
+                recipe_available=recipe_available,
+                config=resolved_config,
+                now=now,
+                ci_jobs=ci_observations,
+                ci_available=ci_available,
+            )
+            records.append(record)
+            signals.extend(record["signals"])
+        summary = _build_summary(
+            records, resolved_config, ci_available=ci_available
+        )
+        available = True
+    else:
+        summary = _empty_summary()
+        available = False
+
+    families: list[str] = []
+    for record in records:
+        if record["family"] not in families:
+            families.append(record["family"])
+
+    pending = list(resolved_config.pending_keys())
+    pending_details = resolved_config.pending_details()
+    sources = _source_block(
+        resolved_config,
+        recipe_commit=recipe_commit,
+        stats=stats,
+        ci_available=ci_available,
+    )
+    rules = {
+        "status": {
+            "window_days": resolved_config.window_days,
+            "include_workflows": list(resolved_config.include_workflows),
+            "manual_workflows": list(resolved_config.manual_workflows),
+            "manual_policy": resolved_config.manual_policy,
+            "shared_only_definition": resolved_config.shared_only_definition,
+            "workflows_pending": resolved_config.workflows_pending,
+            "mapping": "pending" if resolved_config.workflows_pending else "configured",
+            "coverage_basis": "mapping_dims_or_hardware",
+            "ci_source": "nightly-ci run details" if not resolved_config.workflows_pending else "pending",
+        },
+        "image": dict(resolved_config.image_policy),
+        "checkpoint": dict(resolved_config.checkpoint_policy),
+    }
+
+    document: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": generated_at,
+        "timezone": resolved_config.timezone,
+        "source": {
+            "repo": resolved_config.repo,
+            "commit": recipe_commit or "",
+            "collected_by": "collector-cli",
+        },
+        "degraded": bool(degraded),
+        "warnings": warnings,
+        "available": available,
+        "families": families,
+        "statuses": list(STATUS_ENUM),
+        "models": records,
+        "summary": summary,
+        "signals": signals,
+        "sources": sources,
+        "pending": pending,
+        "pending_details": pending_details,
+        "modules": _modules_block(
+            resolved_config,
+            recipe_status=recipe_parser["status"],
+            ci_available=ci_available,
+        ),
+        "rules": rules,
+        "recipe_parser": recipe_parser,
+    }
+    write_status(site_path, document)
+    return document
+
+
+__all__ = [
+    "STATUS_ENUM",
+    "collect_day0",
+]

@@ -1,0 +1,127 @@
+"""Shared fixtures for Day-0 unit/contract tests (no network, no real clone needed)."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+from collector.common.timeutil import parse_utc
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+FIXTURE_CONFIGS = REPO_ROOT / "tests" / "fixtures" / "day0" / "configs"
+REAL_RECIPE_ROOT = REPO_ROOT / "data" / "cache" / "sglang" / "docs" / "src" / "snippets" / "configs"
+REAL_DATA_DIR = REPO_ROOT / "data"
+REAL_CONFIG_PATH = REPO_ROOT / "config" / "day0_models.yml"
+
+FIXTURE_COMMIT = "fixture-commit-0123456789abcdef"
+NOW = parse_utc("2026-12-24T13:30:00Z")
+NOW_ISO = "2026-12-24T13:30:00Z"
+
+# DeepSeek-V4.1 fixture recipe: 4 NPU cells, no A3/A5 image, function runModes.
+DEEPSEEK_PATH = "docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx"
+GLM_PATH = "docs/src/snippets/configs/zai-org/glm-5.1-ascend.jsx"
+QWEN3_PATH = "docs/src/snippets/configs/Qwen/qwen3-ascend.jsx"
+
+DEEPSEEK_CELL_KEYS = {
+    "hw=a3|nodes=single|quant=w8a8|strategy=balanced|variant=flash-1017",
+    "hw=a5|nodes=single|quant=fp4|strategy=balanced|variant=flash-1017",
+    "hw=a3|nodes=single|quant=w4a8|strategy=balanced|variant=flash-1214",
+    "hw=a5|nodes=single|quant=fp4|strategy=balanced|variant=flash-1214",
+}
+
+
+def write_fixture_data(base: Path) -> Path:
+    """Create a temp ``data`` tree with the three fixture recipes under cache/sglang."""
+    data_dir = base / "data"
+    target = data_dir / "cache" / "sglang" / "docs" / "src" / "snippets" / "configs"
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(FIXTURE_CONFIGS, target)
+    return data_dir
+
+
+def base_config(
+    models: list[dict[str, Any]] | None = None,
+    *,
+    workflows_pending: bool = False,
+    checkpoint_source_pending: bool = False,
+    window_days: int = 14,
+    recipe_commit: str | None = FIXTURE_COMMIT,
+    **overrides: Any,
+) -> dict[str, Any]:
+    """Build an inline Day-0 config for fixture data."""
+    config: dict[str, Any] = {
+        "version": 1,
+        "timezone": "Asia/Shanghai",
+        "models": models or [],
+        "status": {
+            "window_days": window_days,
+            "include_workflows": [
+                "nightly-test-npu.yml",
+                "nightly-pr-test-npu.yml",
+                "pr-test-npu.yml",
+            ],
+            "manual_workflows": ["full-test-npu.yml"],
+            "manual_policy": "separate_not_counted",
+            "workflows_pending": workflows_pending,
+        },
+        "sources": {
+            "repo": "sgl-project/sglang",
+            "recipe_cache_dir": "cache/sglang",
+            "recipe_root": "docs/src/snippets/configs",
+            "recipe_commit": recipe_commit,
+        },
+        "checkpoint_policy": {"source_pending": checkpoint_source_pending},
+        "image_policy": {"source": "recipe", "ci_default_as_recipe": False},
+    }
+    config.update(overrides)
+    return config
+
+
+def pending_config() -> dict[str, Any]:
+    """Inline config with no models and pending workflows/checkpoints."""
+    return base_config(
+        [],
+        workflows_pending=True,
+        checkpoint_source_pending=True,
+    )
+
+
+def model(
+    key: str,
+    name: str,
+    family: str = "Test",
+    **overrides: Any,
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {"key": key, "name": name, "family": family}
+    entry.update(overrides)
+    return entry
+
+
+def ci_job(
+    suite: str,
+    *,
+    workflow: str = "nightly-test-npu.yml",
+    hardware: str | None = "a3",
+    status: str = "completed",
+    conclusion: str | None = "success",
+    when: str = "2026-12-20T10:00:00Z",
+    job_id: int = 1001,
+    run_id: int = 5001,
+    html_url: str | None = None,
+    name: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "workflow": workflow,
+        "suite": suite,
+        "hardware": hardware,
+        "status": status,
+        "conclusion": conclusion,
+        "completed_at": when if status == "completed" else None,
+        "created_at": when,
+        "job_id": job_id,
+        "run_id": run_id,
+        "html_url": html_url or f"https://github.com/sgl-project/sglang/actions/runs/{run_id}/job/{job_id}",
+        "name": name or suite,
+    }

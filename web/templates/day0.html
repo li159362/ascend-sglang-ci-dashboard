@@ -9,28 +9,135 @@
   <div class="col">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
       <div>
-        <h1 class="display-6"><i class="bi bi-rocket-takeoff"></i> Day-0 Models</h1>
-        <p class="text-muted mb-0">Model readiness on Ascend NPU — CI pipelines, recipes, images and checkpoints</p>
+        <h1 class="display-6 mb-1"><i class="bi bi-rocket-takeoff"></i> Day-0 Models</h1>
+        <p class="text-muted mb-0">Ascend NPU model readiness — model CI status, cookbook recipe cells, recipe images and checkpoint links for the confirmed Day-0 model list.</p>
+      </div>
+      <div class="d-flex align-items-center flex-wrap gap-2" id="day0-actions">
+        <span class="badge bg-light text-dark border fw-normal" id="day0-window-badge" hidden><i class="bi bi-calendar3"></i> <span data-window-days>14</span>-day window</span>
+        <a href="#" class="btn btn-outline-secondary btn-sm" id="day0-recipe-source" target="_blank" rel="noopener" hidden title="Open the cookbook recipe configs in sgl-project/sglang"><i class="bi bi-code-slash"></i> Recipe source</a>
+        <a href="#" class="btn btn-outline-primary btn-sm" id="day0-status-link" target="_blank" rel="noopener" hidden title="Open the published Day-0 status JSON"><i class="bi bi-filetype-json"></i> status.json</a>
       </div>
     </div>
   </div>
 </div>
 
-<div class="alert alert-info d-flex align-items-start gap-2" role="status" id="day0-pending">
-  <i class="bi bi-hourglass-split mt-1"></i>
-  <div>
-    <strong>Day-0 data is pending business inputs.</strong>
-    <p class="mb-0">Model list, CI pipeline mapping and checkpoint list are not configured yet. No model readiness is claimed until those inputs are confirmed.</p>
+{# Static fallback so the pending business inputs are visible even before the
+   data request completes (or if it fails); day0.js hydrates this from
+   pending_details. #}
+<section class="card border-warning mb-3" id="day0-pending" aria-labelledby="day0-pending-title">
+  <div class="card-header bg-warning-subtle d-flex justify-content-between align-items-center flex-wrap gap-2 py-2">
+    <h6 class="mb-0" id="day0-pending-title"><i class="bi bi-hourglass-split"></i> Pending business confirmation</h6>
+    <span class="badge bg-warning text-dark" id="day0-pending-badge">P-01 · P-02 · P-03</span>
   </div>
-</div>
+  <div class="card-body py-2">
+    <p class="small text-muted mb-2" id="day0-pending-intro">These inputs are required before model readiness can be computed. Until they are confirmed, no model list, CI status or checkpoint coverage is claimed on this page.</p>
+    <div class="row g-2" id="day0-pending-items">
+      <div class="col-md-4">
+        <div class="day0-pending-item">
+          <div class="d-flex align-items-center gap-2 mb-1"><span class="badge bg-warning text-dark">P-01</span><strong>Model list</strong></div>
+          <p class="small text-muted mb-0">Which models, families, variants and aliases should Day-0 show? No recipe model is added automatically.</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="day0-pending-item">
+          <div class="d-flex align-items-center gap-2 mb-1"><span class="badge bg-warning text-dark">P-02</span><strong>Workflows</strong></div>
+          <p class="small text-muted mb-0">Which workflows feed Day-0, and how do jobs map through suites to models? Model CI statuses stay pending.</p>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="day0-pending-item">
+          <div class="d-flex align-items-center gap-2 mb-1"><span class="badge bg-warning text-dark">P-03</span><strong>Checkpoint list/source</strong></div>
+          <p class="small text-muted mb-0">Fixed checkpoint list/source; links only, with no download or availability verification.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
 
-<div class="card" id="day0-empty">
-  <div class="card-body text-center py-5">
-    <div class="display-6 text-muted mb-2"><i class="bi bi-rocket-takeoff"></i></div>
-    <h5 class="mb-2">Day-0 models are not available yet</h5>
-    <p class="text-muted mb-3">The Day-0 models list, pipeline coverage and checkpoint links will appear here once the model list, pipeline mapping and checkpoint list are confirmed.</p>
-    <span class="badge bg-secondary"><i class="bi bi-hourglass-split"></i> Pending</span>
+<noscript>
+  <div class="alert alert-warning" role="note">
+    <strong>Day-0 models are not available yet.</strong>
+    Model list, CI pipeline mapping and checkpoint list are not configured yet. Pending inputs: model list (P-01), workflows (P-02), checkpoint list/source (P-03). Enable JavaScript to load the published readiness data and recipe parser summary.
   </div>
+</noscript>
+
+<div id="day0-loading" class="text-center py-5">
+  <div class="spinner-border text-primary" role="status" aria-hidden="true"></div>
+  <p class="mt-2 text-muted">Loading the Day-0 readiness data…</p>
+</div>
+<div id="day0-error" class="alert alert-warning d-none" role="alert"></div>
+
+<div id="day0-content" class="d-none">
+  <div id="day0-signals" class="mb-3" style="font-size: 0.85rem;"></div>
+
+  <div class="row g-3 mb-3" id="day0-summary"></div>
+
+  <section class="card mb-3" id="day0-models" aria-labelledby="day0-models-title">
+    <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center flex-wrap gap-2 py-2">
+      <h6 class="mb-0" id="day0-models-title"><i class="bi bi-grid-3x3-gap"></i> Models</h6>
+      <div class="d-flex gap-2 align-items-center flex-wrap">
+        <div class="btn-group btn-group-sm" role="group" id="day0-families" aria-label="Family filter"></div>
+        <select class="form-select form-select-sm py-0" id="day0-status" style="width: auto;" aria-label="Status filter" disabled>
+          <option value="">All statuses</option>
+        </select>
+      </div>
+    </div>
+    <div class="card-body p-0">
+      <div id="day0-empty-state" class="text-center py-5">
+        <div class="display-6 text-muted mb-2"><i class="bi bi-rocket-takeoff"></i></div>
+        <h5 class="mb-2">Model list not confirmed yet</h5>
+        <p class="text-muted mb-3 mx-auto day0-empty-copy">Day-0 is driven by the confirmed model list (P-01). The page does not infer a list from cookbook recipes; the recipe-parser card below is readiness information only and never adds models.</p>
+        <span class="badge day0-status day0-status--pending"><i class="bi bi-hourglass-split"></i> Pending P-01</span>
+      </div>
+      <div class="table-responsive d-none" id="day0-table-wrap">
+        <table class="table table-sm table-hover align-middle mb-0 day0-table" style="font-size: 0.85rem;">
+          <thead class="table-light">
+            <tr>
+              <th style="min-width: 190px;">Model</th>
+              <th style="width: 190px;" title="Newest result of model-dedicated CI jobs in the 14-day window; shared/generic jobs are coverage only">CI pass rate</th>
+              <th style="min-width: 260px;" title="Required cookbook recipe cells (A3/A5) and mapped CI coverage">CI coverage</th>
+              <th style="width: 180px;" title="Docker image the cookbook recipe declares for A3/A5">Recipe image</th>
+              <th style="width: 120px;" title="NPU hardware (A3/A5) declared by the recipe">Recipe NPU</th>
+              <th style="width: 170px;" title="Checkpoint links (P-03 pending)">Checkpoints</th>
+              <th style="width: 32px;"></th>
+            </tr>
+          </thead>
+          <tbody id="day0-rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="card mb-3" id="day0-recipe-card" aria-labelledby="day0-recipe-title">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2 py-2">
+      <h6 class="mb-0" id="day0-recipe-title"><i class="bi bi-code-slash"></i> Recipe parser <span class="badge bg-light text-dark border fw-normal ms-1">readiness only</span></h6>
+      <span id="day0-recipe-status"></span>
+    </div>
+    <div class="card-body py-3">
+      <p class="small text-muted mb-2">Static extraction from <code>docs/src/snippets/configs/**/*.jsx</code> (recipe code is never executed). These are parser readiness statistics, <strong>not</strong> model coverage: recipe candidates are never added to the model list.</p>
+      <div class="row g-3" id="day0-recipe-stats"></div>
+      <p class="small text-muted mb-0 mt-2" id="day0-recipe-note"></p>
+      <details class="mt-2" id="day0-recipe-details">
+        <summary class="small text-muted">Parse coverage &amp; limitations</summary>
+        <ul class="small text-muted mt-2 mb-0" id="day0-recipe-limitations"></ul>
+      </details>
+    </div>
+  </section>
+
+  <section class="card" id="day0-footnote">
+    <div class="card-body py-2 text-muted" style="font-size: 0.8rem;">
+      <div class="row g-2">
+        <div class="col-lg-4"><strong>CI pass rate</strong> is the fraction of this model's model-dedicated CI jobs whose newest result in the <span data-window-days>14</span>-day window passes. Only <code>nightly-test-npu</code>, <code>nightly-pr-test-npu</code> and <code>pr-test-npu</code> count; manual <code>full-test-npu</code> runs are kept separate and do not affect the status. Shared/generic jobs never decide pass rate. A model passes only when every dedicated job with a result passes; any failing dedicated job fails the model. Pass rate and status stay pending until workflows and the job → suite → model mapping are confirmed (P-02).</div>
+        <div class="col-lg-4"><strong>CI coverage</strong> starts from every required cookbook recipe cell: the recipe's A3/A5 cells with <code>hw</code>, <code>variant</code>, <code>quant</code>, <code>strategy</code> and <code>nodes</code> (extra match dimensions such as <code>pdMode</code> are retained). CI mapping is job → suite → model through each model's configured suites. A cell counts as covered when a mapped job on the cell's hardware ran in the window (dedicated or shared); suite mappings that carry cell dimensions narrow coverage further. Unmapped jobs never count. Pending until P-02.</div>
+        <div class="col-lg-4"><strong>Recipe image</strong> comes only from the recipe's <code>dockerImages</code> for A3/A5. A missing image is non-blocking (NQ-07 A) and is shown as <code>recipe 未声明</code>; <code>image.source</code> is <code>recipe</code> or <code>unknown</code> and never a CI default image. Image tags are documentation claims, not verified CI images or registry checks.</div>
+        <div class="col-lg-4"><strong>Recipe NPU cells</strong> are extracted statically from <code>docs/src/snippets/configs/**/*.jsx</code>; recipe code is never executed. <code>verified</code> comes from the recipe cell (A3/A5 only; A2 is not counted as an NPU cell). Computed/dynamic recipe values are reported as parser limitations. Parser readiness is not model coverage and never adds models.</div>
+        <div class="col-lg-4"><strong>Checkpoints</strong> are pending (P-03). Once confirmed they are links only (Hugging Face etc.) with no download or availability verification. Runner weight caches are not shown and there is no NPU Model Inventory gate (NQ-08/09). Recipe <code>modelNames</code> candidates are listed by the parser as unverified readiness info only and are never used as model checkpoints.</div>
+        <div class="col-lg-4"><strong>Status rule v1</strong> (NQ-04): 14-day window (Asia/Shanghai); nightly + nightly-pr + pr-test; <code>shared_only</code> = shared/generic coverage only; manual full runs are separate. <code>passing</code> = all dedicated results pass; <code>failing</code> = any dedicated job fails; <code>untested</code> = no CI mapping; <code>not_scheduled</code> = mapped suites with no job in the window; <code>none</code> = CI data source unavailable; <code>no_result</code> = jobs without a pass/fail result. Model list/workflows pending → status <code>pending</code>. Signals are rule-based (missing recipe image, failing CI, coverage gap); no AI or root-cause claims.</div>
+      </div>
+      <div class="mt-1" id="day0-legend"></div>
+      <div class="mt-1">All dates and times use Asia/Shanghai. Source commit and parser limits are recorded in the published <code>api/day0/status.json</code>. <span id="day0-pending-inputs">Pending inputs: model list (P-01), workflows (P-02), checkpoint list/source (P-03).</span></div>
+    </div>
+  </section>
 </div>
 {% endblock %}
 

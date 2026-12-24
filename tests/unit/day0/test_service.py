@@ -1,0 +1,977 @@
+"""Day-0 collector service tests: pending document, failure modes and status rules."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from collector.day0.config import load_config
+from collector.day0.recipes import build_catalog
+from collector.day0.service import STATUS_ENUM, collect_day0
+from tests.unit.day0.support import (
+    DEEPSEEK_PATH,
+    FIXTURE_COMMIT,
+    FIXTURE_CONFIGS,
+    GLM_PATH,
+    NOW,
+    NOW_ISO,
+    REAL_CONFIG_PATH,
+    REAL_DATA_DIR,
+    REAL_RECIPE_ROOT,
+    base_config,
+    ci_job,
+    model,
+    pending_config,
+    write_fixture_data,
+)
+
+DEEPSEEK_MODEL = {
+    "key": "deepseek-v4.1",
+    "name": "DeepSeek-V4.1",
+    "family": "DeepSeek",
+    "variants": "Flash",
+    "recipes": [DEEPSEEK_PATH],
+}
+GLM_MODEL = {
+    "key": "glm-5.1",
+    "name": "GLM-5.1",
+    "family": "GLM",
+    "recipes": [GLM_PATH],
+}
+
+
+def _run(
+    tmp_path: Path,
+    config: Any,
+    *,
+    jobs: list[dict[str, Any]] | None = None,
+    data_dir: Path | None = None,
+    site_dir: Path | None = None,
+):
+    data = data_dir if data_dir is not None else write_fixture_data(tmp_path)
+    site = site_dir if site_dir is not None else tmp_path / "site"
+    document = collect_day0(None, config, site, data, NOW, ci_jobs=jobs)
+    return document, site, data
+
+
+def _read_published(site: Path) -> dict[str, Any]:
+    return json.loads((site / "api" / "day0" / "status.json").read_text(encoding="utf-8"))
+
+
+def _model(document: dict[str, Any], key: str) -> dict[str, Any]:
+    return next(record for record in document["models"] if record["key"] == key)
+
+
+# ---------------------------------------------------------------------------
+# Pending document (the shipped v1 state)
+# ---------------------------------------------------------------------------
+
+
+def test_pending_document_matches_contract_and_is_published_atomically(tmp_path: Path):
+    config = replace(
+        load_config(REAL_CONFIG_PATH),
+        recipe_cache_dir="cache/sglang",
+        recipe_root="docs/src/snippets/configs",
+        recipe_commit=FIXTURE_COMMIT,
+    )
+    document, site, _data = _run(tmp_path, config)
+
+    published_path = site / "api" / "day0" / "status.json"
+    assert published_path.is_file()
+    assert _read_published(site) == document
+    assert sorted(path.name for path in published_path.parent.iterdir()) == ["status.json"]
+
+    assert document["schema_version"] == "0.1"
+    assert document["generated_at"] == NOW_ISO
+    assert document["timezone"] == "Asia/Shanghai"
+    assert document["source"] == {
+        "repo": "sgl-project/sglang",
+        "commit": FIXTURE_COMMIT,
+        "collected_by": "collector-cli",
+    }
+    assert document["degraded"] is False
+    assert document["warnings"] == []
+    assert document["available"] is False
+    assert document["models"] == []
+    assert document["families"] == []
+    assert document["statuses"] == list(STATUS_ENUM)
+    assert document["signals"] == []
+    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-02", "P-03"]
+    assert [item["key"] for item in document["pending_details"]] == document["pending"]
+    assert all(item["description"].strip() for item in document["pending_details"])
+
+    # Every summary value is unknown/pending, never a fake 0.
+    summary = document["summary"]
+    assert summary["models"] is None
+    assert summary["by_status"] is None
+    assert summary["with_ci"] is None
+    assert summary["with_recipe"] is None
+    assert summary["with_checkpoint"] is None
+    assert summary["deployable"] is None
+    assert summary["ci"] == {"jobs_passing": None, "jobs_rated": None, "pass_rate": None}
+    assert summary["required_cells"] == {
+        "covered": None,
+        "missing": None,
+        "total": None,
+    }
+
+    modules = document["modules"]
+    assert modules["models"] == {"status": "pending", "pending": ["P-01"]}
+    assert modules["ci"] == {"status": "pending", "pending": ["P-02"]}
+    assert modules["recipes"] == {"status": "ready", "pending": []}
+    assert modules["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
+    assert modules["signals"]["status"] == "pending"
+    assert modules["deployment"]["status"] == "pending"
+    assert modules["prs"]["status"] == "pending"
+
+    sources = document["sources"]
+    assert sources["models_config_version"] == 1
+    assert sources["recipe_commit"] == FIXTURE_COMMIT
+    assert sources["recipe_repo"] == "sgl-project/sglang"
+    assert sources["recipes_dir"] == "docs/src/snippets/configs"
+    assert sources["recipes_parsed"] == 3
+    assert sources["recipe_configs"] == 3
+    assert sources["npu_cells"] == 14
+    assert sources["ci_source"] == "pending"
+    assert sources["ci_source_pending"] is True
+    assert sources["prs_source"] == "pending"
+    assert sources["prs_source_pending"] is True
+    assert sources["recipe_tree_url"] == (
+        f"https://github.com/sgl-project/sglang/tree/{FIXTURE_COMMIT}/docs/src/snippets/configs"
+    )
+
+    parser = document["recipe_parser"]
+    assert parser["status"] == "ready"
+    assert parser["files_scanned"] == 3
+    assert parser["recipes_parsed"] == 3
+    assert parser["recipe_configs"] == 3
+    assert parser["benchmark_files"] == 0
+    assert parser["index_files"] == 0
+    assert parser["parse_failures"] == 0
+    assert parser["recipes_with_npu_cells"] == 3
+    assert parser["npu_cells"] == 14
+    assert parser["npu_cells_verified"] == 14
+    assert parser["npu_cells_unverified"] == 0
+    assert parser["npu_recipes_with_a3_image"] == 1
+    assert parser["npu_recipes_with_a5_image"] == 0
+    assert parser["checkpoint_candidates"] == 15
+    assert parser["note"].startswith("Readiness only")
+    assert "never added to the model list" in parser["note"]
+    assert parser["limitation_counts"] == {"dynamic_run_modes": 1}
+    assert any("No recipe in the current corpus declares an explicit checkpoints" in note for note in parser["limitations"])
+
+    rules = document["rules"]
+    assert rules["status"]["window_days"] == 14
+    assert rules["status"]["include_workflows"] == [
+        "nightly-test-npu.yml",
+        "nightly-pr-test-npu.yml",
+        "pr-test-npu.yml",
+    ]
+    assert rules["status"]["manual_workflows"] == ["full-test-npu.yml"]
+    assert rules["status"]["manual_policy"] == "separate_not_counted"
+    assert rules["status"]["workflows_pending"] is True
+    assert rules["image"]["ci_default_as_recipe"] is False
+    assert rules["image"]["missing_label"] == "recipe 未声明"
+    assert rules["checkpoint"]["links_only"] is True
+
+
+@pytest.mark.skipif(
+    not REAL_RECIPE_ROOT.is_dir(),
+    reason="local sglang recipe cache is not present (data/cache/sglang)",
+)
+def test_real_run_parses_all_240_recipes_into_pending_status(tmp_path: Path):
+    config = load_config(REAL_CONFIG_PATH)
+    site = tmp_path / "site"
+    document = collect_day0(None, config, site, REAL_DATA_DIR, NOW)
+    assert (site / "api" / "day0" / "status.json").is_file()
+    assert document["available"] is False
+    assert document["models"] == []
+    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
+    assert document["degraded"] is False
+    assert document["warnings"] == []
+    assert document["source"]["commit"].startswith("85f2e2f")
+    parser = document["recipe_parser"]
+    assert parser["status"] == "ready"
+    assert parser["files_scanned"] == 240
+    assert parser["recipes_parsed"] == 240
+    assert parser["recipe_configs"] == 185
+    assert parser["benchmark_files"] == 54
+    assert parser["index_files"] == 1
+    assert parser["parse_failures"] == 0
+    assert parser["recipes_with_npu_cells"] == 14
+    assert parser["npu_cells"] == 40
+    assert parser["npu_cells_verified"] == 36
+    assert parser["npu_cells_unverified"] == 4
+    assert parser["npu_recipes_with_a3_image"] == 11
+    assert parser["npu_recipes_with_a5_image"] == 2
+    assert parser["recipes_with_checkpoint_candidates"] == 87
+    assert parser["checkpoint_candidates"] == 219
+    assert parser["recipes_with_explicit_checkpoints"] == 0
+    assert parser["hf_links"] == 0
+    assert document["sources"]["recipes_parsed"] == 240
+    assert document["sources"]["recipe_commit"] == document["source"]["commit"]
+    assert document["summary"]["models"] is None
+    assert document["summary"]["ci"]["pass_rate"] is None
+    assert document["recipe_parser"]["note"].startswith("Readiness only")
+
+
+# ---------------------------------------------------------------------------
+# Failure modes: config/source/commit/parse failures still write valid JSON
+# ---------------------------------------------------------------------------
+
+
+def test_missing_config_reports_warning_and_keeps_valid_pending_document(tmp_path: Path):
+    data_dir = write_fixture_data(tmp_path)
+    site = tmp_path / "site"
+    document = collect_day0(
+        None, tmp_path / "missing.yml", site, data_dir, NOW
+    )
+    assert (site / "api" / "day0" / "status.json").is_file()
+    assert _read_published(site) == document
+    assert document["available"] is False
+    assert document["models"] == []
+    assert document["degraded"] is True
+    codes = [warning["code"] for warning in document["warnings"]]
+    assert "CONFIG_LOAD_FAILED" in codes
+    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-02", "P-03"]
+    assert document["pending_details"][0]["label"] == "Model list"
+    # Recipe parsing still runs even when the model config is unavailable.
+    assert document["recipe_parser"]["files_scanned"] == 3
+    assert document["recipe_parser"]["npu_cells"] == 14
+    assert document["summary"]["models"] is None
+
+
+def test_corrupt_config_reports_warning_and_writes_valid_json(tmp_path: Path):
+    data_dir = write_fixture_data(tmp_path)
+    corrupt = tmp_path / "day0_models.yml"
+    corrupt.write_text("version: [unclosed\n", encoding="utf-8")
+    document, site, _ = _run(tmp_path, corrupt, data_dir=data_dir)
+    assert document["available"] is False
+    assert document["degraded"] is True
+    assert any(w["code"] == "CONFIG_LOAD_FAILED" for w in document["warnings"])
+    assert _read_published(site) == document
+    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
+
+
+def test_missing_recipe_source_is_actionable_without_commit_noise(tmp_path: Path):
+    config = base_config(
+        [],
+        workflows_pending=True,
+        checkpoint_source_pending=True,
+        recipe_commit=None,
+        sources={
+            "repo": "sgl-project/sglang",
+            "recipe_cache_dir": "cache/sglang",
+            "recipe_root": "does/not/exist",
+            "recipe_commit": None,
+        },
+    )
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    document, site, _ = _run(tmp_path, config, data_dir=data_dir)
+    assert document["available"] is False
+    assert document["degraded"] is True
+    codes = [warning["code"] for warning in document["warnings"]]
+    assert codes == ["RECIPE_SOURCE_MISSING"]
+    assert "data/cache/sglang" in document["warnings"][0]["message"]
+    parser = document["recipe_parser"]
+    assert parser["status"] == "unavailable"
+    assert parser["files_scanned"] is None
+    assert parser["npu_cells"] is None
+    assert parser["limitations"]
+    assert parser["error"]
+    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
+    assert _read_published(site) == document
+
+
+def test_recipe_parse_failure_is_isolated_and_reported(tmp_path: Path):
+    data_dir = write_fixture_data(tmp_path)
+    config_root = data_dir / "cache" / "sglang" / "docs" / "src" / "snippets" / "configs"
+    (config_root / "broken.jsx").write_text(
+        'export const config = { modelName: "Broken", cells: [', encoding="utf-8"
+    )
+    document, site, _ = _run(tmp_path, pending_config(), data_dir=data_dir)
+    assert document["degraded"] is True
+    assert [warning["code"] for warning in document["warnings"]] == ["RECIPE_PARSE_FAILED"]
+    assert "broken.jsx" in document["warnings"][0]["message"]
+    parser = document["recipe_parser"]
+    assert parser["status"] == "partial"
+    assert parser["files_scanned"] == 4
+    assert parser["parse_failures"] == 1
+    assert parser["recipes_with_npu_cells"] == 3
+    assert parser["npu_cells"] == 14
+    assert _read_published(site) == document
+    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
+
+
+def test_unknown_commit_is_reported_when_source_is_parsed_without_git(tmp_path: Path):
+    config = base_config(
+        [],
+        workflows_pending=True,
+        checkpoint_source_pending=True,
+        recipe_commit=None,
+    )
+    document, site, _ = _run(tmp_path, config)
+    assert document["degraded"] is True
+    codes = [warning["code"] for warning in document["warnings"]]
+    assert codes == ["RECIPE_COMMIT_UNKNOWN"]
+    assert document["source"]["commit"] == ""
+    assert document["sources"]["recipe_commit"] is None
+    assert document["sources"]["recipe_tree_url"].endswith(
+        "/main/docs/src/snippets/configs"
+    )
+    assert document["recipe_parser"]["status"] == "ready"
+    assert _read_published(site) == document
+
+
+# ---------------------------------------------------------------------------
+# Status rules with a supplied model list and CI observations
+# ---------------------------------------------------------------------------
+
+
+def test_pending_workflows_keep_model_statuses_pending_without_fake_zeros(tmp_path: Path):
+    model_cfg = dict(DEEPSEEK_MODEL)
+    config = base_config(
+        [model_cfg],
+        workflows_pending=True,
+        checkpoint_source_pending=True,
+    )
+    document, site, _ = _run(tmp_path, config, jobs=[])
+    assert document["available"] is True
+    assert document["pending"] == ["workflows", "checkpoint_source"]
+    assert [item["key"] for item in document["pending_details"]] == [
+        "workflows",
+        "checkpoint_source",
+    ]
+    record = _model(document, "deepseek-v4.1")
+    assert record["status"] == "pending"
+    assert record["status_detail"] == "CI workflow mapping pending business confirmation (P-02)"
+    assert record["fields_status"]["ci"] == "pending"
+    assert record["fields_status"]["recipe"] == "confirmed"
+    assert record["recipe"]["files"] == [DEEPSEEK_PATH]
+    assert len(record["recipe"]["cells"]) == 4
+    assert len(record["recipe"]["required_cells"]) == 4
+    assert {cell["status"] for cell in record["recipe"]["required_cells"]} == {"pending"}
+    assert record["ci"]["mapping_status"] == "pending"
+    assert record["ci"]["pass_rate"] is None
+    assert record["ci"]["jobs_passed"] is None
+    assert record["ci"]["jobs_total"] is None
+    assert record["ci"]["jobs"] == []
+    assert record["ci"]["coverage_matrix"] == {"A3": {"w8a8": "pending", "w4a8": "pending"}, "A5": {"fp4": "pending"}}
+    # Missing image is a deterministic recipe fact and is non-blocking.
+    assert [signal["type"] for signal in record["signals"]] == ["missing_image"]
+    assert record["signals"][0]["severity"] == "info"
+    assert record["recipe"]["image"]["a3"]["source"] == "unknown"
+    assert record["recipe"]["image"]["a3"]["note"] == "recipe 未声明"
+
+    summary = document["summary"]
+    assert summary["models"] == 1
+    assert summary["by_status"]["pending"] == 1
+    assert summary["with_ci"] is None
+    assert summary["with_recipe"] == 1
+    assert summary["with_checkpoint"] is None
+    assert summary["deployable"] is None
+    assert summary["ci"] == {"jobs_passing": None, "jobs_rated": None, "pass_rate": None}
+    assert summary["required_cells"] == {
+        "covered": None,
+        "missing": None,
+        "total": 4,
+    }
+    assert document["modules"]["models"] == {"status": "ready", "pending": []}
+    assert document["modules"]["ci"] == {"status": "pending", "pending": ["P-02"]}
+    assert document["modules"]["signals"]["status"] == "partial"
+    assert "model list comes from config/day0_models.yml" in document["recipe_parser"]["note"]
+    assert _read_published(site) == document
+
+
+def test_passing_and_failing_rules_use_latest_windowed_dedicated_jobs(tmp_path: Path):
+    models = [
+        {
+            **DEEPSEEK_MODEL,
+            "ci": {"suites": ["ds-a3"], "shared_suites": ["shared"]},
+        },
+        {**GLM_MODEL, "ci": {"suites": ["glm-a3"]}},
+    ]
+    config = base_config(models)
+    jobs = [
+        # DeepSeek: old pass outside the 14-day window, newer failing run, then
+        # the newest run passes -> passing; manual/unknown/future runs ignored.
+        ci_job("ds-a3", when="2026-12-01T00:00:00Z", job_id=1, conclusion="success"),
+        ci_job("ds-a3", when="2026-12-20T10:00:00Z", job_id=2, conclusion="failure"),
+        ci_job("ds-a3", when="2026-12-22T10:00:00Z", job_id=3, conclusion="success"),
+        ci_job(
+            "ds-a3",
+            workflow="full-test-npu.yml",
+            when="2026-12-23T10:00:00Z",
+            job_id=4,
+            conclusion="failure",
+        ),
+        ci_job(
+            "ds-a3",
+            workflow="unrelated-workflow.yml",
+            when="2026-12-23T11:00:00Z",
+            job_id=5,
+            conclusion="failure",
+        ),
+        ci_job("ds-a3", when="2026-12-25T10:00:00Z", job_id=6, conclusion="failure"),
+        # A failing shared job counts for coverage only, never for pass rate.
+        ci_job(
+            "shared",
+            when="2026-12-21T10:00:00Z",
+            job_id=7,
+            conclusion="failure",
+        ),
+        # GLM: newest dedicated result fails -> failing.
+        ci_job("glm-a3", when="2026-12-20T10:00:00Z", job_id=20, conclusion="success"),
+        ci_job("glm-a3", when="2026-12-21T10:00:00Z", job_id=21, conclusion="failure"),
+    ]
+    document, site, _ = _run(tmp_path, config, jobs=jobs)
+
+    deepseek = _model(document, "deepseek-v4.1")
+    assert deepseek["status"] == "passing"
+    assert deepseek["status_detail"] == "1 model CI job passing (A3)"
+    assert deepseek["fields_status"]["ci"] == "confirmed"
+    assert deepseek["ci"]["pass_rate"] == 100.0
+    assert deepseek["ci"]["jobs_passed"] == 1
+    assert deepseek["ci"]["jobs_total"] == 1
+    assert deepseek["ci"]["jobs_observed"] == 1
+    assert deepseek["ci"]["jobs_failed"] == 0
+    assert deepseek["ci"]["groups"] == ["nightly"]
+    assert [job["job_id"] for job in deepseek["ci"]["jobs"]] == [3, 7]
+    assert [job["scope"] for job in deepseek["ci"]["jobs"]] == ["model", "shared"]
+    # Shared job is recorded with its own failing verdict but does not fail the model.
+    assert deepseek["ci"]["jobs"][1]["verdict"] == "failing"
+    assert deepseek["ci"]["coverage_matrix"] == {
+        "A3": {"w8a8": "covered", "w4a8": "covered"},
+        "A5": {"fp4": "missing"},
+    }
+    cells = {cell["key"]: cell for cell in deepseek["recipe"]["required_cells"]}
+    assert cells["hw=a3|nodes=single|quant=w8a8|strategy=balanced|variant=flash-1017"]["status"] == "covered"
+    assert cells["hw=a3|nodes=single|quant=w4a8|strategy=balanced|variant=flash-1214"]["status"] == "covered"
+    assert cells["hw=a5|nodes=single|quant=fp4|strategy=balanced|variant=flash-1017"]["status"] == "missing"
+    assert cells["hw=a3|nodes=single|quant=w8a8|strategy=balanced|variant=flash-1017"]["suites"] == [
+        "ds-a3",
+        "shared",
+    ]
+    assert sorted(signal["type"] for signal in deepseek["signals"]) == [
+        "coverage_gap",
+        "missing_image",
+    ]
+    assert {signal["type"]: signal["count"] for signal in deepseek["signals"]} == {
+        "missing_image": 2,
+        "coverage_gap": 2,
+    }
+
+    glm = _model(document, "glm-5.1")
+    assert glm["status"] == "failing"
+    assert glm["status_detail"] == "1 of 1 model CI job failing (A3)"
+    assert glm["fields_status"]["ci"] == "confirmed"
+    assert glm["ci"]["pass_rate"] == 0.0
+    assert glm["ci"]["jobs_passed"] == 0
+    assert glm["ci"]["jobs_total"] == 1
+    assert glm["ci"]["jobs_failed"] == 1
+    assert [job["job_id"] for job in glm["ci"]["jobs"]] == [21]
+    assert glm["recipe"]["image"]["a3"]["source"] == "recipe"
+    assert glm["recipe"]["image"]["a3"]["value"] == "quay.io/ascend/sglang:main-cann9.2.0-a3"
+    assert [signal["type"] for signal in glm["signals"]] == ["ci_failing"]
+    assert glm["signals"][0]["severity"] == "warning"
+    assert glm["signals"][0]["url"].endswith("/job/21")
+    # GLM has only A3 cells and has an A3 recipe image, so no missing-image signal.
+    assert glm["signals"][0]["type"] != "missing_image"
+
+    summary = document["summary"]
+    assert summary["models"] == 2
+    assert summary["by_status"]["passing"] == 1
+    assert summary["by_status"]["failing"] == 1
+    assert summary["with_ci"] == 2
+    assert summary["with_recipe"] == 2
+    assert summary["with_checkpoint"] == 0
+    assert summary["ci"] == {"jobs_passing": 1, "jobs_rated": 2, "pass_rate": 50.0}
+    assert summary["required_cells"] == {"covered": 5, "missing": 2, "total": 7}
+    assert sorted(signal["type"] for signal in document["signals"]) == [
+        "ci_failing",
+        "coverage_gap",
+        "missing_image",
+    ]
+    assert _read_published(site) == document
+
+
+def test_in_progress_no_result_shared_only_untested_and_not_scheduled(tmp_path: Path):
+    models = [
+        model("inprog", "In Progress", ci={"suites": ["ip"]}),
+        model("noresult", "No Result", ci={"suites": ["nr"]}),
+        {
+            **model("shared", "Shared Only", ci={"shared_suites": ["shared2"]}),
+            "recipes": [DEEPSEEK_PATH],
+        },
+        model("untested", "Untested"),
+        model("notsched", "Not Scheduled", ci={"suites": ["never"]}),
+    ]
+    config = base_config(models)
+    jobs = [
+        ci_job("ip", status="in_progress", conclusion=None, when="2026-12-24T10:00:00Z", job_id=1),
+        ci_job("nr", status="completed", conclusion="skipped", when="2026-12-20T10:00:00Z", job_id=2),
+        ci_job("shared2", status="completed", conclusion="success", when="2026-12-20T10:00:00Z", job_id=3),
+        ci_job("unmapped", status="completed", conclusion="failure", when="2026-12-20T10:00:00Z", job_id=4),
+    ]
+    document, _site, _ = _run(tmp_path, config, jobs=jobs)
+
+    inprog = _model(document, "inprog")
+    assert inprog["status"] == "in_progress"
+    assert inprog["status_detail"] == "model CI job in progress"
+    assert inprog["ci"]["jobs_observed"] == 1
+    assert inprog["ci"]["jobs_in_progress"] == 1
+    assert inprog["ci"]["jobs_total"] == 0
+    assert inprog["ci"]["pass_rate"] is None
+    assert inprog["fields_status"]["ci"] == "confirmed"
+
+    noresult = _model(document, "noresult")
+    assert noresult["status"] == "no_result"
+    assert "no result" in noresult["status_detail"]
+    assert noresult["ci"]["jobs_no_result"] == 1
+    assert noresult["ci"]["jobs_total"] == 0
+    assert noresult["ci"]["pass_rate"] is None
+
+    shared = _model(document, "shared")
+    assert shared["status"] == "shared_only"
+    assert shared["status_detail"] == (
+        "only shared/generic CI coverage (1 suite); no model-dedicated job"
+    )
+    assert shared["fields_status"]["ci"] == "partial"
+    assert shared["ci"]["jobs_observed"] == 0
+    assert shared["ci"]["jobs_passed"] == 0
+    assert shared["ci"]["jobs_total"] == 0
+    assert shared["ci"]["pass_rate"] is None
+    assert [job["scope"] for job in shared["ci"]["jobs"]] == ["shared"]
+    assert {cell["status"] for cell in shared["recipe"]["required_cells"]} == {
+        "covered",
+        "missing",
+    }
+
+    untested = _model(document, "untested")
+    assert untested["status"] == "untested"
+    assert untested["fields_status"]["ci"] == "missing"
+    assert untested["ci"]["mapping_status"] == "missing"
+    assert untested["ci"]["jobs_observed"] is None
+    assert untested["ci"]["pass_rate"] is None
+
+    notsched = _model(document, "notsched")
+    assert notsched["status"] == "not_scheduled"
+    assert notsched["status_detail"] == (
+        "mapped CI suites have no job in the 14-day window"
+    )
+    assert notsched["fields_status"]["ci"] == "partial"
+    assert notsched["ci"]["mapping_status"] == "configured"
+    assert notsched["ci"]["jobs_observed"] == 0
+    assert notsched["ci"]["jobs"] == []
+
+    summary = document["summary"]
+    assert summary["models"] == 5
+    assert summary["by_status"]["in_progress"] == 1
+    assert summary["by_status"]["no_result"] == 1
+    assert summary["by_status"]["shared_only"] == 1
+    assert summary["by_status"]["untested"] == 1
+    assert summary["by_status"]["not_scheduled"] == 1
+    assert summary["with_ci"] == 3
+    assert summary["with_recipe"] == 1
+    assert summary["ci"] == {"jobs_passing": 0, "jobs_rated": 0, "pass_rate": None}
+    assert summary["required_cells"] == {"covered": 2, "missing": 2, "total": 4}
+    # Unmapped job 4 doesn't count anywhere; shared model still has its own gap signals.
+    shared_signals = {signal["type"]: signal["count"] for signal in shared["signals"]}
+    assert shared_signals == {"missing_image": 2, "coverage_gap": 2}
+
+
+def test_mapping_dimensions_narrow_required_cell_coverage(tmp_path: Path):
+    models = [
+        {
+            **DEEPSEEK_MODEL,
+            "ci": {
+                "suites": [
+                    {
+                        "suite": "ds-a3-exact",
+                        "hw": "a3",
+                        "variant": "flash-1017",
+                        "quant": "w8a8",
+                        "strategy": "balanced",
+                        "nodes": "single",
+                    }
+                ]
+            },
+        }
+    ]
+    config = base_config(models)
+    jobs = [ci_job("ds-a3-exact", hardware="a3", job_id=1, conclusion="success")]
+    document, _site, _ = _run(tmp_path, config, jobs=jobs)
+    record = _model(document, "deepseek-v4.1")
+    assert record["status"] == "passing"
+    assert record["ci"]["jobs_passed"] == 1
+    assert record["ci"]["jobs_total"] == 1
+    cells = {cell["key"]: cell for cell in record["recipe"]["required_cells"]}
+    covered = [key for key, cell in cells.items() if cell["status"] == "covered"]
+    missing = [key for key, cell in cells.items() if cell["status"] == "missing"]
+    assert covered == ["hw=a3|nodes=single|quant=w8a8|strategy=balanced|variant=flash-1017"]
+    assert len(missing) == 3
+    assert cells[covered[0]]["suites"] == ["ds-a3-exact"]
+    assert record["ci"]["coverage_matrix"] == {
+        "A3": {"w8a8": "covered", "w4a8": "missing"},
+        "A5": {"fp4": "missing"},
+    }
+    assert document["summary"]["required_cells"] == {
+        "covered": 1,
+        "missing": 3,
+        "total": 4,
+    }
+    gap = next(signal for signal in record["signals"] if signal["type"] == "coverage_gap")
+    assert gap["count"] == 3
+
+
+def test_window_uses_asia_shanghai_calendar_days(tmp_path: Path):
+    models = [
+        model("boundary-in", "Boundary In", ci={"suites": ["s-in"]}),
+        model("boundary-out", "Boundary Out", ci={"suites": ["s-out"]}),
+    ]
+    config = base_config(models)
+    jobs = [
+        # 2026-12-11 00:00 Asia/Shanghai == 2026-12-10T16:00:00Z: included.
+        ci_job("s-in", when="2026-12-10T16:00:00Z", job_id=1, conclusion="success"),
+        # 2026-12-10 23:59:59 Asia/Shanghai: before the window; ignored.
+        ci_job("s-in", when="2026-12-10T15:59:59Z", job_id=2, conclusion="failure"),
+        # For the second model, the boundary job fails while the pre-window pass is ignored.
+        ci_job("s-out", when="2026-12-10T16:00:00Z", job_id=3, conclusion="failure"),
+        ci_job("s-out", when="2026-12-10T15:59:59Z", job_id=4, conclusion="success"),
+    ]
+    document, _site, _ = _run(tmp_path, config, jobs=jobs)
+    assert _model(document, "boundary-in")["status"] == "passing"
+    assert _model(document, "boundary-out")["status"] == "failing"
+
+
+def test_auto_recipe_matching_and_explicit_missing_path(tmp_path: Path):
+    models = [
+        # Auto-match by normalised model name.
+        model(
+            "auto-deepseek",
+            "DeepSeek-V4.1",
+            "DeepSeek",
+            ci={"suites": ["s1"]},
+        ),
+        # Auto-match via alias ("GLM-5.1" == recipe modelName).
+        model(
+            "alias-glm",
+            "Alias GLM",
+            "GLM",
+            aliases=["GLM-5.1"],
+            ci={"suites": ["s2"]},
+        ),
+        # Explicit path that does not exist: reported, never silently guessed.
+        model(
+            "missing-recipe",
+            "Missing Recipe",
+            "Test",
+            recipes=["docs/src/snippets/configs/demo/missing.jsx"],
+        ),
+    ]
+    config = base_config(models)
+    jobs = [
+        ci_job("s1", job_id=1, conclusion="success"),
+        ci_job("s2", job_id=2, conclusion="success"),
+    ]
+    document, _site, _ = _run(tmp_path, config, jobs=jobs)
+
+    auto = _model(document, "auto-deepseek")
+    assert auto["recipe"]["match_mode"] == "auto"
+    assert auto["recipe"]["files"] == [DEEPSEEK_PATH]
+    assert len(auto["recipe"]["required_cells"]) == 4
+    assert auto["status"] == "passing"
+
+    alias = _model(document, "alias-glm")
+    assert alias["recipe"]["files"] == [GLM_PATH]
+    assert len(alias["recipe"]["required_cells"]) == 3
+    assert alias["recipe"]["image"]["a3"]["value"] == "quay.io/ascend/sglang:main-cann9.2.0-a3"
+
+    missing = _model(document, "missing-recipe")
+    assert missing["recipe"]["status"] == "missing"
+    assert missing["recipe"]["match_mode"] == "explicit"
+    assert missing["recipe"]["missing_paths"] == [
+        "docs/src/snippets/configs/demo/missing.jsx"
+    ]
+    assert missing["recipe"]["files"] == []
+    assert missing["recipe"]["required_cells"] == []
+    assert missing["fields_status"]["recipe"] == "missing"
+    assert missing["recipe"]["image"]["a3"]["note"] == "no recipe matched"
+    assert missing["status"] == "untested"
+
+
+def test_checkpoint_pending_vs_configured_and_recipe_candidates_not_auto_used(tmp_path: Path):
+    checkpoint_items = [
+        {
+            "source": "huggingface",
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash",
+            "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
+            "status": "unverified",
+        },
+        "Eco-Tech/DeepSeek-V4.1-Flash-1017-w8a8",
+    ]
+    pending_model = {
+        **DEEPSEEK_MODEL,
+        "checkpoints": checkpoint_items,
+        "ci": {"suites": ["s1"]},
+    }
+    pending_doc, _site, _ = _run(
+        tmp_path / "a",
+        base_config(
+            [pending_model],
+            checkpoint_source_pending=True,
+        ),
+        jobs=[ci_job("s1", job_id=1)],
+    )
+    pending_record = _model(pending_doc, "deepseek-v4.1")
+    assert pending_record["checkpoints"] == []
+    assert pending_record["fields_status"]["checkpoints"] == "pending"
+    assert pending_doc["pending"] == ["checkpoint_source"]
+    assert pending_doc["summary"]["with_checkpoint"] is None
+
+    configured_doc, _site, _ = _run(
+        tmp_path / "b",
+        base_config([pending_model]),
+        jobs=[ci_job("s1", job_id=1)],
+    )
+    configured = _model(configured_doc, "deepseek-v4.1")
+    assert len(configured["checkpoints"]) == 2
+    assert configured["checkpoints"][0] == checkpoint_items[0]
+    assert configured["checkpoints"][1] == {
+        "source": "unknown",
+        "id": "Eco-Tech/DeepSeek-V4.1-Flash-1017-w8a8",
+        "url": None,
+        "status": "unverified",
+    }
+    assert configured["fields_status"]["checkpoints"] == "partial"
+    assert configured_doc["summary"]["with_checkpoint"] == 1
+    assert configured_doc["pending"] == []
+
+    # A model without configured checkpoints never inherits recipe modelNames candidates.
+    no_cp_model = {**DEEPSEEK_MODEL, "ci": {"suites": ["s1"]}}
+    no_cp_doc, _site, _ = _run(
+        tmp_path / "c",
+        base_config([no_cp_model]),
+        jobs=[ci_job("s1", job_id=1)],
+    )
+    no_cp = _model(no_cp_doc, "deepseek-v4.1")
+    assert no_cp["checkpoints"] == []
+    assert no_cp["fields_status"]["checkpoints"] == "missing"
+    assert no_cp_doc["summary"]["with_checkpoint"] == 0
+    # The recipe parser still exposes candidates separately (readiness only).
+    assert no_cp_doc["recipe_parser"]["checkpoint_candidates"] == 15
+
+    confirmed_item = {
+        "source": "huggingface",
+        "id": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
+        "status": "confirmed",
+    }
+    confirmed_model = {
+        **DEEPSEEK_MODEL,
+        "checkpoints": [confirmed_item],
+        "ci": {"suites": ["s1"]},
+    }
+    confirmed_doc, _site, _ = _run(
+        tmp_path / "d",
+        base_config([confirmed_model]),
+        jobs=[ci_job("s1", job_id=1)],
+    )
+    confirmed = _model(confirmed_doc, "deepseek-v4.1")
+    assert confirmed["fields_status"]["checkpoints"] == "confirmed"
+
+
+def test_conflicting_recipe_images_are_pending_not_guessed(tmp_path: Path):
+    data_dir = write_fixture_data(tmp_path)
+    config_root = data_dir / "cache" / "sglang" / "docs" / "src" / "snippets" / "configs"
+    (config_root / "conflict").mkdir()
+    for index, image in enumerate(("registry/one:a3", "registry/two:a3"), start=1):
+        (config_root / "conflict" / f"r{index}.jsx").write_text(
+            f'''
+export const config = {{
+  modelName: "Conflict",
+  supportedHardware: ["a3"],
+  cells: [
+    {{ match: {{ hw: "a3", quant: "w8a8", strategy: "balanced" }}, verified: true }},
+  ],
+  dockerImages: {{ a3: "{image}" }},
+}};
+''',
+            encoding="utf-8",
+        )
+    model_cfg = model(
+        "conflict",
+        "Conflict",
+        "Demo",
+        recipes=[
+            "conflict/r1.jsx",
+            "conflict/r2.jsx",
+        ],
+        ci={"suites": ["conflict-suite"]},
+    )
+    config = base_config([model_cfg])
+    document, _site, _ = _run(
+        tmp_path, config, jobs=[ci_job("conflict-suite", job_id=1)], data_dir=data_dir
+    )
+    record = _model(document, "conflict")
+    assert record["recipe"]["image"]["a3"] == {
+        "value": None,
+        "source": "unknown",
+        "status": "pending",
+        "note": "recipe declares conflicting images",
+        "values": ["registry/one:a3", "registry/two:a3"],
+    }
+    assert record["recipe"]["image"]["a5"]["status"] == "missing"
+    assert record["recipe"]["image"]["a3"]["source"] != "ci_default"
+    # Conflicting cell identity is deduped across the two recipes.
+    assert len(record["recipe"]["required_cells"]) == 1
+
+
+def test_ci_observations_are_loaded_from_nightly_run_details(tmp_path: Path):
+    data_dir = write_fixture_data(tmp_path)
+    site = tmp_path / "site"
+    api = site / "api" / "nightly-ci"
+    runs = api / "runs"
+    runs.mkdir(parents=True)
+    (api / "status-days-14.json").write_text(
+        json.dumps(
+            {
+                "workflows": {
+                    "npu_nightly": {
+                        "workflow_file": ".github/workflows/nightly-test-npu.yml"
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (runs / "7001.json").write_text(
+        json.dumps(
+            {
+                "run_id": 7001,
+                "jobs": [
+                    {
+                        "id": 9001,
+                        "run_id": 7001,
+                        "line_id": "npu_nightly",
+                        "suite": "ds-a3",
+                        "hardware": "a3",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "created_at": "2026-12-20T09:00:00Z",
+                        "completed_at": "2026-12-20T10:00:00Z",
+                        "html_url": "https://github.com/sgl-project/sglang/actions/runs/7001/job/9001",
+                        "name": "nightly-test-1-npu-a3",
+                    },
+                    {
+                        "id": 9002,
+                        "run_id": 7001,
+                        "line_id": "npu_manual",
+                        "suite": "ds-a3",
+                        "hardware": "a3",
+                        "status": "completed",
+                        "conclusion": "failure",
+                        "completed_at": "2026-12-23T10:00:00Z",
+                        "html_url": "https://github.com/sgl-project/sglang/actions/runs/7001/job/9002",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    config = base_config(
+        [{**DEEPSEEK_MODEL, "ci": {"suites": ["ds-a3"]}}],
+    )
+    config["status"]["workflow_aliases"] = {
+        "npu_nightly": "nightly-test-npu.yml",
+        "npu_nightly_pr": "nightly-pr-test-npu.yml",
+        "npu_manual": "full-test-npu.yml",
+    }
+    document = collect_day0(None, config, site, data_dir, NOW)
+    record = _model(document, "deepseek-v4.1")
+    assert record["status"] == "passing"
+    assert record["status_detail"] == "1 model CI job passing (A3)"
+    assert record["ci"]["jobs"][0]["workflow"] == "nightly-test-npu.yml"
+    assert record["ci"]["jobs"][0]["job_id"] == 9001
+    assert document["sources"]["ci_data_loaded"] is True
+    assert document["sources"]["ci_source"] == "nightly-ci"
+    assert document["sources"]["ci_source_pending"] is False
+    assert document["warnings"] == []
+    assert document["degraded"] is False
+    assert document["modules"]["ci"]["status"] == "ready"
+
+
+def test_workflows_confirmed_without_ci_data_reports_none_and_missing_source(tmp_path: Path):
+    config = base_config([{**DEEPSEEK_MODEL, "ci": {"suites": ["ds-a3"]}}])
+    document, site, _ = _run(tmp_path, config)
+    assert document["degraded"] is True
+    assert [warning["code"] for warning in document["warnings"]] == ["CI_SOURCE_MISSING"]
+    record = _model(document, "deepseek-v4.1")
+    assert record["status"] == "none"
+    assert record["status_detail"] == "CI data source is not available"
+    assert record["fields_status"]["ci"] == "pending"
+    assert {cell["status"] for cell in record["recipe"]["required_cells"]} == {"pending"}
+    assert record["ci"]["mapping_status"] == "configured"
+    assert record["ci"]["jobs"] == []
+    assert record["ci"]["pass_rate"] is None
+    assert document["modules"]["ci"]["status"] == "unavailable"
+    assert document["summary"]["with_ci"] is None
+    assert document["summary"]["required_cells"] == {
+        "covered": None,
+        "missing": None,
+        "total": 4,
+    }
+    assert _read_published(site) == document
+
+
+def test_family_and_variant_fields_and_aliases_are_rendered_from_config(tmp_path: Path):
+    models = [
+        {
+            "key": "m1",
+            "name": "Model One",
+            "family": "FamA",
+            "variants": ["Flash", "Pro"],
+            "aliases": ["M1", "Model-1"],
+            "ci": {"suites": ["s1"]},
+        },
+        {
+            "key": "m2",
+            "name": "Model Two",
+            "family": "FamB",
+            "ci": {"suites": ["s2"]},
+        },
+        {
+            "key": "m3",
+            "name": "Model Three",
+            "family": "FamA",
+            "ci": {"suites": ["s3"]},
+        },
+    ]
+    config = base_config(models)
+    jobs = [
+        ci_job("s1", job_id=1),
+        ci_job("s2", job_id=2),
+        ci_job("s3", job_id=3),
+    ]
+    document, _site, _ = _run(tmp_path, config, jobs=jobs)
+    assert document["families"] == ["FamA", "FamB"]
+    first = _model(document, "m1")
+    assert first["variants"] == "Flash, Pro"
+    assert first["aliases"] == ["M1", "Model-1"]
+    assert first["family"] == "FamA"
+    assert _model(document, "m2")["variants"] is None
+    summary = document["summary"]
+    assert summary["models"] == 3
+    assert summary["by_status"]["passing"] == 3
+    assert summary["with_recipe"] == 0
+    assert summary["with_checkpoint"] == 0
+    assert summary["required_cells"] == {"covered": 0, "missing": 0, "total": 0}
+    assert document["pending"] == []
+    assert document["statuses"] == list(STATUS_ENUM)

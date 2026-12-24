@@ -1,0 +1,163 @@
+# Day-0 (model readiness) configuration.
+#
+# Business status (2026-12-24): the model list (P-01), the Day-0 workflow list
+# (P-02) and the checkpoint list/source (P-03) are still PENDING in
+# `昇腾SGLang-CI看板-需业务确认事项.xlsx` -> 待业务确认. This file therefore keeps
+# `models: []`; the page shows an empty/pending state and never invents a model
+# list from the cookbook recipes. The recipe parser still runs and reports
+# readiness statistics only.
+#
+# When answers arrive, fill `models` below (or confirm the defaults) and flip
+# the corresponding pending flags. See docs/design/02-data-contracts.md §4,
+# §8.3 and docs/design/05-decisions.md §7 (NQ-03/04/05/06/07/08/09).
+
+version: 1
+timezone: Asia/Shanghai
+
+# P-01 pending: which models/families/variants/aliases Day-0 should show.
+# Keep this list empty until business confirms it. Do not copy every recipe
+# model here automatically.
+#
+# Model schema (validated by collector/day0/config.py):
+#   - key: "deepseek-v4.1"              # stable id, unique
+#     name: "DeepSeek-V4.1"
+#     family: "DeepSeek"
+#     variants: "Flash"                 # string, or list of strings
+#     aliases: ["DeepSeek-V4.1-Flash"]  # optional
+#     recipes:                          # optional; explicit recipe paths win
+#       - "docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx"
+#     ci:                               # optional; P-02 mapping, job -> suite -> model
+#       suites: ["nightly-test-1-npu-a3"]          # model-dedicated suites
+#       shared_suites: ["extra-a-test-npu"]        # shared/generic suites (coverage only)
+#       # A suite entry may be a mapping carrying cell dimensions, e.g.
+#       # {suite: "nightly-test-1-npu-a3", hw: "a3", variant: "flash-1017",
+#       #  quant: "w8a8", strategy: "balanced", nodes: "single"}.
+#       # Without dimensions, required-cell coverage is hardware-level only.
+#     checkpoints:                      # optional; only when P-03 is answered
+#       - {source: "huggingface", id: "deepseek-ai/DeepSeek-V4.1-Flash",
+#          url: "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
+#          status: "unverified"}
+#
+# If `recipes` is omitted, the collector auto-matches exact normalised names
+# (model name/key/aliases against recipe modelName, github.cookbookModel or the
+# recipe filename stem). No fuzzy/substring matching is performed.
+models: []
+
+status:
+  # NQ-04 v1: 14-day window; nightly + nightly-pr + pr-test count; full manual
+  # runs are kept separate and not counted.
+  window_days: 14
+  include_workflows:
+    - nightly-test-npu.yml
+    - nightly-pr-test-npu.yml
+    - pr-test-npu.yml
+  manual_workflows:
+    - full-test-npu.yml
+  manual_policy: separate_not_counted
+  shared_only_definition: "only shared/generic tests cover the model; no model-dedicated job"
+  # P-02 pending. Keep true until the workflow list and job/suite -> model
+  # mapping are confirmed; model statuses stay pending while true.
+  workflows_pending: true
+  # Used to group CI jobs in ModelRecord.ci.groups.
+  workflow_groups:
+    nightly-test-npu.yml: nightly
+    nightly-pr-test-npu.yml: nightly
+    pr-test-npu.yml: pr
+  # Nightly CI line ids (published run details) -> workflow filenames.
+  workflow_aliases:
+    npu_nightly: nightly-test-npu.yml
+    npu_nightly_pr: nightly-pr-test-npu.yml
+
+sources:
+  repo: sgl-project/sglang
+  # Resolved under --data (data/cache/sglang).
+  recipe_cache_dir: cache/sglang
+  # Resolved inside the sglang checkout.
+  recipe_root: docs/src/snippets/configs
+  # null/"auto" resolves the local checkout HEAD; set a SHA to pin it.
+  recipe_commit: null
+  cookbook_base_url: null
+  # Provenance labels; CI/PRs are not consumed by Day-0 while P-02/P-04 are pending.
+  ci_source: nightly-ci
+  prs_source: npu-prs
+
+image_policy:
+  # NQ-07 A / NQ-08/09: recipe image comes from recipe dockerImages only; a
+  # missing A3/A5 image is non-blocking and shown as "recipe 未声明". A CI
+  # default image is never presented as a recipe image.
+  source: recipe
+  missing_behavior: non_blocking
+  missing_label: "recipe 未声明"
+  ci_default_as_recipe: false
+  verify_image: false
+
+checkpoint_policy:
+  # P-03 pending. When answered: links only (Hugging Face etc.), no download
+  # or availability verification; runner weight caches are not shown; no NPU
+  # Model Inventory gate (NQ-08/09).
+  source_pending: true
+  links_only: true
+  verify_available: false
+  runner_cache_shown: false
+  model_inventory_gate: false
+  allowed_sources: [huggingface, modelscope, internal, unknown]
+
+# Page copy for the pending panel. `pending` in status.json is derived from the
+# state above (empty models -> model_list, workflows_pending -> workflows,
+# checkpoint source_pending -> checkpoint_source); these entries only provide
+# IDs and copy for P-01..P-03.
+pending:
+  - id: P-01
+    key: model_list
+    label: "Model list"
+    title: "Model list"
+    priority: P0
+    description: >-
+      Which models, families, variants and aliases should Day-0 show? Includes
+      whether InferenceX new models (e.g. Amazon Ergo) are in scope.
+    impact: >-
+      The Models table, statuses and CI/recipe/checkpoint overview are driven by
+      this list; without it the page can only show an empty state.
+    current_handling: >-
+      Empty model list; no recipe model is added automatically. The recipe
+      parser runs for readiness statistics only.
+    resolution: >-
+      Populate models in config/day0_models.yml (and supply CI suites); the
+      collector fills api/day0/status.json and the Models table.
+  - id: P-02
+    key: workflows
+    label: "Workflows"
+    title: "Workflows"
+    priority: P0
+    description: >-
+      Which workflows feed Day-0 (nightly-test-npu, nightly-pr-test-npu,
+      pr-test-npu, full-test-npu, multi-node)? Does manual full-test-npu count
+      in model CI status?
+    impact: >-
+      Defines the CI pass rate / coverage data range; job -> suite -> model
+      mapping depends on it.
+    current_handling: >-
+      Status v1 is implemented (14-day window; nightly + nightly-pr + pr-test
+      count; full manual separate/not counted) but model CI statuses stay
+      pending until the workflow list is confirmed; no extra workflow is guessed.
+    resolution: >-
+      Confirm the workflow list and model ci.suites/shared_suites mapping, then
+      set status.workflows_pending: false. CI observations are read from
+      Nightly CI run details (api/nightly-ci/runs) plus the PR-test workflow.
+  - id: P-03
+    key: checkpoint_source
+    label: "Checkpoint list/source"
+    title: "Checkpoint list/source"
+    priority: P1
+    description: >-
+      Fixed checkpoint list/source (Hugging Face / ModelScope / internal), or
+      confirm that recipe checkpoint fields + HF links are enough (NQ-09).
+    impact: >-
+      Checkpoint links and "has checkpoint" counts; until confirmed the
+      checkpoint module can only show pending.
+    current_handling: >-
+      Checkpoint module pending; recipe modelNames candidates are recorded by
+      the parser as unverified and are not used as model checkpoints.
+    resolution: >-
+      Add checkpoints per model and set checkpoint_policy.source_pending: false.
+      Links only, no download/availability verification; no Model Inventory gate.
