@@ -11,6 +11,8 @@
 **Spec:** [docs/specs/002-nightly-ci/spec.md](../specs/002-nightly-ci/spec.md) · Decisions: [05-decisions.md](../design/05-decisions.md) · Contract: [02-data-contracts.md](../design/02-data-contracts.md) · Design: [01-architecture.md](../design/01-architecture.md)
 
 > **实施状态（2026-12-24）：** Tasks 1–14 已实现并评审通过（提交 `e1ce100..5666ad2`；进度见 SDD ledger）；Task 15 真机冒烟、文档与验收证据已完成（真机发现并修复 3 个缺陷：`8619881`、`a1b6222`、`a9373f0`）；随后完成最终全分支评审批次修复（`fb055e5` + 文档提交：slot coverage、排除分析/推荐 job、持续失败标记、`log_available`/`log_parsed`、解析隔离、job 计数未知态、0644、打包/`pythonpath`；更正后的真实数字见 [docs/design/04-review-log.md](../design/04-review-log.md) §3.9 与 `.superpowers/sdd/2026-12-24-nightly-ci/final-fix-report.md`）。下方复选框保留为原计划步骤记录，Task 15 已勾选；完整 14 天**全量日志**回填与生产部署后置（见 review log §3.7/§3.9）。
+>
+> **历史计划说明（2026-12-24 后续修订）**：本计划编写时 Nightly CI 包含 NPU 3 条 + NVIDIA 3 条线路（6 条）。用户当日新标准（根 `AGENTS.md`）要求 NPU 看板只展示 NPU 线路；NVIDIA 对比线已从配置、采集、契约与页面移除，当前为 NPU 3 条（`npu_nightly`、`npu_nightly_pr`、`npu_image`）。下文出现的 6 线路/`nv_*`/NVIDIA 内容均为原计划历史记录，保留不改写；当前状态见 `README.md`、`HANDOFF.md` 与 spec。
 
 ## Global Constraints
 

@@ -97,8 +97,8 @@ def test_npu_nightly_pr_has_two_utc_slots_per_day(repo_config: NightlyConfig) ->
     ]
 
 
-def test_nv_nightly_has_a_14z_slot_every_second_day(repo_config: NightlyConfig) -> None:
-    line = repo_config.line("nv_nightly")
+def test_every_other_day_line_has_a_14z_slot_every_second_day() -> None:
+    line = make_line(SlotConfig("0 14 */2 * *", "UTC", 240), line_id="every_other_day")
 
     slots = iter_slots(
         line,
@@ -113,8 +113,8 @@ def test_nv_nightly_has_a_14z_slot_every_second_day(repo_config: NightlyConfig) 
     ]
 
 
-def test_nv_weekly_has_a_sunday_midnight_utc_slot(repo_config: NightlyConfig) -> None:
-    line = repo_config.line("nv_weekly")
+def test_weekly_line_has_a_sunday_midnight_utc_slot() -> None:
+    line = make_line(SlotConfig("0 0 * * 0", "UTC", 240), line_id="weekly_line")
 
     slots = iter_slots(
         line,
@@ -287,8 +287,8 @@ def test_expected_local_dates_for_nightly_line(repo_config: NightlyConfig) -> No
     ]
 
 
-def test_expected_local_dates_for_every_other_day_line(repo_config: NightlyConfig) -> None:
-    line = repo_config.line("nv_nightly")
+def test_expected_local_dates_for_every_other_day_line() -> None:
+    line = make_line(SlotConfig("0 14 */2 * *", "UTC", 240), line_id="every_other_day")
 
     assert expected_local_dates(line, date(2026, 12, 22), date(2026, 12, 26), SHANGHAI) == [
         date(2026, 12, 23),
@@ -296,8 +296,8 @@ def test_expected_local_dates_for_every_other_day_line(repo_config: NightlyConfi
     ]
 
 
-def test_expected_local_dates_for_weekly_line(repo_config: NightlyConfig) -> None:
-    line = repo_config.line("nv_weekly")
+def test_expected_local_dates_for_weekly_line() -> None:
+    line = make_line(SlotConfig("0 0 * * 0", "UTC", 240), line_id="weekly_line")
 
     assert expected_local_dates(line, date(2026, 12, 19), date(2027, 1, 3), SHANGHAI) == [
         date(2026, 12, 20),
@@ -306,10 +306,8 @@ def test_expected_local_dates_for_weekly_line(repo_config: NightlyConfig) -> Non
     ]
 
 
-def test_expected_local_dates_is_empty_for_unscheduled_weekday(
-    repo_config: NightlyConfig,
-) -> None:
-    line = repo_config.line("nv_weekly")
+def test_expected_local_dates_is_empty_for_unscheduled_weekday() -> None:
+    line = make_line(SlotConfig("0 0 * * 0", "UTC", 240), line_id="weekly_line")
 
     assert expected_local_dates(line, date(2026, 12, 21), date(2026, 12, 21), SHANGHAI) == []
 

@@ -225,9 +225,9 @@ def test_fetch_line_runs_keeps_only_in_window_scheduled_runs(npu_line: LineConfi
 def test_fetch_line_runs_bounds_api_query_to_schedule_runs_since_window(
     npu_line: LineConfig,
 ) -> None:
-    # Real workflows can hold tens of thousands of PR-triggered runs
-    # (pr-test.yml had 40,000 at smoke time); paging all history would be slow
-    # and hit rate limits. The API query must narrow to schedule runs created
+    # Real workflows can hold tens of thousands of PR-triggered runs; paging
+    # all history would be slow and hit rate limits. The API query must narrow
+    # to schedule runs created
     # at/after the window start, while local filtering still enforces event and
     # the inclusive [since, until] window.
     client = RecordingClient()
@@ -360,9 +360,6 @@ def test_fetch_line_runs_workflow_file_comes_from_line_config(npu_line: LineConf
         ("npu_nightly", "nightly-test-npu.yml"),
         ("npu_nightly_pr", "nightly-pr-test-npu.yml"),
         ("npu_image", "release-docker-npu-nightly.yml"),
-        ("nv_pr", "pr-test.yml"),
-        ("nv_nightly", "nightly-test-nvidia.yml"),
-        ("nv_weekly", "weekly-test-nvidia.yml"),
     ],
 )
 def test_fetch_line_runs_uses_configured_workflow_file_in_api_path(

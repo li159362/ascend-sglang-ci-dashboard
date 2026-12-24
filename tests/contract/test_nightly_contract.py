@@ -91,9 +91,6 @@ LINE_IDS = {
     "npu_nightly",
     "npu_nightly_pr",
     "npu_image",
-    "nv_pr",
-    "nv_nightly",
-    "nv_weekly",
 }
 STATUS_TOP_LEVEL_KEYS = {
     "schema_version",
@@ -129,7 +126,7 @@ WORKFLOW_META_KEYS = {
     "events",
     "enabled",
 }
-VENDORS = {"npu", "nvidia"}
+VENDORS = {"npu"}
 LINE_KINDS = {"test", "image_build"}
 EXPECTED_EVENTS = {
     "scheduled": ["schedule"],
@@ -685,9 +682,6 @@ def contract_site(tmp_path, run_factory, normalized_job_factory) -> dict[str, An
         ],
         "npu_nightly_pr": [run_npu_pr],
         "npu_image": [run_image],
-        "nv_pr": [],
-        "nv_nightly": [],
-        "nv_weekly": [],
     }
     jobs_by_run = {
         RUN_NPU_FAIL: [job_gate, job_npu_p0, job_npu_p1, job_multi],
@@ -898,7 +892,7 @@ def test_workflow_meta_matches_contract_for_all_lines(
     assert workflows["npu_image"]["kind"] == "image_build"
     assert workflows["npu_nightly"]["kind"] == "test"
     assert workflows["npu_nightly"]["vendor"] == "npu"
-    assert workflows["nv_nightly"]["vendor"] == "nvidia"
+    assert {meta["vendor"] for meta in workflows.values()} == {"npu"}
     assert workflows["npu_nightly"]["job_expectations"]["conditional_jobs"] == [
         "multi-node-poc-accuracy-odd-day",
         "multi-node-poc-accuracy-even-day",
@@ -972,13 +966,6 @@ def test_health_and_daily_match_contract(contract_site: dict[str, Any]) -> None:
     assert (npu_pr["total_runs"], npu_pr["passed"], npu_pr["failed"]) == (1, 1, 0)
     assert npu_pr["latest"]["run_id"] == RUN_NPU_PR
 
-    for line_id in ("nv_pr", "nv_nightly", "nv_weekly"):
-        nv = summary[line_id]
-        assert nv["total_runs"] == 0
-        assert nv["pass_rate"] is None
-        assert nv["latest"] is None
-        assert nv["streak"] == {"type": "none", "count": 0}
-
     # Slot coverage (7d: 2026-12-18..2026-12-24; now 2026-12-25T00:00:00Z).
     npu_cov = npu["slot_coverage"]
     assert (
@@ -1012,10 +999,6 @@ def test_health_and_daily_match_contract(contract_site: dict[str, Any]) -> None:
         image_cov["missed"],
         image_cov["pending"],
     ) == (7, 1, 6, 0)
-    assert (summary["nv_pr"]["slot_coverage"]["expected"], summary["nv_pr"]["slot_coverage"]["missed"]) == (14, 14)
-    assert (summary["nv_nightly"]["slot_coverage"]["expected"], summary["nv_nightly"]["slot_coverage"]["missed"]) == (3, 3)
-    assert (summary["nv_weekly"]["slot_coverage"]["expected"], summary["nv_weekly"]["slot_coverage"]["missed"]) == (1, 1)
-
     status14 = _status(contract_site, 14)
     summary14 = status14["health"]["summary"]
     assert (
@@ -1033,9 +1016,6 @@ def test_health_and_daily_match_contract(contract_site: dict[str, Any]) -> None:
         summary14["npu_nightly_pr"]["slot_coverage"]["missed"],
     ) == (28, 1, 27)
     assert (summary14["npu_image"]["slot_coverage"]["expected"], summary14["npu_image"]["slot_coverage"]["missed"]) == (14, 13)
-    assert (summary14["nv_pr"]["slot_coverage"]["expected"], summary14["nv_pr"]["slot_coverage"]["missed"]) == (28, 28)
-    assert (summary14["nv_nightly"]["slot_coverage"]["expected"], summary14["nv_nightly"]["slot_coverage"]["missed"]) == (7, 7)
-    assert (summary14["nv_weekly"]["slot_coverage"]["expected"], summary14["nv_weekly"]["slot_coverage"]["missed"]) == (2, 2)
 
     expected_dates = [day.isoformat() for day in contract_site["dates_by_window"][7]]
     assert [entry["date"] for entry in health["daily"]] == expected_dates

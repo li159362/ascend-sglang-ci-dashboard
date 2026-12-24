@@ -56,9 +56,6 @@ EXPECTED_LINES = [
     "npu_nightly",
     "npu_nightly_pr",
     "npu_image",
-    "nv_pr",
-    "nv_nightly",
-    "nv_weekly",
 ]
 FAILED_TEST_FILE = (
     "test/registered/npu/performance/qwen3_6_35b_a3b/"
@@ -469,7 +466,7 @@ def test_collect_nightly_collects_only_schedule_runs_and_excludes_pr_and_dispatc
     assert summary_image["latest"]["event"] == "schedule"
     assert summary_image["streak"] == {"type": "pass", "count": 1}
 
-    for line_id in ("npu_nightly_pr", "nv_pr", "nv_nightly", "nv_weekly"):
+    for line_id in ("npu_nightly_pr",):
         empty = status["health"]["summary"][line_id]
         assert empty["total_runs"] == 0
         assert empty["pass_rate"] is None
@@ -1241,9 +1238,6 @@ def test_line_fetch_failure_records_warning_and_continues_other_lines(
     assert summary.lines == [
         "npu_nightly_pr",
         "npu_image",
-        "nv_pr",
-        "nv_nightly",
-        "nv_weekly",
     ]
     assert summary.runs == 1
     assert summary.jobs == 2

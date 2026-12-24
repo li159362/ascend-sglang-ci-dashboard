@@ -6,6 +6,7 @@
 > 本表是开放决策的唯一入口；回答后更新本表并同步 spec/design。
 >
 > **2026-12-24 更新**：Nightly CI 与工程基础决策已由用户逐项确认，见 [05-decisions.md](05-decisions.md)。下方 Q-B1/B2/B3/B24/B25/B28、Q-S3、Q-E1/E2/E4/E5/E6/E10/E13、Q-S5 等已确认；其余（尤其 Coverage Q-B8、Day-0、NPU PRs）仍未决，继续以本表为入口。已确认项保留作背景/选项记录，不再需要回答。
+> **2026-12-24 后续修订**：用户新标准（根 `AGENTS.md`）要求 NPU 看板只展示 NPU 线路；NVIDIA 对照线已从 NPU 看板移除。Q-S3 与 Q-B1 中关于 NVIDIA 对照线的建议不再有效，保留作修订前背景。
 
 ## 0. 快速答复模板
 
@@ -47,7 +48,9 @@ Q-B2: AI 全部延期（具体范围确认）
 - **选项**：A) 接受 MVP（推荐）；B) 每页全模块（除 AI）；C) 其他（请逐页说明）。
 - **影响**：工期、验收范围。
 
-### Q-S3 NVIDIA 对照线保留在哪些页面（D）
+### Q-S3 NVIDIA 对照线保留在哪些页面（D）— 已决议：移除（2026-12-24 后续修订）
+
+> **决议**：NPU 看板只展示 NPU 线路，Nightly CI 已移除 NVIDIA 对照线；下方问题/建议为修订前记录。
 
 - **问题**：Coverage（CUDA vs NPU）、Nightly CI（NV PR / NV Nightly / NV Weekly）之外，Day-0、NPU PRs 是否也要 NVIDIA 对比？
 - **建议**：Coverage + Nightly CI 保留 NVIDIA 对照；Day-0 只展示 NPU 就绪（不强制 NV 侧）；NPU PRs 的「upstream」指未过滤的上游 PR 背景，不是 NVIDIA 对比（可选）。

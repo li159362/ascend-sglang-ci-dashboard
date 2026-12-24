@@ -30,23 +30,6 @@ EXPECTED_LINES = (
         "release-docker-npu-nightly.yml",
         "0 14 * * *",
     ),
-    ("nv_pr", "PR Test Base", "nvidia", "test", "pr-test.yml", "0 11,23 * * *"),
-    (
-        "nv_nightly",
-        "Nightly Test (Nvidia)",
-        "nvidia",
-        "test",
-        "nightly-test-nvidia.yml",
-        "0 14 */2 * *",
-    ),
-    (
-        "nv_weekly",
-        "Weekly Test (Nvidia)",
-        "nvidia",
-        "test",
-        "weekly-test-nvidia.yml",
-        "0 0 * * 0",
-    ),
 )
 LINE_IDS = tuple(line[0] for line in EXPECTED_LINES)
 EXPECTED_LINE_METADATA = tuple(line[:5] for line in EXPECTED_LINES)
@@ -83,7 +66,7 @@ def write_config(tmp_path: Path, data: dict[str, Any]) -> Path:
     return path
 
 
-def test_repo_config_has_six_lines_in_expected_order() -> None:
+def test_repo_config_has_three_npu_lines_in_expected_order() -> None:
     config = load_config(REPO_CONFIG)
     assert isinstance(config, NightlyConfig)
     assert tuple(line.id for line in config.lines) == LINE_IDS
@@ -142,7 +125,7 @@ def test_repo_config_npu_nightly_conditional_jobs() -> None:
 
 @pytest.mark.parametrize(
     "line_id",
-    ["npu_nightly_pr", "npu_image", "nv_pr", "nv_nightly", "nv_weekly"],
+    ["npu_nightly_pr", "npu_image"],
 )
 def test_repo_config_other_lines_have_no_conditional_jobs(line_id: str) -> None:
     config = load_config(REPO_CONFIG)
@@ -151,9 +134,9 @@ def test_repo_config_other_lines_have_no_conditional_jobs(line_id: str) -> None:
 
 def test_repo_config_line_lookup_returns_matching_line() -> None:
     config = load_config(REPO_CONFIG)
-    line = config.line("nv_weekly")
+    line = config.line("npu_nightly_pr")
     assert isinstance(line, LineConfig)
-    assert line.id == "nv_weekly"
+    assert line.id == "npu_nightly_pr"
 
 
 def test_line_lookup_unknown_id_raises_key_error() -> None:

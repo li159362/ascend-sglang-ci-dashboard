@@ -2,7 +2,7 @@
 
 A local-first static dashboard for upstream `sgl-project/sglang` CI, starting with the **Nightly CI** page.
 It collects GitHub Actions runs, jobs, and job logs, writes schema-checked JSON snapshots, and renders an
-English static page (vanilla ES modules + local Chart.js) that answers: are the overnight NPU/NVIDIA lines
+English static page (vanilla ES modules + local Chart.js) that answers: are the overnight NPU lines
 healthy, what failed, what did not run, and what do the job logs say?
 
 The Nightly CI page is implemented; Coverage, Day-0, NPU PRs, Benchmarks, and Runner Health are not in
@@ -10,16 +10,16 @@ this release. The upstream `Ascend/sglang` fork is out of scope.
 
 ## Scope
 
-### In scope (Nightly CI, six workflow lines)
+### In scope (Nightly CI, three NPU workflow lines)
 
 | Line id | Workflow | Kind | Schedule (UTC) |
 |---|---|---|---|
 | `npu_nightly` | `nightly-test-npu.yml` | test | `0 16 * * *` |
 | `npu_nightly_pr` | `nightly-pr-test-npu.yml` | test | `0 8,20 * * *` |
 | `npu_image` | `release-docker-npu-nightly.yml` | **image_build** | `0 14 * * *` |
-| `nv_pr` | `pr-test.yml` | test | `0 11,23 * * *` |
-| `nv_nightly` | `nightly-test-nvidia.yml` | test | `0 14 */2 * *` |
-| `nv_weekly` | `weekly-test-nvidia.yml` | test | `0 0 * * 0` |
+
+The NPU dashboard shows NPU pipelines only (user standard, 2026-12-24; see `AGENTS.md`): NVIDIA
+comparison pipelines are not configured, collected, or rendered.
 
 - `event=schedule` only: `pull_request` and `workflow_dispatch` runs never affect health, pass rates, the
   trend, `latest`, or the matrix.
@@ -29,7 +29,7 @@ this release. The upstream `Ascend/sglang` fork is out of scope.
   Actions and the 7d/14d switch, and a two-column dashboard (Daily Run Overview + Pass Rate Trend on the
   left; Test Results on the right; stacked under ~992px).
 - Compact **line-health chips** (label, status dot/badge, pass/build rate, expected-slot coverage;
-  clicking a chip selects that line) replacing the old six oversized cards. Each chip surfaces
+  clicking a chip selects that line) replacing the old oversized cards. Each chip surfaces
   `slot_coverage` (expected/met/missed/pending with the local times of missed slots; a line with missed
   slots is at least `warn`, and a line with no valid run but missed slots is `missed`, not `Unknown`).
 - Daily Run Overview: a date-descending, date-grouped table with one row per workflow line per date
@@ -170,7 +170,7 @@ backfill.
 Notes from real runs:
 
 - Runs are queried server-side with `event=schedule` and `created>=<window start>` so workflows with huge
-  PR histories (`pr-test.yml` had 40,000 runs) are not paged in full.
+  PR histories (tens of thousands of runs in real samples) are not paged in full.
 - Transient network failures (TLS/connection resets, timeouts, truncated bodies) are retried with
   exponential backoff (3 retries by default); a failure after retries becomes a per-line or per-job warning
   and never stops the other lines. HTTP 404/permission 403 fail immediately.
@@ -182,8 +182,9 @@ Notes from real runs:
 - A parser exception on one job is isolated: it becomes a `LOG_PARSE_FAILED` warning (`source`
   `<line_id>/run/<run_id>`), sets `degraded=true`, keeps that job's test fields `null`, and lets the other
   jobs/lines continue.
-- Excluded failure-analysis/recommendation jobs are filtered before log selection: 50 such jobs were
-  removed from the real 14-day snapshot (5,301 → 5,251 jobs), and none appear in any `site/api` JSON.
+- Excluded failure-analysis/recommendation jobs are filtered before log selection: none appear in any
+  `site/api` JSON of the current 3-line snapshot (the earlier 6-line snapshot removed 50 such jobs,
+  5,301 → 5,251).
 
 ## Build and preview
 
@@ -213,8 +214,8 @@ node --test tests/js/nightly-render.test.mjs   # dev-only; optional
   `npm run test:js`) and exists so ESM imports resolve on UNC/Windows workspaces. The site has no Node
   runtime dependency.
 
-As of 2026-12-24 (AMD-style UI alignment): `677 passed, 2 skipped` (pytest; the two skips are POSIX-only
-file-mode checks on Windows) and `26 passed` (Node). Counts grow with new tests.
+As of 2026-12-24 (NVIDIA lines removed from the NPU dashboard): `665 passed, 2 skipped` (pytest; the two
+skips are POSIX-only file-mode checks on Windows) and `26 passed` (Node). Counts grow with new tests.
 
 ## Repository layout
 
@@ -244,9 +245,10 @@ site/                 generated static site + API JSON (gitignored)
   surfaced on the chip, the daily row, and the matrix's top-level `slot_coverage`. Conditional jobs are
   marked `conditional` when absent on a valid-run day; a missed line slot still shows `missing` (line/date
   precedence).
-- **Slot coverage (real 14-day snapshot)**: `npu_nightly` 14 expected / 14 met; `npu_nightly_pr` 28
-  expected / 25 met / 2 missed (local 2026-12-11 04:00 and 2026-12-12 04:00) / 1 pending; `npu_image`
-  14/13/0/1; `nv_pr` 28/27/0/1; `nv_nightly` 7/7/0/0; `nv_weekly` 2/2/0/0.
+- **Slot coverage (real 14-day snapshot, 2026-12-24 09:09 UTC)**: `npu_nightly` 14 expected / 14 met;
+  `npu_nightly_pr` 28 expected / 26 met / 2 missed (local 2026-12-11 04:00 and 2026-12-12 04:00) / 0
+  pending; `npu_image` 14 expected / 13 met / 0 missed / 1 pending (local 2026-12-24 22:00). 7-day:
+  `npu_nightly` 7/7; `npu_nightly_pr` 14/14; `npu_image` 7 expected / 6 met / 0 missed / 1 pending.
 - **Dates**: stored in UTC; grouped and displayed in `Asia/Shanghai`; a cross-midnight run belongs to its
   start date.
 - **Pass rate**: completed valid scheduled runs only, `passed / (passed + failed)`; in-progress and
@@ -254,7 +256,7 @@ site/                 generated static site + API JSON (gitignored)
   never enters test pass rates or the trend.
 - **Persistent failures**: a matrix row is tagged `Persistent failure (N fails)` and highlighted when it
   has at least 3 failed days in the window or at least 2 consecutive failed cells ending at the newest
-  date. Real 14-day matrix: 31 persistent rows (7-day: 17).
+  date. Current real 14-day matrix: 48 rows, 13 persistent rows (7-day: 9).
 - **Excluded jobs**: failure-analysis/recommendation jobs are filtered out after normalization and never
   enter run detail, daily counts, `jobs_total`, logs, or the matrix; gate/build/config rows remain.
 - **Missing data**: unknown values are `null`/`—`, never `0`. Build-line cells have no test counts. When a
@@ -265,24 +267,26 @@ site/                 generated static site + API JSON (gitignored)
   parse warning. `Begin (i/n)` is never used as a total. `log_available` means the raw log was fetched or
   cached; `log_parsed` means at least one structured finding was parsed. Fetched-but-unparsed logs publish
   `true/false` and render `log fetched; no Test Summary/TIMINGS`; never-fetched jobs publish `false/false`
-  and render `log unavailable`. In the real snapshot the three unparsed NV logs (`simulator-test-gpu`,
-  `simulator-test-cpu`, `nightly-test-diffusion`) are `log_available: true`, `log_parsed: false`.
+  and render `log unavailable`. In the current 3-line NPU snapshot all 11 retrieved logs parsed
+  (`unparsed_logs: 0`); one selected `npu_nightly_pr` log (`extra-b-test-16-npu-a3`) failed to download
+  after retries and stays `log_available: false`, `log_parsed: false`.
 
 ## Known limitations and deferred work
 
 - **Full 14-day log backfill is deferred.** Acceptance uses bounded runs (`--days 2` and `--days 14` with
   `--max-log-jobs 6`). A full default `--days 14` run fetches every eligible log (recent 7 days + all
   failed jobs) and can take hours; run it incrementally or with a larger cap when the network allows. The
-  final bounded 14-day snapshot (cache rerun) has complete run/job status for 88 runs and 5,251 jobs
-  (after excluding 50 analysis/recommendation jobs), 30 cached logs (0 new on the rerun), 27 parsed jobs,
-  3 unparsed NV logs, and 3,071 test-like jobs with unknown counts; capped lines are flagged degraded.
-- **NV log shapes**: most NVIDIA logs parse, but `simulator-test-gpu`, `simulator-test-cpu`, and
-  `nightly-test-diffusion` logs contain no `Test Summary`/`TIMINGS` markers, so their tests stay unknown
-  (`LOG_UNPARSED`; job conclusions kept; `log_available: true`, `log_parsed: false`; page shows
-  `log fetched; no Test Summary/TIMINGS`). No parser guessing or fake zeros.
+  current bounded 14-day snapshot (2026-12-24 09:09 UTC, 856.2 s) has complete run/job status for 53 runs
+  and 1,239 jobs across the 3 NPU lines, 11 fetched-or-cached logs (5 fetched, 6 cache hits, 1 fetch
+  failed after retries), 11 parsed jobs, and 1,228 jobs with unknown test counts; both capped test lines
+  are flagged degraded (`LOG_FETCH_CAPPED`).
+- **Failed log fetch (transient)**: one selected `npu_nightly_pr` log (`extra-b-test-16-npu-a3`, job
+  `159296283838`) hit a blob-storage read timeout after 4 attempts and stayed `log_available: false` /
+  `log_parsed: false` with a `LOG_FETCH_FAILED` warning; its job conclusion/link are kept and its test
+  counts are `null`/`—`. A cache-backed rerun retries only that missing log.
 - **Test Summary/TIMINGS mismatch** appears in real NPU PR job logs (for example 6/6 vs 8/8). Both are kept
-  and shown as a parse warning; the page does not silently pick one. The latest `npu_nightly_pr` run has 4
-  such warnings (6/6 vs 8/8, 3/3 vs 15/15, 4/4 vs 17/17, 5/5 vs 7/7).
+  and shown as a parse warning; the page does not silently pick one. The latest `npu_nightly_pr` run
+  (`51542955395`) has 3 such warnings (6/6 vs 8/8, 4/4 vs 17/17, 3/3 vs 16/16).
 - **Lines with no observed runs**: line cards and daily cells now use `slot_coverage`, so a line with
   missed slots shows `Missed` and a line whose expected slots are only pending shows `Not scheduled`
   (never `Unknown` when schedule evidence exists). The matrix still creates rows only from observed jobs,
@@ -290,8 +294,8 @@ site/                 generated static site + API JSON (gitignored)
   (for example a partial/legacy snapshot without `slot_coverage` or matrix rows).
 - **Pending slots**: matrix cells for a not-yet-due slot still render `not_scheduled` (the matrix has no
   `pending` cell state); the line card shows `N slot(s) pending` and the matrix's top-level
-  `slot_coverage` counts pending slots. Real 14-day examples: today's `npu_image` 22:00 and `nv_pr` 19:00
-  slots, and `npu_nightly_pr` 16:00, were pending at collection time.
+  `slot_coverage` counts pending slots. Real 14-day example: today's `npu_image` 22:00 slot was pending at
+  collection time.
 - **Missed slots vs matrix `missing` cells**: the real 14-day matrix has 0 `missing` cells because the two
   missed `npu_nightly_pr` slots (2026-12-11 04:00 and 2026-12-12 04:00 Asia/Shanghai) fell on dates where
   the other slot's run existed. Matrix cells express run/job results; the missed slots are reported by
@@ -304,17 +308,19 @@ site/                 generated static site + API JSON (gitignored)
   localStorage; `base_path` is builder-tested but was browser-smoked only at the root path; the site is
   local preview only (no deployment/scheduling/CI workflow yet).
 - **Browser evidence is local**: the CDP smoke scripts, check output, and screenshot live under
-  `.superpowers/` (gitignored). The final review fix smoke passed 23/23 checks on the real snapshot
-  (`npu_nightly_pr`, missed-slot cards/daily, excluded jobs, persistent failures, unparsed NV log hints,
-  no console errors). Committed coverage is pytest + JS tests + the loopback e2e test.
+  `.superpowers/` (gitignored). The historical review-fix smoke passed 23/23 checks on the pre-removal
+  6-line snapshot (`npu_nightly_pr`, missed-slot cards/daily, excluded jobs, persistent failures,
+  unparsed-log hints, no console errors). The current 3-line NPU snapshot was verified by the collector
+  run, pytest/JS tests, and the snapshot consistency checks; the next UI task adds fresh browser smoke.
 - Logs are fetched on demand from GitHub, which retains Actions logs for a limited period; very old runs
   cannot be backfilled.
 
 ## Acceptance evidence
 
-- `docs/design/04-review-log.md` §3 — real-data smoke commands, counts, warnings, cache reuse, browser
-  checks, AC mapping, and deferred items; §3.9 corrects the final whole-branch review findings and records
-  the post-fix real rerun numbers (2026-12-24).
+- `docs/design/04-review-log.md` §3 — historical real-data smoke commands, counts, warnings, cache reuse,
+  browser checks, AC mapping, and deferred items (recorded before the NVIDIA comparison lines were removed;
+  §3.9 corrects the final whole-branch review findings). Current 3-line NPU snapshot evidence is in
+  `HANDOFF.md` §3.1 and `.superpowers/sdd/2026-12-24-nightly-ci/remove-nvidia-report.md` (local).
 - `HANDOFF.md` — current project state, how to run, and next steps (updated with the review fix wave).
 - Full Task 15 report and final review-fix report/artifacts:
   `.superpowers/sdd/2026-12-24-nightly-ci/` (local, gitignored): `task-15-report.md`,

@@ -3,10 +3,11 @@
 > 状态：草案 v0.1（2026-12-23）— 待用户确认后生效
 > 定位：本项目所有设计、开发、评审、验收的最高工程规则。
 > 变更方式：任何修改需写清原因、影响范围，并由用户确认；不得在实现中静默偏离。
+> **2026-12-24 后续修订**：用户新标准（根 `AGENTS.md`）要求 NPU 看板只展示 NPU 线路；NVIDIA 对照线已从 NPU 看板移除。本文中与 NVIDIA 对照线相关的历史表述按此为准。
 
 ## 1. 项目使命与边界
 
-- 目标：为上游 `sgl-project/sglang` 的昇腾 NPU CI 做一个可长期维护的看板，并用 NVIDIA 线做对照。
+- 目标：为上游 `sgl-project/sglang` 的昇腾 NPU CI 做一个可长期维护的看板；数据与线路只用 NPU（NVIDIA 对照线已按 2026-12-24 用户新标准移除）。
 - 参考对象：AMD SGLang CI 看板（`https://rocm.github.io/sglang-ci/`），只借鉴信息架构与数据口径，不照搬 AMD 专有规则或数字。
 - 范围：只看上游 `sgl-project/sglang`；**不包含** `Ascend/sglang` fork。
 - 本期页面（待确认，见 `Q-S1`）：Coverage、Nightly CI、Day-0、NPU PRs（对应原 AMD PRs）。
@@ -101,7 +102,7 @@
 
 - 不再讨论是否需要 NPU 自己的 excluded 规则：**需要**，但规则内容待业务确认。
 - 不再讨论 Gap 公式：已确认。
-- 不再讨论是否做 NVIDIA 对照线：按 HANDOFF 保留；具体到每页的范围由 `Q-S3` 确认。
+- 不再讨论是否做 NVIDIA 对照线：2026-12-24 用户新标准已决定移除；NPU 看板只展示 NPU 线路。
 - 不再讨论 CI Monitor / failure analysis 是否本期做：**本期不做**。
 - 不再讨论是否包含 `Ascend/sglang` fork：**不包含**。
 - 不再讨论是否增加验证列/验证表/验证链接：**不加**。

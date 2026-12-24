@@ -1,9 +1,10 @@
 # Spec 002 — Nightly CI 页
 
-> 状态：**Frozen v1.0（2026-12-24）** · 页面 ID：`nightly-ci` · 路由：`/nightly-ci/`
+> 状态：**Frozen v1.0（2026-12-24）；同日修订：仅 NPU 3 条线路** · 页面 ID：`nightly-ci` · 路由：`/nightly-ci/`
 > 决策依据：[05-decisions.md](../../design/05-decisions.md)（2026-12-24 用户确认）
 > 相关：[项目分析](../../design/00-project-analysis.md) · [数据契约](../../design/02-data-contracts.md) · [待确认事项](../../design/03-open-questions.md)
 > 变更规则：本 spec 已冻结；任何范围/口径变更需用户确认并记录新决策，不得静默偏离。
+> **2026-12-24 范围修订**：按用户当日新标准（见根 `AGENTS.md`），NPU 看板只展示 NPU 线路；NVIDIA 对比线已从配置、采集、契约与页面移除。本文已同步为 3 条线路（`npu_nightly`、`npu_nightly_pr`、`npu_image`）；历史 6 线路验收证据保留在 [04-review-log.md](../../design/04-review-log.md) 并已加注。
 
 ## 1. 目的（为什么做）
 
@@ -11,17 +12,16 @@
 1. NPU 夜间测试（及各线路）今天/最近是否健康？通过率趋势如何？
 2. 哪些 job/suite 最近反复失败？哪些应跑却没跑？
 3. 某次 run 每个 job 的结果、耗时、测试文件结果如何？如何跳到原始 Actions？
-4. 与 NVIDIA 的同名测试线相比，NPU 线是否在正常跑、是否落后？
+4. NPU 各线路是否都在按日程正常运行、有没有漏跑？
 
 > 本期**不做**任何 AI 分析/失败根因/CI Monitor 日报；只做原始结果与统计（`Q-B2` 已确认全部不做）。
 
 ## 2. 目标与非目标
 
 **目标**
-- 基于 GitHub Actions 的 runs/jobs/日志，给出 6 条线路的每日健康、通过率趋势、job 状态矩阵、run 详情：
+- 基于 GitHub Actions 的 runs/jobs/日志，给出 3 条 NPU 线路的每日健康、通过率趋势、job 状态矩阵、run 详情：
   - NPU 测试线：`npu_nightly`（Nightly Test (NPU)）、`npu_nightly_pr`（Nightly PR Test (NPU)）；
-  - NPU 镜像构建线：`npu_image`（Release Docker Images Nightly (NPU)），作为独立构建线路；
-  - NVIDIA 对照线：`nv_pr`（PR Test Base）、`nv_nightly`（Nightly Test (Nvidia)）、`nv_weekly`（Weekly Test (Nvidia)）。
+  - NPU 镜像构建线：`npu_image`（Release Docker Images Nightly (NPU)），作为独立构建线路。
 - 正确区分「今天正在跑」「今天没排期」「应跑漏跑」「失败」「跳过」「无日志」。
 - 支持 7d/14d 窗口；英文界面；静态快照/降级/空态清晰可见。
 - 本机先跑通（当前 `gh` token），生产部署/定时器/专用 token 上线前再定。
@@ -38,20 +38,19 @@
 
 - **CI 维护者**：早上看各线路是否绿、哪些 suite 挂了、有没有漏跑；点进某 run 看 job/test。
 - **值班/工程师**：看某个 job 最近是否一直失败、失败的文件/测试是什么、跳到 Actions 日志。
-- **管理者**：看通过率趋势与 NV 对照；看 nightly 镜像构建是否正常。
+- **管理者**：看通过率趋势与各线路健康；看 nightly 镜像构建是否正常。
 
 ## 4. 范围（模块）
 
 | 模块 | 本期 | 说明 |
 |---|---|---|
-| 线路健康卡（Nightly CI Health） | Must | 6 条线路（5 条测试线 + 1 条镜像构建线）最新状态/通过率/streak/最新 run 链接/是否 running |
+| 线路健康卡（Nightly CI Health） | Must | 3 条 NPU 线路（2 条测试线 + 1 条镜像构建线）最新状态/通过率/streak/最新 run 链接/是否 running |
 | 7d / 14d 窗口 | Must | 切换；默认 7d；30d 不做 |
 | Daily Run Overview | Must | 日期 × 线路的 run 数、job 通过/失败/跳过、测试项通过/总数（测试线）；构建线只显示 job 状态，不显示测试数 |
 | Pass Rate Trend | Must | 测试线按 run/按日通过率；构建线不进入“测试通过率”趋势（卡片/日视图展示构建成败） |
 | Test Results | Must | 选择线路/run，默认自动选最新 scheduled 有效 run；job 表 + 文件级 TIMINGS 结果 + Actions/日志链接；构建线仅 job 表 |
 | Job Status Matrix | Must | 测试线 suite/job × 最近 run/天；构建线 build/merge job；区分 missing/not_scheduled/conditional |
 | 缓存/降级提示 | Must | 数据时间、静态快照说明、日志缺失/部分失败提示 |
-| NV PR / NV Nightly / NV Weekly | Must | 已确认纳入；与 NPU 线同结构展示 |
 | 失败展示（文件级失败 + exit code） | Must | 失败状态、失败 job 名/链接、文件级失败、exit code/日志链接；不做根因/分类/AI |
 | CI Monitor Daily Report / CI Failures by PR Author / Suspect PR comments | **不做** | 失败分析/AI，后续版本 |
 | AI Analysis / Fix / AI Review | **不做** | 只保留最小扩展位（`Q-E11`），不显示空壳功能 |
@@ -68,9 +67,6 @@
 | `npu_nightly` | `nightly-test-npu.yml` | Nightly Test (NPU) | test | `0 16 * * *`（北京次日 00:00） | schedule，1 槽位/日 |
 | `npu_nightly_pr` | `nightly-pr-test-npu.yml` | Nightly PR Test (NPU) | test | `0 8,20 * * *`（北京 16:00/04:00） | schedule，2 槽位/日 |
 | `npu_image` | `release-docker-npu-nightly.yml` | Release Docker Images Nightly (NPU) | image_build | `0 14 * * *`（北京 22:00） | schedule，1 槽位/日 |
-| `nv_pr` | `pr-test.yml` | PR Test Base | test | `0 11,23 * * *` | schedule，2 槽位/日 |
-| `nv_nightly` | `nightly-test-nvidia.yml` | Nightly Test (Nvidia) | test | `0 14 */2 * *` | schedule，每 2 天 1 槽位 |
-| `nv_weekly` | `weekly-test-nvidia.yml` | Weekly Test (Nvidia) | test | `0 0 * * 0` | schedule，每周日 1 槽位 |
 
   - **排除**：`full-test-npu.yml`、`pr-test-npu.yml`、`coverage-collection-npu.yml`、`release-docker-npu.yml`、`ci-failure-monitor-diffusion-npu.yml`、`diffusion-ci-gt-gen-npu.yml`。
 - **事件**：只计 `event = schedule`；`latest` = 最新 scheduled 有效 run；`workflow_dispatch` 标 `manual`，默认不计入通过率/趋势；**`pull_request` 触发的 nightly workflow run 一律排除出健康度/趋势**（已实测 PR 分支可临时加 `pull_request` 触发器）；`release-docker-npu-nightly` 的 PR paths 触发也不计入。
@@ -99,7 +95,7 @@
 | ID | 优先级 | 需求 |
 |---|---|---|
 | FR-NC-01 | Must | 顶部提供 7d/14d 切换（默认 7d）；切换后所有模块同步；窗口长度/日期范围可见。 |
-| FR-NC-02 | Must | 6 条线路健康卡：状态徽章、最新 scheduled 有效 run 的结论/时间/链接、窗口通过率（含分子/分母）、streak、是否 running；构建线显示构建成败（不显示测试通过率）；点击跳转 Actions。 |
+| FR-NC-02 | Must | 3 条 NPU 线路健康卡：状态徽章、最新 scheduled 有效 run 的结论/时间/链接、窗口通过率（含分子/分母）、streak、是否 running；构建线显示构建成败（不显示测试通过率）；点击跳转 Actions。 |
 | FR-NC-03 | Must | Daily Run Overview：日期（Asia/Shanghai）× 线路展示 run 数、job 通过/失败/跳过、测试项通过/总数（测试线）、进行中标记；构建线不显示测试数；点击某天可定位/切换到该天 run。 |
 | FR-NC-04 | Must | Pass Rate Trend：测试线路按 run/按日通过率折线（hover 数值/链接）；无数据日不伪造 0；构建线不进入测试通过率趋势。 |
 | FR-NC-05 | Must | Test Results：支持选择线路与 run；默认自动选「最新 scheduled 有效 run」；测试线展示 job 表（suite/partition/hardware/状态/耗时/tests passed-total/日志或 Actions 链接）并可展开文件级 TIMINGS；构建线展示 build/merge job 表（无 tests 列/显示 `—`）。 |
@@ -110,7 +106,7 @@
 | FR-NC-10 | Must | 数据降级：日志缺失/获取失败/部分 job 未解析时显示 warning，测试数显示 `—`，不按 0 计；保留可用的 job 级结论。 |
 | FR-NC-11 | Must | 缓存/静态快照提示：显示数据生成时间与「job 明细可能来自缓存/静态快照」说明。 |
 | FR-NC-12 | Should | 过滤：线路、硬件（A3/A5/950）、状态、仅失败；run 选择器可按日期/run 号搜索。 |
-| FR-NC-13 | Must | NVIDIA 对照线：`nv_pr`/`nv_nightly`/`nv_weekly` 与 NPU 线同结构展示；NV job 名/日志格式如与 NPU 不同，按原始结构展示并在契约中扩展；未覆盖处显示未知/说明。 |
+| FR-NC-13 | Must | 仅 NPU 线路：配置、数据与页面只包含 NPU 线路（当前 `npu_nightly`、`npu_nightly_pr`、`npu_image`）；`npu_image` 保持独立构建线；新线路须先改配置/契约/文档再展示。 |
 | FR-NC-14 | Must | 失败展示：失败状态 + 失败 job 名/链接 + 文件级失败（TIMINGS passed=false / FAILED 行）+ exit code/日志链接；`exit code 137` 只作事实；不做根因/分类/AI/人工备注。 |
 | FR-NC-15 | Must | 页面说明区写清线路、事件过滤、槽位/宽限、窗口、时区、通过率定义、构建线口径、日志来源与缺失说明。 |
 | FR-NC-16 | Must | 构建线 `npu_image`：作为独立线路展示 build/merge job 状态/耗时/链接；不参与测试通过率/测试数；与测试线视觉上区分（如 “Image build” 标签）。 |
@@ -119,7 +115,7 @@
 ## 7. 界面线框（英文 UI）
 
 - Header：`Nightly CI`；window switch `7d / 14d`；`Updated X ago`；static snapshot note；timezone label `Asia/Shanghai`.
-- Line cards：6 张（NPU Nightly、NPU Nightly PR、NPU Nightly Image、NVIDIA PR Test、NVIDIA Nightly、NVIDIA Weekly）；每张含状态、latest run、pass rate（构建线为 build success rate，明确标注）、streak、running。
+- Line cards：3 张（NPU Nightly、NPU Nightly PR、NPU Nightly Image）；每张含状态、latest run、pass rate（构建线为 build success rate，明确标注）、streak、running。
 - Daily Run Overview：date × line 表格；构建线列只显示 build job pass/fail，无 tests。
 - Pass Rate Trend：测试线路；构建线不纳入。
 - Test Results：line/run selector；job 表；展开文件级失败/耗时；构建线仅 job。
@@ -139,10 +135,9 @@
 8. **Test Summary 与 TIMINGS 文件数不一致**：保留两者并记 warning；不擅自修正；页面展示口径写清。
 9. **job 命名变化/新 job 出现**：无法归一化归 `other` 并保留原名，不丢弃；warnings 可见；新 job 可能在 window 后期出现，不追溯判 missing。
 10. **特殊 conclusion**：cancelled/skipped/neutral/action_required 按契约映射；不计 pass；`action_required` 不当成功。
-11. **NV workflow 差异**：job 名/日志格式未完全实证；plan 前置采样 NV run 核验；未覆盖显示未知并说明。
-12. **构建线**：`release-docker-npu-nightly` 的 PR paths 触发排除；schedule 的 build/merge 作为有效 run；无测试数；构建耗时可能长，宽限 4h 对启动判定、不限制运行时长；merge 失败则构建线失败；matrix build 任一失败 → line fail。
-13. **无任何数据**：空状态 + 来源说明，不报错。
-14. **回填不足**：窗口日期无数据时显示 `—`/覆盖说明，不画假 0 趋势。
+11. **构建线**：`release-docker-npu-nightly` 的 PR paths 触发排除；schedule 的 build/merge 作为有效 run；无测试数；构建耗时可能长，宽限 4h 对启动判定、不限制运行时长；merge 失败则构建线失败；matrix build 任一失败 → line fail。
+12. **无任何数据**：空状态 + 来源说明，不报错。
+13. **回填不足**：窗口日期无数据时显示 `—`/覆盖说明，不画假 0 趋势。
 
 ## 9. 非功能需求
 
@@ -166,7 +161,7 @@
 | AC-NC-07 | 自动选「最新 scheduled 有效 run」符合定义：全 skipped/空跑/PR 试跑不被选中；有结果的 run 被选中；可手动切换。 |
 | AC-NC-08 | 所有 run/job 链接可跳转 Actions；无链接记录显示明确标识。 |
 | AC-NC-09 | 页面无 AI/失败聚类/cause-fix/suspect/failure_report 内容；扩展位不显示假功能。 |
-| AC-NC-10 | NVIDIA 三条线路结构与 NPU 一致，数据正确/缺失标注正确；NV 线已纳入。 |
+| AC-NC-10 | 仅 NPU 线路：配置/status/workflows/matrix/runs 只含 `npu_nightly`、`npu_nightly_pr`、`npu_image`；`npu_image` 为 `image_build` 且不进入测试通过率/趋势。 |
 | AC-NC-11 | 口径说明（线路/事件/槽位/窗口/时区/通过率/构建线/日志来源）与实际数据一致，抽查可复算。 |
 | AC-NC-12 | 构建线：`release-docker-npu-nightly` 作为独立线路展示 build/merge 状态；不进入测试通过率/测试数；PR 触发与 dispatch 不计入；测试覆盖。 |
 | AC-NC-13 | UI 为英文；公共壳（静态快照、Updated、空/错/降级、404、本地资源）可验证；Copy/CSV 等未出现。 |
@@ -174,8 +169,8 @@
 
 ## 11. 依赖与未决
 
-- **已确认（不再作为阻塞）**：`Q-B1` 线路/事件、`Q-B2` AI 全不做、`Q-B3` 窗口/回填、`Q-B24` latest、`Q-B25` 失败展示、`Q-B28` 日程模型、`Q-S3` NV 对照、`Q-E1` A1、`Q-E2` 当前目录+git init、`Q-E4`/`Q-E5` 本机先跑、`Q-E6` 时区、`Q-E10` 英文、`Q-E13` 日志策略、`Q-S5` 公共壳。
-- **plan 阶段需完成的技术确认**（不阻塞 spec）：NV workflow job 名/日志结构采样；日志下载基准与并发/缓存实现；当前目录 git 初始化；Python 依赖确认。
+- **已确认（不再作为阻塞）**：`Q-B1` 线路/事件、`Q-B2` AI 全不做、`Q-B3` 窗口/回填、`Q-B24` latest、`Q-B25` 失败展示、`Q-B28` 日程模型、`Q-S3`（2026-12-24 修订：仅 NPU 线路）、`Q-E1` A1、`Q-E2` 当前目录+git init、`Q-E4`/`Q-E5` 本机先跑、`Q-E6` 时区、`Q-E10` 英文、`Q-E13` 日志策略、`Q-S5` 公共壳。
+- **plan 阶段需完成的技术确认**（不阻塞 spec）：日志下载基准与并发/缓存实现；当前目录 git 初始化；Python 依赖确认。
 - **非阻塞/后置**：`Q-E7` 存储默认、`Q-E9` 依赖默认、`Q-P1` AGENTS 落盘、`Q-P2` 评审方式、`Q-E11` AI 扩展位；其他页面问题见 `03-open-questions.md`。
 
 ## 12. 明确不做

@@ -52,9 +52,6 @@ EXPECTED_LINES = {
         "image_build",
         "release-docker-npu-nightly.yml",
     ),
-    "nv_pr": ("PR Test Base", "nvidia", "test", "pr-test.yml"),
-    "nv_nightly": ("Nightly Test (Nvidia)", "nvidia", "test", "nightly-test-nvidia.yml"),
-    "nv_weekly": ("Weekly Test (Nvidia)", "nvidia", "test", "weekly-test-nvidia.yml"),
 }
 WORKFLOW_META_KEYS = {
     "label",
@@ -209,11 +206,10 @@ def test_workflow_meta_npu_lines_and_slots(repo_config: NightlyConfig) -> None:
     image = workflow_meta(repo_config.line("npu_image"), repo_config)
     assert image["kind"] == "image_build"
     assert image["label"] == "Release Docker Images Nightly (NPU)"
-    weekly = workflow_meta(repo_config.line("nv_weekly"), repo_config)
-    assert weekly["expected_slots"] == [
-        {"cron": "0 0 * * 0", "tz": "UTC", "grace_minutes": 240}
+    assert image["vendor"] == "npu"
+    assert image["expected_slots"] == [
+        {"cron": "0 14 * * *", "tz": "UTC", "grace_minutes": 240}
     ]
-    assert weekly["vendor"] == "nvidia"
 
 
 def test_workflow_meta_disabled_line_and_fresh_mutable_values(

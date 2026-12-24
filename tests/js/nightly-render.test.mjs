@@ -50,25 +50,12 @@ const INVALID_RUN = 51104596990;
 const IMAGE_RUN = 51104597000;
 const PR_RUN = 51104597001;
 const RUNNING_RUN = 51104597010;
-const WEEKLY_FAIL_RUN = 51104597020;
-const WEEKLY_PASS_A = 51104597021;
-const WEEKLY_PASS_B = 51104597022;
 const LINE_KINDS = {
   npu_nightly: "test",
   npu_nightly_pr: "test",
   npu_image: "image_build",
-  nv_pr: "test",
-  nv_nightly: "test",
-  nv_weekly: "test",
 };
-const LINE_ORDER = [
-  "npu_nightly",
-  "npu_nightly_pr",
-  "npu_image",
-  "nv_pr",
-  "nv_nightly",
-  "nv_weekly",
-];
+const LINE_ORDER = ["npu_nightly", "npu_nightly_pr", "npu_image"];
 const WORKFLOW_URLS = {
   npu_nightly:
     "https://github.com/sgl-project/sglang/actions/workflows/nightly-test-npu.yml",
@@ -76,27 +63,16 @@ const WORKFLOW_URLS = {
     "https://github.com/sgl-project/sglang/actions/workflows/nightly-pr-test-npu.yml",
   npu_image:
     "https://github.com/sgl-project/sglang/actions/workflows/release-docker-npu-nightly.yml",
-  nv_pr: "https://github.com/sgl-project/sglang/actions/workflows/pr-test.yml",
-  nv_nightly:
-    "https://github.com/sgl-project/sglang/actions/workflows/nightly-test-nvidia.yml",
-  nv_weekly:
-    "https://github.com/sgl-project/sglang/actions/workflows/weekly-test-nvidia.yml",
 };
 const WORKFLOW_LABELS = {
   npu_nightly: "Nightly Test (NPU)",
   npu_nightly_pr: "Nightly PR Test (NPU)",
   npu_image: "Release Docker Images Nightly (NPU)",
-  nv_pr: "PR Test Base",
-  nv_nightly: "Nightly Test (Nvidia)",
-  nv_weekly: "Weekly Test (Nvidia)",
 };
 const WORKFLOW_VENDORS = {
   npu_nightly: "npu",
   npu_nightly_pr: "npu",
   npu_image: "npu",
-  nv_pr: "nvidia",
-  nv_nightly: "nvidia",
-  nv_weekly: "nvidia",
 };
 const HEAD_SHA = "c23de43b2f8a4c6d9e1a7b3c5d8e0f2a4b6c8d1e";
 
@@ -154,22 +130,6 @@ function dailyOverrides() {
         ],
       },
     },
-    "2026-12-22": {
-      nv_weekly: {
-        runs: [
-          makeRun(WEEKLY_FAIL_RUN, {
-            created_at: "2026-12-21T16:00:00Z",
-            conclusion: "failure",
-          }),
-        ],
-        jobs_passed: 0,
-        jobs_failed: 1,
-        jobs_total: 1,
-        tests_passed: 0,
-        tests_total: 10,
-        tests_known_jobs: 1,
-      },
-    },
     "2026-12-23": {
       npu_nightly: {
         runs: [
@@ -193,16 +153,6 @@ function dailyOverrides() {
         ],
         jobs_passed: 2,
         jobs_total: 2,
-      },
-      nv_weekly: {
-        runs: [
-          makeRun(WEEKLY_PASS_A, { created_at: "2026-12-22T16:00:00Z" }),
-        ],
-        jobs_passed: 1,
-        jobs_total: 1,
-        tests_passed: 10,
-        tests_total: 10,
-        tests_known_jobs: 1,
       },
     },
     "2026-12-24": {
@@ -229,34 +179,6 @@ function dailyOverrides() {
         jobs_total: 1,
         tests_passed: 25,
         tests_total: 25,
-        tests_known_jobs: 1,
-      },
-      nv_nightly: {
-        runs: [
-          makeRun(RUNNING_RUN, {
-            created_at: "2026-12-24T02:00:00Z",
-            status: "in_progress",
-            conclusion: null,
-            ongoing: true,
-            duration_minutes: null,
-          }),
-        ],
-        ongoing: true,
-        has_ongoing: true,
-        jobs_total: 1,
-        tests_passed: 0,
-        tests_total: 0,
-        tests_known_jobs: 0,
-        tests_unknown_jobs: 1,
-      },
-      nv_weekly: {
-        runs: [
-          makeRun(WEEKLY_PASS_B, { created_at: "2026-12-23T16:00:00Z" }),
-        ],
-        jobs_passed: 1,
-        jobs_total: 1,
-        tests_passed: 10,
-        tests_total: 10,
         tests_known_jobs: 1,
       },
     },
@@ -321,25 +243,6 @@ function makeSummary() {
     pass_rate: 100.0,
     latest: latestRecord(IMAGE_RUN, { created_at: "2026-12-23T14:04:00Z" }),
     streak: { type: "pass", count: 1 },
-  });
-  Object.assign(summary.nv_nightly, {
-    total_runs: 1,
-    in_progress: 1,
-    latest: latestRecord(RUNNING_RUN, {
-      status: "in_progress",
-      conclusion: null,
-      created_at: "2026-12-24T02:00:00Z",
-    }),
-  });
-  Object.assign(summary.nv_weekly, {
-    total_runs: 3,
-    passed: 2,
-    failed: 1,
-    pass_rate: 66.7,
-    latest: latestRecord(WEEKLY_PASS_B, {
-      created_at: "2026-12-23T16:00:00Z",
-    }),
-    streak: { type: "pass", count: 2 },
   });
   return summary;
 }
@@ -831,18 +734,62 @@ test("renderLineCards shows labels, latest runs, rates, and the build tag", () =
 
 test("renderLineCards derives states from summary and matrix context", () => {
   const status = makeStatus();
-  const summary = status.health.summary;
+  const workflows = {
+    ...status.workflows,
+    line_running: {
+      label: "Running sample line",
+      vendor: "npu",
+      kind: "test",
+      html_url: "",
+    },
+    line_warn: {
+      label: "Warning sample line",
+      vendor: "npu",
+      kind: "test",
+      html_url: "",
+    },
+    line_unknown: {
+      label: "Unknown sample line",
+      vendor: "npu",
+      kind: "test",
+      html_url: "",
+    },
+  };
+  const summary = {
+    line_running: coverageEntry({
+      label: "Running sample line",
+      kind: "test",
+      total_runs: 1,
+      in_progress: 1,
+      latest: latestRecord(RUNNING_RUN, {
+        status: "in_progress",
+        conclusion: null,
+        created_at: "2026-12-24T02:00:00Z",
+      }),
+    }),
+    line_warn: coverageEntry({
+      label: "Warning sample line",
+      kind: "test",
+      total_runs: 3,
+      passed: 2,
+      failed: 1,
+      pass_rate: 66.7,
+      latest: latestRecord(PR_RUN, { created_at: "2026-12-23T20:05:00Z" }),
+      streak: { type: "pass", count: 2 },
+    }),
+    line_unknown: coverageEntry({ label: "Unknown sample line", kind: "test" }),
+  };
   const full = renderLineCards(summary, {
-    workflows: status.workflows,
+    workflows,
     matrix: status.job_status_matrix,
   });
-  assert.match(cardHtml(full, "nv_nightly"), /line-card--running/);
-  assert.match(cardHtml(full, "nv_nightly"), /Running/);
-  assert.match(cardHtml(full, "nv_weekly"), /line-card--warn/);
-  assert.match(cardHtml(full, "nv_weekly"), /Warning/);
-  assert.match(cardHtml(full, "nv_pr"), /line-card--unknown/);
+  assert.match(cardHtml(full, "line_running"), /line-card--running/);
+  assert.match(cardHtml(full, "line_running"), /Running/);
+  assert.match(cardHtml(full, "line_warn"), /line-card--warn/);
+  assert.match(cardHtml(full, "line_warn"), /Warning/);
+  assert.match(cardHtml(full, "line_unknown"), /line-card--unknown/);
   assert.match(
-    cardHtml(full, "nv_pr"),
+    cardHtml(full, "line_unknown"),
     /No valid scheduled run in this window/,
   );
 
@@ -850,38 +797,38 @@ test("renderLineCards derives states from summary and matrix context", () => {
     columns: DATES,
     rows: [
       {
-        line_id: "nv_pr",
-        suite: "pr-test-nvidia",
+        line_id: "line_unknown",
+        suite: "sample-suite",
         cells: [{ date: "2026-12-24", state: "missing" }],
       },
     ],
   };
   const missed = renderLineCards(summary, {
-    workflows: status.workflows,
+    workflows,
     matrix: missedMatrix,
   });
-  assert.match(cardHtml(missed, "nv_pr"), /line-card--missed/);
-  assert.match(cardHtml(missed, "nv_pr"), /Missed/);
+  assert.match(cardHtml(missed, "line_unknown"), /line-card--missed/);
+  assert.match(cardHtml(missed, "line_unknown"), /Missed/);
 
   const notScheduledMatrix = {
     columns: DATES,
     rows: [
       {
-        line_id: "nv_pr",
-        suite: "pr-test-nvidia",
+        line_id: "line_unknown",
+        suite: "sample-suite",
         cells: [{ date: "2026-12-24", state: "not_scheduled" }],
       },
     ],
   };
   const notScheduled = renderLineCards(summary, {
-    workflows: status.workflows,
+    workflows,
     matrix: notScheduledMatrix,
   });
   assert.match(
-    cardHtml(notScheduled, "nv_pr"),
+    cardHtml(notScheduled, "line_unknown"),
     /line-card--not-scheduled/,
   );
-  assert.match(cardHtml(notScheduled, "nv_pr"), /Not scheduled/);
+  assert.match(cardHtml(notScheduled, "line_unknown"), /Not scheduled/);
 
   const evil = renderLineCards({
     npu_nightly: {
@@ -934,7 +881,28 @@ test("renderDailyTable lists every date and keeps build / unknown tests as dashe
   assert.doesNotMatch(buildCell, /Tests: \d/);
   assert.match(buildCell, /2 passed/);
 
-  const runningCell = dailyCell(html, "2026-12-24", "nv_nightly");
+  const runningStatus = makeStatus();
+  const runningDay = runningStatus.health.daily.find(
+    (entry) => entry.date === "2026-12-24",
+  );
+  runningDay.workflows.npu_nightly_pr.runs.push(
+    makeRun(RUNNING_RUN, {
+      created_at: "2026-12-24T02:00:00Z",
+      status: "in_progress",
+      conclusion: null,
+      ongoing: true,
+      duration_minutes: null,
+    }),
+  );
+  runningDay.workflows.npu_nightly_pr.run_count =
+    runningDay.workflows.npu_nightly_pr.runs.length;
+  runningDay.workflows.npu_nightly_pr.ongoing = true;
+  runningDay.workflows.npu_nightly_pr.has_ongoing = true;
+  const runningCell = dailyCell(
+    renderDailyTable(runningStatus),
+    "2026-12-24",
+    "npu_nightly_pr",
+  );
   assert.match(runningCell, /badge--running/);
 
   const emptyCell = dailyCell(html, "2026-12-18", "npu_nightly");
@@ -1107,7 +1075,7 @@ test("trendSeries excludes the build line and keeps gaps for missing days", () =
   assert.deepEqual(trend.labels, DATES);
   assert.deepEqual(
     trend.series.map((item) => item.line_id),
-    ["npu_nightly", "npu_nightly_pr", "nv_pr", "nv_nightly", "nv_weekly"],
+    ["npu_nightly", "npu_nightly_pr"],
   );
   for (const item of trend.series) {
     assert.equal(item.kind, "test");
@@ -1128,12 +1096,6 @@ test("trendSeries excludes the build line and keeps gaps for missing days", () =
   assert.deepEqual(byId.npu_nightly_pr.data, [
     null, null, null, null, null, null, 100,
   ]);
-  assert.deepEqual(byId.nv_nightly.data, [
-    null, null, null, null, null, null, null,
-  ]);
-  assert.deepEqual(byId.nv_weekly.data, [
-    null, null, null, null, 0, 100, 100,
-  ]);
   assert.ok(!trend.series.some((item) => item.line_id === "npu_image"));
   assert.deepEqual(trendSeries(null), { labels: [], series: [] });
 });
@@ -1151,7 +1113,21 @@ test("lineRuns and pickLatestValidRun select the newest valid scheduled run", ()
   assert.equal(prRuns.length, 1);
   assert.equal(pickLatestValidRun(prRuns).run_id, PR_RUN);
 
-  const runningRuns = lineRuns(status, "nv_nightly");
+  // In-progress valid runs qualify for auto-selection, matching latest.
+  const runningStatus = makeStatus();
+  const runningDay = runningStatus.health.daily.find(
+    (entry) => entry.date === "2026-12-24",
+  );
+  runningDay.workflows.npu_nightly_pr.runs.push(
+    makeRun(RUNNING_RUN, {
+      created_at: "2026-12-24T02:00:00Z",
+      status: "in_progress",
+      conclusion: null,
+      ongoing: true,
+      duration_minutes: null,
+    }),
+  );
+  const runningRuns = lineRuns(runningStatus, "npu_nightly_pr");
   assert.equal(pickLatestValidRun(runningRuns).run_id, RUNNING_RUN);
 
   assert.equal(pickLatestValidRun([]), null);
@@ -1159,7 +1135,7 @@ test("lineRuns and pickLatestValidRun select the newest valid scheduled run", ()
     pickLatestValidRun([{ run_id: 1, valid: false, event: "schedule" }]),
     null,
   );
-  assert.deepEqual(lineRuns(status, "nv_pr"), []);
+  assert.deepEqual(lineRuns(status, "line_missing"), []);
   assert.deepEqual(lineRuns(null, "npu_nightly"), []);
 });
 
@@ -1342,8 +1318,8 @@ test("renderLineCards surfaces slot coverage and missed slots instead of Unknown
         ],
       },
     }),
-    nv_pr: coverageEntry({
-      label: "PR Test Base",
+    line_missed: coverageEntry({
+      label: "Missed sample line",
       kind: "test",
       slot_coverage: {
         expected: 28,
@@ -1356,8 +1332,8 @@ test("renderLineCards surfaces slot coverage and missed slots instead of Unknown
         pending_slots: [],
       },
     }),
-    nv_nightly: coverageEntry({
-      label: "Nightly Test (Nvidia)",
+    line_pending: coverageEntry({
+      label: "Pending sample line",
       kind: "test",
       slot_coverage: {
         expected: 7,
@@ -1368,8 +1344,8 @@ test("renderLineCards surfaces slot coverage and missed slots instead of Unknown
         pending_slots: [{ scheduled_at: "2026-12-24T14:00:00Z", local_date: "2026-12-24" }],
       },
     }),
-    nv_weekly: coverageEntry({
-      label: "Weekly Test (Nvidia)",
+    line_pending_one: coverageEntry({
+      label: "Single pending sample line",
       kind: "test",
       slot_coverage: {
         expected: 1,
@@ -1402,21 +1378,21 @@ test("renderLineCards surfaces slot coverage and missed slots instead of Unknown
   assert.match(pr, /2026-12-12 04:00/);
 
   // No latest run + missed slots -> missed, not Unknown.
-  const nvPr = cardHtml(html, "nv_pr");
-  assert.match(nvPr, /line-card--missed/);
-  assert.match(nvPr, /data-state="missed"/);
-  assert.match(nvPr, /Missed slots: 1/);
-  assert.match(nvPr, /2026-12-23 19:00/);
-  assert.doesNotMatch(nvPr, /line-card--unknown/);
+  const missedLine = cardHtml(html, "line_missed");
+  assert.match(missedLine, /line-card--missed/);
+  assert.match(missedLine, /data-state="missed"/);
+  assert.match(missedLine, /Missed slots: 1/);
+  assert.match(missedLine, /2026-12-23 19:00/);
+  assert.doesNotMatch(missedLine, /line-card--unknown/);
 
   // Expected slots that are only pending (no missed) -> not scheduled, not Unknown.
-  for (const lineId of ["nv_nightly", "nv_weekly"]) {
+  for (const lineId of ["line_pending", "line_pending_one"]) {
     const card = cardHtml(html, lineId);
     assert.match(card, /line-card--not-scheduled/);
     assert.match(card, /Not scheduled/);
     assert.doesNotMatch(card, /Unknown/);
   }
-  assert.match(cardHtml(html, "nv_nightly"), /7 slots pending/);
+  assert.match(cardHtml(html, "line_pending"), /7 slots pending/);
 });
 
 test("renderDailyTable surfaces missed slots and hides zero job counts when jobs are missing", () => {
@@ -1681,26 +1657,33 @@ test("renderLineChips renders compact chips with status, rate, slots, and select
   assert.match(image, /Slots met: 6\/7/);
   assert.match(image, /1 slot pending/);
 
-  // A historical-only line with a clean latest run and missed slots is warn.
+  // A line with no runs/coverage and a missing matrix cell is missed.
+  const historicalSummary = {
+    ...summary,
+    line_historical: coverageEntry({
+      label: "Historical-only line",
+      kind: "test",
+    }),
+  };
   const missedMatrix = {
     columns: DATES,
     rows: [
       {
-        line_id: "nv_pr",
-        suite: "pr-test-nvidia",
+        line_id: "line_historical",
+        suite: "sample-suite",
         cells: [{ date: "2026-12-24", state: "missing" }],
       },
     ],
   };
-  const missedHtml = renderLineChips(summary, {
+  const missedHtml = renderLineChips(historicalSummary, {
     workflows: status.workflows,
     matrix: missedMatrix,
   });
-  const nvPr = chipHtml(missedHtml, "nv_pr");
-  assert.match(nvPr, /line-chip--missed/);
-  assert.match(nvPr, /Missed/);
-  assert.match(nvPr, /Slot coverage: —/);
-  assert.doesNotMatch(nvPr, /is-selected/);
+  const historical = chipHtml(missedHtml, "line_historical");
+  assert.match(historical, /line-chip--missed/);
+  assert.match(historical, /Missed/);
+  assert.match(historical, /Slot coverage: —/);
+  assert.doesNotMatch(historical, /is-selected/);
 
   const evil = renderLineChips({
     npu_nightly: {
@@ -1781,10 +1764,17 @@ test("overviewKpis computes latest-day KPIs and keeps unknown values as dashes",
   assert.equal(unknownByKey["duration"].value, "7h 1m");
 
   // A line with no runs in the window shows dashes and a no-runs caption.
-  const none = overviewKpis(status, "nv_pr");
+  const noRunsStatus = makeStatus();
+  for (const entry of noRunsStatus.health.daily) {
+    entry.workflows.npu_nightly_pr = emptyBlock("test");
+  }
+  const none = overviewKpis(noRunsStatus, "npu_nightly_pr");
   assert.equal(none.hasRuns, false);
   assert.ok(none.kpis.every((kpi) => kpi.value === "—"));
-  assert.match(renderOverviewKpis(status, "nv_pr"), /no runs in this window/);
+  assert.match(
+    renderOverviewKpis(noRunsStatus, "npu_nightly_pr"),
+    /no runs in this window/,
+  );
   assert.match(renderOverviewKpis(status, ""), /state--empty/);
   assert.match(renderOverviewKpis(null, "npu_nightly"), /state--empty/);
 });

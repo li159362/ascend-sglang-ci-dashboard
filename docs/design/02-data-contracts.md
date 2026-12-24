@@ -201,7 +201,7 @@ rules:
 
 ### 3.1 文件
 
-> **已确认线路（2026-12-24）**：`npu_nightly`（nightly-test-npu，test）、`npu_nightly_pr`（nightly-pr-test-npu，test）、`npu_image`（release-docker-npu-nightly，**image_build**）、`nv_pr`（pr-test，test）、`nv_nightly`（nightly-test-nvidia，test）、`nv_weekly`（weekly-test-nvidia，test）。仅统计 `event=schedule`；`pull_request`/`workflow_dispatch` 不计入健康度/趋势（`latest` = 最新 scheduled 有效 run）；宽限默认 4h（`grace_minutes: 240`）。
+> **已确认线路（2026-12-24；同日修订）**：`npu_nightly`（nightly-test-npu，test）、`npu_nightly_pr`（nightly-pr-test-npu，test）、`npu_image`（release-docker-npu-nightly，**image_build**）。按用户 2026-12-24 新标准（根 `AGENTS.md`），NPU 看板只展示 NPU 线路，NVIDIA 对照线已移除；`workflows`、`health`、`job_status_matrix`、`runs/*.json` 均只含这 3 条线路。仅统计 `event=schedule`；`pull_request`/`workflow_dispatch` 不计入健康度/趋势（`latest` = 最新 scheduled 有效 run）；宽限默认 4h（`grace_minutes: 240`）。
 
 - `api/nightly-ci/status-days-7.json`、`status-days-14.json`（扩展 30 天可选，窗口由 `Q-B3` 确认）；
 - `api/nightly-ci/runs/<run_id>.json`：最近窗口内 run 的详细 job/测试结果（页面按需加载）；
@@ -224,7 +224,7 @@ rules:
 ```json
 WorkflowMeta = {
   "label": "Nightly Test (NPU)",
-  "vendor": "npu" | "nvidia",
+  "vendor": "npu",
   "kind": "test" | "image_build",
   "repo": "sgl-project/sglang",
   "workflow_file": ".github/workflows/nightly-test-npu.yml",
@@ -302,7 +302,7 @@ JobRecord = {
 ```
 
 - **slot coverage 口径**：`slot_coverage` 由 `iter_slots`（cron + 槽位时区 + 窗口/单日本地日期）与 `slot_state`（有效 scheduled run 的 `created_at`）计算；`expected` 含未到期/未来槽位；`missed_slots`/`pending_slots` 按 `scheduled_at` 升序，`scheduled_at` 为 ISO UTC（`Z`），`local_date` 为 `Asia/Shanghai` 日期。多槽位/日线路（如 `npu_nightly_pr` 28 槽/14 天）可在有 run 的日期仍有 missed 槽位；missed 槽位不会被 run 结果覆盖，在线路卡与日报（及矩阵顶层 `slot_coverage`）暴露。窗口内有效 run 仍以 `valid` 与 `RunRecord` 为准。
-- **日志状态**：`log_available` 表示原始日志已下载或命中缓存（直接构造 `NormalizedJob` 的调用方若带解析产物也视为 true）；`log_parsed` 表示解析出至少一个结构化发现（Test Summary / TIMINGS / failed files / parse warnings）。取到但空或未解析的日志为 `log_available: true` + `log_parsed: false`（真实 3 个 NV 日志即此），页面显示 `log fetched; no Test Summary/TIMINGS`；从未取日志（gate/config/capped/失败）为 `false/false`，显示 `log unavailable`；build/merge 恒为 `false/false`。
+- **日志状态**：`log_available` 表示原始日志已下载或命中缓存（直接构造 `NormalizedJob` 的调用方若带解析产物也视为 true）；`log_parsed` 表示解析出至少一个结构化发现（Test Summary / TIMINGS / failed files / parse warnings）。取到但空或未解析的日志为 `log_available: true` + `log_parsed: false`，页面显示 `log fetched; no Test Summary/TIMINGS`；从未取日志（gate/config/capped/失败）为 `false/false`，显示 `log unavailable`；build/merge 恒为 `false/false`。
 - **排除 job**：见 §3.1；`jobs`、daily job/test 计数、`jobs_total` 均不含被排除的失败分析/推荐类 job。job 列表获取失败时 run 仍保留且 `jobs: []`、`jobs_total: 0`；页面在 `run_count > 0 && jobs_total == 0` 时 job 计数显示 `—`（不显示 0），并保留 `JOB_FETCH_FAILED` warning。
 - `jobs` 仅包含该 run 的 job；`RunRecord` 的 `valid` 定义：
   - `test` 线路：至少一个 `kind in {test, perf, accuracy, multi-node}` 的 job 达到终态且（有测试结果或成功/失败结论），排除仅 gate/config/skipped 的空跑；
@@ -351,7 +351,7 @@ JobRecord = {
   - 映射规则由 `LineSummary` + 最新 run + 日程配置计算，前端只渲染（规则写进契约/说明）。
   - **今天正在跑（queued/in_progress）→ `running`**，不得用昨天结果误判；`today` 按 `timezone`。
 - 日程（`expected`/`missed`/`not_scheduled`）：由 `WorkflowMeta.expected_slots`（cron + 时区 + **宽限默认 240 分钟**）与 `Q-E6` 时区计算；`not_scheduled` = 当天/该槽位本就不应跑；`missed` = 应跑但超过宽限仍无有效 run；无日程信息 → `unknown`，不猜测。
-- **多 run/日**（`npu_nightly_pr`、`nv_pr` 每天 2 次）：以 **run 槽位** 为期望单位；`LineSummary` 通过率按 run 计；Daily Run Overview 按天汇总 runs；日状态 = 任一有效 run 失败则 fail，全部成功则 pass，无有效 run 则 skip/missed（`Q-B28` 已确认）。
+- **多 run/日**（如 `npu_nightly_pr` 每天 2 次）：以 **run 槽位** 为期望单位；`LineSummary` 通过率按 run 计；Daily Run Overview 按天汇总 runs；日状态 = 任一有效 run 失败则 fail，全部成功则 pass，无有效 run 则 skip/missed（`Q-B28` 已确认）。
 - **条件 job 与 missed 的优先级**：`job_expectations.mode = observed_only` 时，Job Status Matrix 只对配置/实际观察到的 job 判定；奇偶日/星期数据集/`job_filter` 等条件 job 在 **valid-run 日缺席** 标 `conditional`（可配置进 `conditional_jobs`），避免误报（`Q-B28` 已确认）。若该日线路槽位本身 `missed`（没有有效 run），行/日期单元格按 `missing` 处理（线路空槽优先于条件 job），并在 `slot_coverage` 中列出 missed 槽位；二者不矛盾。
 - **槽位覆盖（slot coverage）**：`LineSummary.slot_coverage` 覆盖窗口内全部期望槽位，daily 块 `slot_coverage` 覆盖单个本地日期；`expected` 含 pending/未来槽位，`missed` 仅在 grace 过期且无有效 run 时计数；多槽位/日线路（`npu_nightly_pr` 14 天 28 槽）允许“当天有 run 但另一槽位 missed”，该 missed 槽位不会被 run 结果覆盖，必须在线路卡与日报暴露。矩阵顶层 `slot_coverage` 按线路提供同一覆盖对象（§3.5）。
 - **跨天 running**：健康卡若存在 queued/in_progress 的 run（含昨天开始、今日未完）→ `running`；日报按开始日期（Asia/Shanghai）归属并标注 ongoing（`Q-B28` 已确认）。

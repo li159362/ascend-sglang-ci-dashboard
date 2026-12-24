@@ -1,6 +1,7 @@
 # 项目分析：昇腾 SGLang CI 看板（本期 4 页）
 
 > 状态：草案 v0.2（2026-12-24）— Nightly CI 相关决策已确认（见 [05-decisions.md](05-decisions.md)）；其他页面仍待确认
+> **2026-12-24 后续修订**：用户新标准（根 `AGENTS.md`）要求 NPU 看板只展示 NPU 线路；NVIDIA 对照线已移除。本文中 Nightly 的 NVIDIA 对照线分析（如线路表与「NV PR / NV Nightly / NV Weekly」行）为修订前调研记录，保留作历史背景。
 > 作者：设计阶段（待用户确认）
 > 相关文档：[项目宪法](../sdd/constitution.md) · [架构设计](01-architecture.md) · [数据契约](02-data-contracts.md) · [待确认事项](03-open-questions.md) · [事实核验](data-verification.md) · [需求规格](../specs/README.md)
 

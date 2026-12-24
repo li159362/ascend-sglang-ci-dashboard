@@ -3,6 +3,8 @@
 > 日期：2026-12-23
 > 范围：设计草案 v0.1（`docs/sdd/constitution.md`、`docs/design/00`–`03`、`docs/specs/000`–`004`）
 > 结论：**设计未冻结，暂不进入 plan/实现**；以下问题已回写文档，仍待用户/业务答复。
+>
+> **历史记录说明（2026-12-24 后续修订）**：按用户当日新标准（根 `AGENTS.md`），NPU 看板只展示 NPU 线路，NVIDIA 对比线已从配置、采集、契约与页面移除（现仅 `npu_nightly`、`npu_nightly_pr`、`npu_image`）。本文件是历史评审与验收证据，下文出现的 NVIDIA 线路、6 线路计数与 NV 截图均指移除前状态，保留不改写；当前线路/快照以 `README.md`、`HANDOFF.md`、`docs/specs/002-nightly-ci/spec.md` 为准。
 
 ## 1. 评审活动
 
@@ -72,6 +74,8 @@ Builder check 结论：**不足以直接进入 plan**，除阻塞 Q 外，需先
 > 日志误报 false”“单 job 解析异常可中断整条采集”“job 列表失败时日报显示 0”“打包缺失 build-system”等问题。**§3.9 为更正后的最终事实与
 > 复跑证据；与 §3.9 冲突的旧表述以 §3.9 为准。**
 > 完整报告与本地产物：`.superpowers/sdd/2026-12-24-nightly-ci/task-15-report.md`（历史 + 更正）、`final-fix-report.md` 及 `final-fix-*`。
+>
+> **注（2026-12-24 后续修订）**：§3 记录的是移除 NVIDIA 对比线**之前**的 6 线路验收；NVIDIA 线路已按用户当日指令移除（现为 NPU 3 条）。本节中的 NV 计数、截图与 AC-NC-10 证据均保留为历史记录，不代表当前快照；当前 3 线路快照验证见 `.superpowers/sdd/2026-12-24-nightly-ci/remove-nvidia-report.md` 与 `README.md`。
 
 ### 3.1 自动化测试
 

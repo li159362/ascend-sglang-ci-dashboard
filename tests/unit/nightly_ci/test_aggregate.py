@@ -1598,7 +1598,7 @@ def test_slot_coverage_marks_missed_with_no_run_and_zero_expected_off_schedule()
     weekly = LineConfig(
         id="weekly_line",
         label="Weekly",
-        vendor="nvidia",
+        vendor="npu",
         kind="test",
         repo="sgl-project/sglang",
         workflow_file="weekly.yml",

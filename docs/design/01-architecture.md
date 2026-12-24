@@ -204,13 +204,13 @@ GitHub REST API / Actions 日志 / sglang 仓库文件（稀疏克隆）
 ### 4.3 Nightly CI 采集器
 
 1. **线路配置**（`config/nightly_ci.yml`）
-   - 每条线路：`id / label / vendor(npu|nvidia) / repo / workflow file / events / schedule（cron + tz）/ hardware labels / enabled`；
+   - 每条线路：`id / label / vendor(npu) / repo / workflow file / events / schedule（cron + tz）/ hardware labels / enabled`；
    - **以仓库 workflow 文件 + runs 为准**：GitHub `actions/workflows` API 列表不可靠（217 条 vs 当前 140 个 yml，含已删除的旧 workflow；reusable 模板可能显示 `disabled_manually` 却仍被执行）；workflow id 可由文件名/runs 解析，不硬编码 job 名单；
-   - **已确认线路（2026-12-24）**：
+   - **已确认线路（2026-12-24；同日修订为仅 NPU 3 条）**：
      - `npu_nightly` = `nightly-test-npu.yml`（test）
      - `npu_nightly_pr` = `nightly-pr-test-npu.yml`（test）
      - `npu_image` = `release-docker-npu-nightly.yml`（**image_build**，独立构建线路，不参与测试通过率/测试数）
-     - `nv_pr` = `pr-test.yml`、`nv_nightly` = `nightly-test-nvidia.yml`、`nv_weekly` = `weekly-test-nvidia.yml`（test，对照线）
+   - 按用户 2026-12-24 新标准（根 `AGENTS.md`），NPU 看板只展示 NPU 线路；NVIDIA 对照线已从配置/采集/页面移除，不再有 `vendor=nvidia` 线路。
    - 排除：`full-test-npu.yml`、`pr-test-npu.yml`、`coverage-collection-npu.yml`、`release-docker-npu.yml`、`ci-failure-monitor-*`。
    - 构建线：取 `build`/`merge` job 状态；`valid` = build/merge 终态；`pass_rate` 为构建成功 run 占比；无测试数；页面单独标 `Image build`。
 2. **拉 runs**
@@ -238,13 +238,11 @@ GitHub REST API / Actions 日志 / sglang 仓库文件（稀疏克隆）
    - 分区聚合：`suite` 结果 = 所有分区结果聚合（fail 优先）；测试数按分区求和并去重（如 TIMINGS 有重复文件需按 job 内去重，口径写进契约）。
    - 多机 job：以 case/job 为粒度展示；无 Test Summary 时不伪造测试数。
 7. **聚合**（期望日程模型见 `Q-B28`）
-   - **run 槽位模型（已确认，Q-B28）**：每条线路配置 `expected_slots`（cron + 时区 + 宽限，默认 4h/240min，可配）；`missed` 按槽位判定；多 run/日（`nightly-pr`、`nv_pr` 2 次/日）按 run 计通过率、按天汇总；日状态 = 任一有效 run 失败则 fail，全部成功则 pass，无有效 run 则 skip/missed；
+   - **run 槽位模型（已确认，Q-B28）**：每条线路配置 `expected_slots`（cron + 时区 + 宽限，默认 4h/240min，可配）；`missed` 按槽位判定；多 run/日（如 `npu_nightly_pr` 2 次/日）按 run 计通过率、按天汇总；日状态 = 任一有效 run 失败则 fail，全部成功则 pass，无有效 run 则 skip/missed；
    - 日视图（`Q-E6` 确认时区）：各线路每日 run 数、job 通过/失败/跳过、测试项通过/总数、进行中标记；跨天 run 归开始日期并标注 ongoing；
    - 窗口视图 7d/14d（扩展 30d 可选）：`health.summary`（pass rate、latest、streak）、`health.daily`；`latest` 默认 = 该线路最新 `schedule` 的有效 run（`Q-B24`）；排除全 skipped/仅 gate/config 的空跑；`workflow_dispatch` 标 manual 默认不计通过率；PR 试跑不进健康度；
    - Job Status Matrix：按 suite×最近 N 个 run/日；状态 = pass/fail/skip/missing/not_scheduled；**条件 job（奇偶日/星期数据集/`job_filter`）标 `conditional`、只按实际出现结果判定，不判 missing**；「未排期」由日程配置判断，「漏跑」= 应跑槽位超过宽限仍无有效 run；
    - 状态徽章：good/warn/bad/running/unknown/not_scheduled/missed；今日有 queued/in_progress（含昨日开始未完）→ running；见契约状态规则。
-8. **NVIDIA 对照线（已确认纳入）**：同一套逻辑，用 vendor=nvidia 配置；NV workflow 的 job 名/日志结构尚未实证，plan 前置采样核验。
-
 ### 4.4 Day-0 采集器
 
 1. **模型配置**（`config/day0_models.yml`，业务维护）
@@ -325,7 +323,7 @@ GitHub REST API / Actions 日志 / sglang 仓库文件（稀疏克隆）
 
 ```text
 [Header] Nightly CI — NPU nightly & PR-line health     [7d][14d]  [时区]  Updated X ago
-行1：线路状态卡（NPU Nightly / NPU Nightly PR / NV 对照线）
+行1：线路状态卡（NPU Nightly / NPU Nightly PR / NPU Image）
     最新状态徽章、最近 run 链接、通过率、streak、当前是否在跑
 行2：Daily Run Overview（日期 × 线路：runs / jobs pass-fail-skip / tests pass/total / 进行中）
 行3：Pass Rate Trend（折线，按线路）
@@ -412,7 +410,7 @@ GitHub REST API / Actions 日志 / sglang 仓库文件（稀疏克隆）
 | M0 规格冻结与脚手架 | 回答阻塞问题；spec v1.0；确定 Q-E1/E2；建目录/CI plan | spec 批准；plan/tasks 完成 |
 | M1 平台 + 采集基础 | GitHub 客户端、缓存、schema、CLI、静态站壳；**启动 Nightly CI 日志采集** | 契约测试通过；能采集真实数据 |
 | M2 Coverage | parser/规则引擎/页面；Q-B8 匹配键与规则到位时出 excluded/gap/tier；未到位先出原始统计+待确认 | Coverage 页验收；AC |
-| M3 Nightly CI | runs/jobs/logs/聚合/页面；NV 线（如确认） | Nightly 页验收；AC |
+| M3 Nightly CI | runs/jobs/logs/聚合/页面（仅 NPU 3 线路） | Nightly 页验收；AC |
 | M4 NPU PRs | 分桶采集/过滤/sections/页面 | PRs 页验收；AC |
 | M5 Day-0 | 模型配置/recipe/CI/资产/signals/页面（按确认子集） | Day-0 页验收；AC |
 | M6 硬化与验收 | 降级/空状态/性能/数据审计/文档/HANDOFF/部署 | DoD；用户验收 |

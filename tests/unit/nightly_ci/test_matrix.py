@@ -58,7 +58,7 @@ def make_line(
 DAILY_LINE = make_line(conditional_jobs=CONDITIONAL_JOBS)
 BUILD_LINE = make_line(line_id="npu_image", kind="image_build", cron="0 14 * * *")
 WEEKLY_LINE = make_line(
-    line_id="nv_weekly", cron="0 0 * * 0", conditional_jobs=("weekly-cond",)
+    line_id="weekly_line", cron="0 0 * * 0", conditional_jobs=("weekly-cond",)
 )
 TWO_SLOT_LINE = make_line(line_id="npu_nightly_pr", cron="0 8,20 * * *")
 TZ_LINE = make_line(line_id="tz_line", cron="0 0 * * *")
@@ -1515,14 +1515,14 @@ def test_conditional_row_with_job_uses_job_outcome(
 def test_weekly_monday_is_not_scheduled_even_for_conditional_rows() -> None:
     run = make_run(
         601,
-        line_id="nv_weekly",
+        line_id="weekly_line",
         created_at=parse_utc("2026-12-20T00:00:00Z"),
     )
     jobs = {
         601: [
             make_job(
                 6001,
-                line_id="nv_weekly",
+                line_id="weekly_line",
                 run_id=601,
                 suite="weekly-test-npu-a3",
                 partition=None,
@@ -1532,7 +1532,7 @@ def test_weekly_monday_is_not_scheduled_even_for_conditional_rows() -> None:
             ),
             make_job(
                 6002,
-                line_id="nv_weekly",
+                line_id="weekly_line",
                 run_id=601,
                 suite="weekly-cond",
                 partition=None,
@@ -1546,14 +1546,14 @@ def test_weekly_monday_is_not_scheduled_even_for_conditional_rows() -> None:
 
     matrix = build(
         [WEEKLY_LINE],
-        {"nv_weekly": [run]},
+        {"weekly_line": [run]},
         jobs,
         dates=[DEC20, DEC21, DEC22],
         now=parse_utc("2026-12-22T00:00:00Z"),
     )
 
-    normal = row_for(matrix, "weekly-test-npu-a3", line_id="nv_weekly")
-    cond = row_for(matrix, "weekly-cond", "case-a", line_id="nv_weekly")
+    normal = row_for(matrix, "weekly-test-npu-a3", line_id="weekly_line")
+    cond = row_for(matrix, "weekly-cond", "case-a", line_id="weekly_line")
     assert normal["conditional"] is False
     assert cond["conditional"] is True
     assert cell_for(normal, DEC20) == expected_cell(
@@ -1584,7 +1584,7 @@ def test_expected_weekly_date_is_not_scheduled_while_pending_then_missing(
     # An all-skipped run observes the row but is not a valid run.
     run = make_run(
         601,
-        line_id="nv_weekly",
+        line_id="weekly_line",
         conclusion="skipped",
         created_at=parse_utc("2026-12-20T00:00:00Z"),
     )
@@ -1592,7 +1592,7 @@ def test_expected_weekly_date_is_not_scheduled_while_pending_then_missing(
         601: [
             make_job(
                 6001,
-                line_id="nv_weekly",
+                line_id="weekly_line",
                 run_id=601,
                 suite="weekly-cond",
                 partition=None,
@@ -1607,13 +1607,13 @@ def test_expected_weekly_date_is_not_scheduled_while_pending_then_missing(
 
     matrix = build(
         [WEEKLY_LINE],
-        {"nv_weekly": [run]},
+        {"weekly_line": [run]},
         jobs,
         dates=[DEC20, DEC21],
         now=now,
     )
 
-    cond = row_for(matrix, "weekly-cond", "case-a", line_id="nv_weekly")
+    cond = row_for(matrix, "weekly-cond", "case-a", line_id="weekly_line")
     assert cond["conditional"] is True
     assert cell_for(cond, DEC20) == expected_cell(DEC20, expected_state)
     assert cell_for(cond, DEC21) == expected_cell(DEC21, "not_scheduled")
