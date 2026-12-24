@@ -23,15 +23,28 @@ this release. The upstream `Ascend/sglang` fork is out of scope.
 
 - `event=schedule` only: `pull_request` and `workflow_dispatch` runs never affect health, pass rates, the
   trend, `latest`, or the matrix.
-- Line health cards (latest scheduled valid run, pass rate with numerator/denominator, streak, running)
-  **plus expected-slot coverage** (`slot_coverage`: expected/met/missed/pending and the local times of
-  missed slots; a line with missed slots is at least `warn`, and a line with no valid run but missed slots
-  is `missed`, not `Unknown`), 7d/14d windows, Daily Run Overview (Asia/Shanghai; per-day missed slots, and
-  `Jobs: —` when the job list was not fetched), Pass Rate Trend (test lines only), Test Results
-  (auto-selected latest valid run, job table, file-level TIMINGS, failed files + exit codes, Actions links),
-  Job Status Matrix (pass/fail/skip/missing/not_scheduled/conditional/running, plus a
-  `Persistent failure (N fails)` row badge when a row has 3+ failed days or 2+ consecutive latest failures),
-  and an explanation section.
+- Light Bootstrap-like presentation aligned with the AMD Nightly CI dashboard: blue top navigation
+  (`SGLang Dashboard` + `NPU` tag; Coverage / Day-0 / NPU PRs shown as disabled), static-snapshot bar
+  (`Static snapshot`, last updated, `Asia/Shanghai`), a `Nightly CI Health` page header with dynamic
+  Actions and the 7d/14d switch, and a two-column dashboard (Daily Run Overview + Pass Rate Trend on the
+  left; Test Results on the right; stacked under ~992px).
+- Compact **line-health chips** (label, status dot/badge, pass/build rate, expected-slot coverage;
+  clicking a chip selects that line) replacing the old six oversized cards. Each chip surfaces
+  `slot_coverage` (expected/met/missed/pending with the local times of missed slots; a line with missed
+  slots is at least `warn`, and a line with no valid run but missed slots is `missed`, not `Unknown`).
+- Daily Run Overview: a date-descending, date-grouped table with one row per workflow line per date
+  (Date, Workflow, Jobs Passed, Failed, Skip/Cncl, Tests Passed, Pass Rate, Duration), per-day missed-slot
+  badges, run buttons that select that line/run, and six compact KPI cards (Jobs Passed, Failed, Skip/Cncl,
+  Tests Passed, Pass Rate, Duration) for the selected line's latest day. Job counts show `—` when
+  `jobs_total` is 0 / the job list was not fetched, and test counts show `—` for the build line or when
+  unparsed (never `0`).
+- Pass Rate Trend (test lines only, local Chart.js), Test Results (auto-selected latest valid run, job
+  table with Job Name / Status / Duration / Tests / Files / Links, file-level TIMINGS, failed files + exit
+  codes, Actions links, compact Hardware and Only failed filters), Job Status Matrix (full-width, sticky
+  header, pass/fail/skip/missing/not_scheduled/conditional/running, plus a `Persistent failure (N fails)`
+  row badge when a row has 3+ failed days or 2+ consecutive latest failures), a single collapsed warning
+  strip (`Data warnings (N)` with degraded messaging and warning details), and a collapsed `How to read
+  this page` explanation section.
 - `npu_image` is an independent **image build line**: build/merge jobs only, no test counts, excluded from
   test pass rates and the trend, visually tagged `Image build`.
 - **Excluded failure-analysis/recommendation jobs**: `Analyze failure report`, its
@@ -44,7 +57,8 @@ this release. The upstream `Ascend/sglang` fork is out of scope.
   `Test Summary`/`TIMINGS` markers is `log_available: true`, `log_parsed: false` and renders
   `log fetched; no Test Summary/TIMINGS` (never `0`). A parser exception on one job is isolated as a
   `LOG_PARSE_FAILED` warning; other jobs/lines continue.
-- Degraded/static-snapshot states, warnings, empty/error states, local assets, 404 page.
+- Degraded/static-snapshot states, one compact collapsible warning strip, empty/error states, local assets,
+  404 page.
 - Job logs are cached locally under `data/` (files chmod `0644`); cache hits are reused on every run.
 
 ### Out of scope
@@ -199,8 +213,8 @@ node --test tests/js/nightly-render.test.mjs   # dev-only; optional
   `npm run test:js`) and exists so ESM imports resolve on UNC/Windows workspaces. The site has no Node
   runtime dependency.
 
-As of 2026-12-24 (final review fix wave): `675 passed, 2 skipped` (pytest; the two skips are POSIX-only
-file-mode checks on Windows) and `21 passed` (Node). Counts grow with new tests.
+As of 2026-12-24 (AMD-style UI alignment): `677 passed, 2 skipped` (pytest; the two skips are POSIX-only
+file-mode checks on Windows) and `26 passed` (Node). Counts grow with new tests.
 
 ## Repository layout
 
@@ -223,12 +237,13 @@ site/                 generated static site + API JSON (gitignored)
 - **Validity**: a test run needs at least one terminal test-like job with a conclusion/test result (pure
   gate/config/skipped runs are not valid); an image build run needs a terminal build/merge job.
 - **Run-slot schedule**: expected slots come from each line's cron + timezone; grace is 4 hours by default.
-  Every line card and daily cell reports `slot_coverage` (`expected`/`met`/`missed`/`pending`, plus missed
-  and pending slot times). `missed` = expected slot passed its grace with no valid run; future/pending
-  slots count in `expected`. Multi-slot lines can have a missed slot on a day that also has a run: matrix
-  cells stay run/job outcomes, while the missed slot is surfaced on the card, the daily cell, and the
-  matrix's top-level `slot_coverage`. Conditional jobs are marked `conditional` when absent on a
-  valid-run day; a missed line slot still shows `missing` (line/date precedence).
+  Every line-health chip, daily row, and matrix reports `slot_coverage`
+  (`expected`/`met`/`missed`/`pending`, plus missed and pending slot times). `missed` = expected slot
+  passed its grace with no valid run; future/pending slots count in `expected`. Multi-slot lines can have a
+  missed slot on a day that also has a run: matrix cells stay run/job outcomes, while the missed slot is
+  surfaced on the chip, the daily row, and the matrix's top-level `slot_coverage`. Conditional jobs are
+  marked `conditional` when absent on a valid-run day; a missed line slot still shows `missing` (line/date
+  precedence).
 - **Slot coverage (real 14-day snapshot)**: `npu_nightly` 14 expected / 14 met; `npu_nightly_pr` 28
   expected / 25 met / 2 missed (local 2026-12-11 04:00 and 2026-12-12 04:00) / 1 pending; `npu_image`
   14/13/0/1; `nv_pr` 28/27/0/1; `nv_nightly` 7/7/0/0; `nv_weekly` 2/2/0/0.
@@ -243,8 +258,8 @@ site/                 generated static site + API JSON (gitignored)
 - **Excluded jobs**: failure-analysis/recommendation jobs are filtered out after normalization and never
   enter run detail, daily counts, `jobs_total`, logs, or the matrix; gate/build/config rows remain.
 - **Missing data**: unknown values are `null`/`—`, never `0`. Build-line cells have no test counts. When a
-  run exists but its job-list fetch failed (`jobs_total: 0`), the daily table shows `Jobs: —` (never
-  `0 passed/0 failed/0 skipped`) and keeps the `JOB_FETCH_FAILED` warning.
+  run exists but its job-list fetch failed (`jobs_total: 0`), the daily overview and KPI cards show `—` for
+  job counts (never `0 passed / 0 failed / 0 skipped`) and keep the `JOB_FETCH_FAILED` warning.
 - **Logs**: `Test Summary` gives tests passed/total; `TIMINGS` gives file-level results; failed files keep
   `exit_code`/`timeout_seconds` as facts. A Test Summary/TIMINGS count mismatch keeps both and records a
   parse warning. `Begin (i/n)` is never used as a total. `log_available` means the raw log was fetched or

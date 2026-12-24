@@ -16,14 +16,19 @@ import {
   formatElapsed,
   formatPercent,
   lineRuns,
+  overviewKpis,
   pickLatestValidRun,
   renderBanner,
+  renderDailyOverview,
   renderDailyTable,
   renderExplanationLines,
   renderLineCards,
+  renderLineChips,
   renderMatrix,
+  renderOverviewKpis,
   renderRunJobs,
   renderRunSummary,
+  renderWarningStrip,
   renderWarnings,
   safeUrl,
   statusBadge,
@@ -703,6 +708,24 @@ function jobRowHtml(html, jobId) {
   );
   const match = html.match(pattern);
   assert.ok(match, `missing job row ${jobId}`);
+  return match[0];
+}
+
+function chipHtml(html, lineId) {
+  const pattern = new RegExp(
+    `<button[^>]*data-line-id="${lineId}"[^>]*>[\\s\\S]*?</button>`,
+  );
+  const match = html.match(pattern);
+  assert.ok(match, `missing line chip ${lineId}`);
+  return match[0];
+}
+
+function overviewRowHtml(html, date, lineId) {
+  const pattern = new RegExp(
+    `<tr[^>]*data-daily-line="${lineId}"[^>]*data-date="${date}"[^>]*>[\\s\\S]*?</tr>`,
+  );
+  const match = html.match(pattern);
+  assert.ok(match, `missing daily overview row ${date} ${lineId}`);
   return match[0];
 }
 
@@ -1566,4 +1589,398 @@ test("renderRunJobs distinguishes never-fetched logs from fetched-but-unparsed l
   const unparsed = jobRowHtml(html, 2005);
   assert.match(unparsed, /log fetched; no Test Summary\/TIMINGS/);
   assert.doesNotMatch(unparsed, /log unavailable/);
+});
+
+
+/* --- AMD-style presentation helpers --------------------------------------- */
+
+function chipCoverage(overrides = {}) {
+  return {
+    expected: 14,
+    met: 12,
+    missed: 2,
+    pending: 0,
+    missed_slots: [
+      { scheduled_at: "2026-12-17T16:00:00Z", local_date: "2026-12-18" },
+      { scheduled_at: "2026-12-18T16:00:00Z", local_date: "2026-12-19" },
+    ],
+    pending_slots: [],
+    ...overrides,
+  };
+}
+
+test("renderLineChips renders compact chips with status, rate, slots, and selection", () => {
+  const status = makeStatus();
+  const summary = status.health.summary;
+  Object.assign(summary.npu_nightly, { slot_coverage: chipCoverage() });
+  Object.assign(summary.npu_nightly_pr, {
+    slot_coverage: chipCoverage({
+      expected: 28,
+      met: 25,
+      missed: 2,
+      pending: 1,
+      missed_slots: [
+        { scheduled_at: "2026-12-10T20:00:00Z", local_date: "2026-12-11" },
+        { scheduled_at: "2026-12-11T20:00:00Z", local_date: "2026-12-12" },
+      ],
+      pending_slots: [
+        { scheduled_at: "2026-12-24T08:00:00Z", local_date: "2026-12-24" },
+      ],
+    }),
+  });
+  Object.assign(summary.npu_image, {
+    slot_coverage: chipCoverage({
+      expected: 7,
+      met: 6,
+      missed: 0,
+      pending: 1,
+      missed_slots: [],
+      pending_slots: [
+        { scheduled_at: "2026-12-24T14:00:00Z", local_date: "2026-12-24" },
+      ],
+    }),
+  });
+
+  const html = renderLineChips(summary, {
+    workflows: status.workflows,
+    matrix: status.job_status_matrix,
+    selectedLine: "npu_nightly_pr",
+  });
+
+  assert.equal((html.match(/<button type="button" class="line-chip/g) || []).length, LINE_ORDER.length);
+  assert.match(html, /data-line-chip/);
+
+  const npu = chipHtml(html, "npu_nightly");
+  assert.match(npu, /line-chip--bad/);
+  assert.match(npu, /Pass rate/);
+  assert.match(npu, /50\.0%/);
+  assert.match(npu, /Slots met: 12\/14/);
+  assert.match(npu, /Missed slots: 2/);
+  assert.match(npu, /2026-12-18 00:00/);
+  assert.match(npu, /aria-pressed="false"/);
+  assert.match(npu, /badge--bad/);
+  assert.match(npu, /Failed/);
+  assert.doesNotMatch(npu, /is-selected/);
+
+  const pr = chipHtml(html, "npu_nightly_pr");
+  assert.match(pr, /is-selected/);
+  assert.match(pr, /aria-pressed="true"/);
+  assert.match(pr, /line-chip--warn/);
+  assert.match(pr, /badge--warn/);
+  assert.match(pr, /Warning/);
+  assert.match(pr, /Slots met: 25\/28/);
+  assert.match(pr, /1 slot pending/);
+  assert.match(pr, /Missed slots: 2/);
+  assert.match(pr, /2026-12-11 04:00/);
+
+  const image = chipHtml(html, "npu_image");
+  assert.match(image, /line-chip--build/);
+  assert.match(image, /Build rate/);
+  assert.match(image, /100\.0%/);
+  assert.match(image, /Image build/);
+  assert.match(image, /Slots met: 6\/7/);
+  assert.match(image, /1 slot pending/);
+
+  // A historical-only line with a clean latest run and missed slots is warn.
+  const missedMatrix = {
+    columns: DATES,
+    rows: [
+      {
+        line_id: "nv_pr",
+        suite: "pr-test-nvidia",
+        cells: [{ date: "2026-12-24", state: "missing" }],
+      },
+    ],
+  };
+  const missedHtml = renderLineChips(summary, {
+    workflows: status.workflows,
+    matrix: missedMatrix,
+  });
+  const nvPr = chipHtml(missedHtml, "nv_pr");
+  assert.match(nvPr, /line-chip--missed/);
+  assert.match(nvPr, /Missed/);
+  assert.match(nvPr, /Slot coverage: —/);
+  assert.doesNotMatch(nvPr, /is-selected/);
+
+  const evil = renderLineChips({
+    npu_nightly: {
+      label: '<img src=x onerror="alert(1)">',
+      kind: "test",
+      latest: null,
+      slot_coverage: chipCoverage({
+        missed_slots: [{ scheduled_at: '<b>x</b>', local_date: "" }],
+      }),
+    },
+  });
+  assert.ok(!evil.includes("<img"));
+  assert.ok(!evil.includes("<b>x</b>"));
+  assert.match(renderLineChips(null), /state--empty/);
+});
+
+test("overviewKpis computes latest-day KPIs and keeps unknown values as dashes", () => {
+  const status = makeStatus();
+
+  const npu = overviewKpis(status, "npu_nightly");
+  assert.equal(npu.date, "2026-12-24");
+  assert.equal(npu.hasRuns, true);
+  assert.equal(npu.kpis.length, 6);
+  const byKey = Object.fromEntries(npu.kpis.map((kpi) => [kpi.key, kpi]));
+  assert.equal(byKey["jobs-passed"].value, "3/4");
+  assert.equal(byKey["failed"].value, "1");
+  assert.equal(byKey["failed"].tone, "bad");
+  assert.equal(byKey["skip-cncl"].value, "0");
+  assert.equal(byKey["tests-passed"].value, "59/60");
+  assert.match(byKey["tests-passed"].sub, /1 job unknown/);
+  assert.equal(byKey["pass-rate"].value, "0.0%");
+  assert.equal(byKey["pass-rate"].tone, "bad");
+  assert.equal(byKey["duration"].value, "7h 1m");
+
+  const html = renderOverviewKpis(status, "npu_nightly");
+  assert.match(html, /kpi-caption/);
+  assert.match(html, /Nightly Test \(NPU\)/);
+  assert.match(html, /latest day/);
+  assert.match(html, /2026-12-24/);
+  assert.match(html, /data-kpi="jobs-passed"/);
+  assert.match(html, /data-kpi="pass-rate"/);
+  assert.match(html, /kpi--bad/);
+
+  // Image build line: no test counts, build rate instead of a test pass rate.
+  const image = overviewKpis(status, "npu_image");
+  const imageByKey = Object.fromEntries(image.kpis.map((kpi) => [kpi.key, kpi]));
+  assert.equal(image.isBuild, true);
+  assert.equal(imageByKey["tests-passed"].value, "—");
+  assert.match(imageByKey["tests-passed"].sub, /build line/);
+  assert.equal(imageByKey["pass-rate"].label, "Build Rate");
+  assert.equal(imageByKey["pass-rate"].value, "100.0%");
+  assert.equal(imageByKey["jobs-passed"].value, "2/2");
+  assert.equal(imageByKey["duration"].value, "30m");
+  assert.match(renderOverviewKpis(status, "npu_image"), /Build Rate/);
+
+  // jobs_total == 0 with runs present: job counts are unknown, never 0.
+  const unknownStatus = makeStatus();
+  const day24 = unknownStatus.health.daily.find((entry) => entry.date === "2026-12-24");
+  Object.assign(day24.workflows.npu_nightly, {
+    jobs_passed: 0,
+    jobs_failed: 0,
+    jobs_skipped: 0,
+    jobs_total: 0,
+    tests_passed: 0,
+    tests_total: 0,
+    tests_known_jobs: 0,
+    tests_unknown_jobs: 2,
+  });
+  const unknown = overviewKpis(unknownStatus, "npu_nightly");
+  const unknownByKey = Object.fromEntries(unknown.kpis.map((kpi) => [kpi.key, kpi]));
+  assert.equal(unknownByKey["jobs-passed"].value, "—");
+  assert.equal(unknownByKey["failed"].value, "—");
+  assert.equal(unknownByKey["skip-cncl"].value, "—");
+  assert.equal(unknownByKey["tests-passed"].value, "—");
+  assert.match(unknownByKey["jobs-passed"].title, /Job list was not fetched/);
+  // Run-based pass rate and duration still come from the run records.
+  assert.equal(unknownByKey["pass-rate"].value, "0.0%");
+  assert.equal(unknownByKey["duration"].value, "7h 1m");
+
+  // A line with no runs in the window shows dashes and a no-runs caption.
+  const none = overviewKpis(status, "nv_pr");
+  assert.equal(none.hasRuns, false);
+  assert.ok(none.kpis.every((kpi) => kpi.value === "—"));
+  assert.match(renderOverviewKpis(status, "nv_pr"), /no runs in this window/);
+  assert.match(renderOverviewKpis(status, ""), /state--empty/);
+  assert.match(renderOverviewKpis(null, "npu_nightly"), /state--empty/);
+});
+
+test("renderDailyOverview groups rows by date descending with run links and unknown rules", () => {
+  const status = makeStatus();
+  const html = renderDailyOverview(status, { selectedLine: "npu_nightly" });
+
+  assert.equal((html.match(/<tr class="daily-row/g) || []).length, DATES.length * LINE_ORDER.length);
+  const dateCells = html.match(/class="daily-date"[^>]*><time datetime="([^"]+)"/g) || [];
+  assert.equal(dateCells.length, DATES.length);
+  assert.deepEqual(
+    dateCells.map((cell) => cell.match(/datetime="([^"]+)"/)[1]),
+    [...DATES].reverse(),
+  );
+  for (const heading of [
+    "Date",
+    "Workflow",
+    "Jobs Passed",
+    "Failed",
+    "Skip/<wbr>Cncl",
+    "Tests Passed",
+    "Pass Rate",
+    "Duration",
+  ]) {
+    assert.ok(html.includes(heading), `missing daily column ${heading}`);
+  }
+
+  const failRow = overviewRowHtml(html, "2026-12-24", "npu_nightly");
+  assert.match(failRow, /is-selected/);
+  assert.match(failRow, />3</);
+  assert.match(failRow, />1</);
+  assert.match(failRow, />0</);
+  assert.match(failRow, />59\/60</);
+  assert.match(failRow, /1 job unknown/);
+  assert.match(failRow, /rate--bad/);
+  assert.match(failRow, />0\.0%</);
+  assert.match(failRow, />7h 1m</);
+  assert.match(failRow, /data-select-run="51104596975"/);
+  assert.match(failRow, /data-select-line="npu_nightly"/);
+  assert.match(failRow, /run #2200/);
+  assert.match(failRow, /data-select-line="npu_nightly"[^>]*title="Select Nightly Test \(NPU\)"/);
+
+  const passRow = overviewRowHtml(html, "2026-12-23", "npu_nightly");
+  assert.match(passRow, />30\/30</);
+  assert.match(passRow, /rate--good/);
+  assert.match(passRow, />100\.0%</);
+  assert.match(passRow, /run #2200/);
+
+  const imageRow = overviewRowHtml(html, "2026-12-23", "npu_image");
+  assert.match(imageRow, /Image build/);
+  assert.match(imageRow, /data-select-line="npu_image"/);
+  assert.match(imageRow, />2</);
+  assert.match(imageRow, />—</);
+  assert.doesNotMatch(imageRow, />Tests: \d/);
+  assert.match(imageRow, /rate--good/);
+  assert.match(imageRow, />100\.0%</);
+  assert.match(imageRow, />30m</);
+
+  // A date/line with no run renders a muted dash rather than a run chip.
+  const emptyRow = overviewRowHtml(html, "2026-12-18", "npu_nightly");
+  assert.match(emptyRow, /daily-row--empty/);
+  assert.doesNotMatch(emptyRow, /data-select-run=/);
+  assert.match(emptyRow, />—</);
+
+  assert.match(renderDailyOverview({ health: { daily: [] } }), /state--empty/);
+  assert.match(renderDailyOverview(null), /state--empty/);
+});
+
+test("renderDailyOverview surfaces missed slots, multi-run days, and invalid-run unknowns", () => {
+  const status = makeStatus();
+  const day24 = status.health.daily.find((entry) => entry.date === "2026-12-24");
+  Object.assign(day24.workflows.npu_nightly_pr, {
+    jobs_passed: 0,
+    jobs_failed: 0,
+    jobs_skipped: 0,
+    jobs_total: 0,
+    slot_coverage: {
+      expected: 2,
+      met: 1,
+      missed: 1,
+      pending: 0,
+      missed_slots: [
+        { scheduled_at: "2026-12-24T08:00:00Z", local_date: "2026-12-24" },
+      ],
+      pending_slots: [],
+    },
+  });
+
+  // A second completed valid run on the same line/day changes the run-based rate.
+  const extraPass = makeRun(51104596977, {
+    created_at: "2026-12-23T20:05:00Z",
+    duration_minutes: 60.0,
+  });
+  day24.workflows.npu_nightly.runs.push(extraPass);
+  day24.workflows.npu_nightly.run_count = 2;
+
+  const html = renderDailyOverview(status, { selectedLine: "npu_nightly" });
+
+  const prRow = overviewRowHtml(html, "2026-12-24", "npu_nightly_pr");
+  assert.match(prRow, /Missed slots: 1/);
+  assert.match(prRow, /2026-12-24 16:00/);
+  assert.match(prRow, /title="Job list was not fetched; job counts are unknown and shown as —\."/);
+  assert.match(prRow, />—</);
+  assert.doesNotMatch(prRow, />0</);
+
+  const multiRow = overviewRowHtml(html, "2026-12-24", "npu_nightly");
+  assert.match(multiRow, /data-select-run="51104596975"/);
+  assert.match(multiRow, /data-select-run="51104596977"/);
+  assert.match(multiRow, /rate--warn/);
+  assert.match(multiRow, />50\.0%</);
+  assert.match(multiRow, />8h 1m</);
+
+  const invalidRow = overviewRowHtml(html, "2026-12-21", "npu_nightly");
+  assert.match(invalidRow, /data-select-run="51104596990"/);
+  assert.match(invalidRow, />—</);
+  assert.doesNotMatch(invalidRow, /6h 42m/); // invalid run duration is not counted
+  assert.doesNotMatch(invalidRow, /2m</);
+  assert.doesNotMatch(invalidRow, /rate--/);
+
+  // Missing jobs on a day with runs and the missed-slot badge share the row.
+  const status14 = status;
+  const day18 = status14.health.daily.find((entry) => entry.date === "2026-12-18");
+  Object.assign(day18.workflows.npu_nightly, {
+    runs: [],
+    run_count: 0,
+    slot_coverage: {
+      expected: 1,
+      met: 0,
+      missed: 1,
+      pending: 0,
+      missed_slots: [
+        { scheduled_at: "2026-12-17T16:00:00Z", local_date: "2026-12-18" },
+      ],
+      pending_slots: [],
+    },
+  });
+  const missedRow = overviewRowHtml(
+    renderDailyOverview(status14, { selectedLine: "npu_nightly" }),
+    "2026-12-18",
+    "npu_nightly",
+  );
+  assert.match(missedRow, /Missed slots: 1/);
+  assert.match(missedRow, /2026-12-18 00:00/);
+  assert.match(missedRow, /daily-row--empty/);
+  assert.match(missedRow, />—</);
+});
+
+test("renderWarningStrip renders one collapsed degraded strip with escaped details", () => {
+  const warnings = [
+    {
+      code: "LOG_FETCH_FAILED",
+      message: "job 2004: <script>alert(1)</script>",
+      source: "npu_nightly",
+      at: "2026-12-25T00:00:00Z",
+    },
+    {
+      code: "LOG_FETCH_CAPPED",
+      message: "Log fetching was capped",
+      source: "npu_nightly_pr",
+      at: "2026-12-25T00:00:00Z",
+    },
+  ];
+  const html = renderWarningStrip(warnings, {
+    degraded: true,
+    generatedAt: "2026-12-25 08:00",
+    timezone: "Asia/Shanghai",
+  });
+
+  assert.match(html, /^<details class="warning-strip"/);
+  assert.doesNotMatch(html, /^<details[^>]*\bopen\b/);
+  assert.equal((html.match(/<details/g) || []).length, 1);
+  assert.match(html, /Data warnings \(2\)/);
+  assert.match(html, /Degraded snapshot/);
+  assert.match(html, /LOG_FETCH_FAILED/);
+  assert.match(html, /LOG_FETCH_CAPPED/);
+  assert.match(html, /Source: npu_nightly/);
+  assert.match(html, /2026-12-25 08:00/);
+  assert.match(html, /Some logs or job details were unavailable/);
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+  assert.ok(!html.includes("<script>"));
+  assert.doesNotMatch(html, /banner--warning/);
+
+  assert.equal(renderWarningStrip([], { degraded: false }), "");
+  assert.equal(renderWarningStrip(null, {}), "");
+
+  const degradedOnly = renderWarningStrip([], {
+    degraded: true,
+    generatedAt: "2026-12-25 08:00",
+  });
+  assert.match(degradedOnly, /warning-strip/);
+  assert.match(degradedOnly, /Degraded snapshot/);
+  assert.doesNotMatch(degradedOnly, /warning-strip__list/);
+  assert.match(degradedOnly, /Some logs or job details were unavailable/);
+
+  const nonEmpty = renderWarningStrip(warnings.slice(0, 1), { degraded: false });
+  assert.match(nonEmpty, /Data warnings \(1\)/);
+  assert.doesNotMatch(nonEmpty, /warning-strip__tag/);
 });

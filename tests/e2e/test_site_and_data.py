@@ -718,6 +718,9 @@ def test_served_page_references_local_scripts_and_no_cdn(served_site: dict[str, 
         "/static/js/nightly.js",
     ]
     assert '<script type="module" src="/static/js/nightly.js"></script>' in html
+    assert "Nightly CI Health" in html
+    assert "SGLang Dashboard" in html
+    assert '<details class="explanation-details">' in html
     for expected_id in (
         "line-cards",
         "daily-table",
@@ -727,6 +730,15 @@ def test_served_page_references_local_scripts_and_no_cdn(served_site: dict[str, 
         "explanation",
         "window-range",
         "explanation-lines",
+        "overview-kpis",
+        "overview-card",
+        "trend-card",
+        "run-summary",
+        "header-actions",
+        "run-actions",
+        "page-state",
+        "warnings",
+        "updated-at",
     ):
         assert f'id="{expected_id}"' in html, f"missing hook id={expected_id}"
 

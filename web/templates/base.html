@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
   <meta name="description" content="Static snapshot dashboard for SGLang nightly CI on Ascend NPU and the NVIDIA comparison lines.">
   <title>{{ site_title }}</title>
   <link rel="stylesheet" href="{{ base_path }}/static/css/app.css">
@@ -12,25 +12,30 @@
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="site-header">
     <div class="site-header__inner">
-      <a class="brand" href="{{ base_path }}/">{{ site_title }}</a>
+      <a class="brand" href="{{ base_path }}/">
+        <svg class="brand__icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-5 4 3 6-8"/><path d="M14 7h4v4"/></svg>
+        <span>SGLang Dashboard</span>
+        <span class="brand__tag">NPU</span>
+      </a>
       <nav class="site-nav" aria-label="Primary">
         <ul class="site-nav__list">
+          <li><span class="site-nav__link is-disabled" aria-disabled="true" title="Coming soon">Coverage <span class="nav-soon">Soon</span></span></li>
           {% for item in pages %}
           <li>
             <a class="site-nav__link{% if item.active %} is-active{% endif %}" href="{{ item.href }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>
           </li>
           {% endfor %}
+          <li><span class="site-nav__link is-disabled" aria-disabled="true">Day-0</span></li>
+          <li><span class="site-nav__link is-disabled" aria-disabled="true">NPU PRs</span></li>
         </ul>
       </nav>
-      <div class="site-status">
-        <span class="site-status__updated">Updated <time id="updated-at" data-updated-at>—</time></span>
-        <span class="site-status__tz" title="Display timezone">Asia/Shanghai</span>
-      </div>
     </div>
   </header>
   <div class="snapshot-bar" role="note">
     <span class="snapshot-bar__badge">Static snapshot</span>
-    <span class="snapshot-bar__text">Job details may come from cache or an earlier collection. Counts reflect the last published snapshot.</span>
+    <span class="snapshot-bar__text">This is a static snapshot; job details may come from cache or an earlier collection.</span>
+    <span class="snapshot-bar__updated">Last Updated: <time id="updated-at" data-updated-at>—</time></span>
+    <span class="snapshot-bar__tz" title="Display timezone">Asia/Shanghai</span>
   </div>
   <main id="main" class="site-main">
     {% block content %}{% endblock %}

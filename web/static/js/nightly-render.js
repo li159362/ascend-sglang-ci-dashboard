@@ -746,7 +746,7 @@ export function renderRunJobs(runDetail, filters = {}) {
   const rows = jobs.map((job) => renderJobRow(job)).join("\n      ");
   return `${noteHtml}<table class="data-table run-jobs-table">
   <caption>Job results for run ${escapeHtml(runId)} · ${formatCountWord(allJobs.length, "job")}. File-level data comes from parsed job logs (TIMINGS, FAILED, Test Summary).</caption>
-  <thead><tr><th scope="col">Job</th><th scope="col">Status</th><th scope="col">Duration</th><th scope="col">Tests</th><th scope="col">Files</th><th scope="col">Links</th></tr></thead>
+  <thead><tr><th scope="col">Job Name</th><th scope="col">Status</th><th scope="col">Duration</th><th scope="col">Tests</th><th scope="col">Files</th><th scope="col">Links</th></tr></thead>
   <tbody>
       ${rows}
   </tbody>
@@ -1209,4 +1209,526 @@ export function renderBanner(kind, title, message, extraHtml = "") {
 export function trendColor(index) {
   const position = Number(index) || 0;
   return TREND_COLORS[((position % TREND_COLORS.length) + TREND_COLORS.length) % TREND_COLORS.length];
+}
+
+/* --- AMD-style dashboard helpers -------------------------------------------- */
+
+function lineWorkflowMeta(lineId, workflows, summary) {
+  const workflow = workflows && typeof workflows === "object" ? workflows[lineId] || {} : {};
+  const info = summary && typeof summary === "object" ? summary[lineId] || {} : {};
+  return {
+    workflow,
+    info,
+    label: info.label || workflow.label || lineId,
+    kind: workflow.kind || info.kind || "",
+  };
+}
+
+function rateTone(passed, completed) {
+  if (!completed || completed <= 0) return "";
+  const share = passed / completed;
+  if (share >= 0.9) return "good";
+  if (share < 0.5) return "bad";
+  return "warn";
+}
+
+function runPassStats(runs) {
+  let passed = 0;
+  let failed = 0;
+  let running = 0;
+  for (const run of runs) {
+    if (!run || typeof run !== "object") continue;
+    if (run.status && run.status !== "completed") {
+      running += 1;
+      continue;
+    }
+    if (run.conclusion === "success") passed += 1;
+    else if (FAIL_CONCLUSIONS.has(run.conclusion)) failed += 1;
+  }
+  return { passed, failed, running, completed: passed + failed };
+}
+
+function runsDuration(runs) {
+  let total = 0;
+  let known = false;
+  for (const run of runs) {
+    const minutes = toNumberOrNull(run && run.duration_minutes);
+    if (minutes !== null && minutes >= 0) {
+      total += minutes;
+      known = true;
+    }
+  }
+  return { total, known };
+}
+
+function orderedDailyEntries(status) {
+  const daily =
+    status && status.health && Array.isArray(status.health.daily)
+      ? status.health.daily.filter(Boolean)
+      : [];
+  return [...daily].sort((left, right) =>
+    String((right && right.date) || "").localeCompare(String((left && left.date) || "")),
+  );
+}
+
+function blockFor(dailyEntry, lineId) {
+  if (!dailyEntry || !dailyEntry.workflows || typeof dailyEntry.workflows !== "object") return null;
+  const block = dailyEntry.workflows[lineId];
+  return block && typeof block === "object" ? block : null;
+}
+
+function blockHasRuns(block) {
+  if (!block || typeof block !== "object") return false;
+  const runs = Array.isArray(block.runs) ? block.runs.filter(Boolean) : [];
+  return toCount(block.run_count) > 0 || runs.length > 0;
+}
+
+/**
+ * Return the six compact overview KPIs for the selected line's latest day with
+ * data (newest date first). Job counts are `—` when `jobs_total` is 0 or the
+ * job list was not fetched; test counts are `—` for the image build line and
+ * when no parsed test counts exist. Pass rate follows the contract:
+ * completed valid scheduled runs, passed / (passed + failed).
+ */
+export function overviewKpis(status, lineId) {
+  const doc = status && typeof status === "object" ? status : null;
+  const id = lineId === null || lineId === undefined ? "" : String(lineId);
+  const workflows =
+    doc && doc.workflows && typeof doc.workflows === "object" ? doc.workflows : {};
+  const summary =
+    doc && doc.health && doc.health.summary && typeof doc.health.summary === "object"
+      ? doc.health.summary
+      : {};
+  const meta = lineWorkflowMeta(id, workflows, summary);
+  const isBuild = meta.kind === "image_build";
+  const timezone = (doc && doc.timezone) || "Asia/Shanghai";
+  const ordered = orderedDailyEntries(doc);
+  if (!doc || !id || ordered.length === 0) {
+    return {
+      lineId: id,
+      label: meta.label,
+      kind: meta.kind,
+      isBuild,
+      date: "",
+      timezone,
+      hasRuns: false,
+      passRate: DASH,
+      completedRuns: 0,
+      kpis: [],
+    };
+  }
+  const dayEntry =
+    ordered.find((entry) => blockHasRuns(blockFor(entry, id))) ||
+    ordered.find((entry) => blockFor(entry, id) !== null) ||
+    ordered[0] ||
+    null;
+  const block = (dayEntry && blockFor(dayEntry, id)) || {};
+  const allRuns = Array.isArray(block.runs)
+    ? block.runs.filter(Boolean).filter(isScheduleRun)
+    : [];
+  const validRuns = allRuns.filter((run) => run.valid === true);
+  const runCount =
+    block.run_count !== null &&
+    block.run_count !== undefined &&
+    Number.isFinite(Number(block.run_count))
+      ? Number(block.run_count)
+      : allRuns.length;
+  const hasRuns = runCount > 0 || allRuns.length > 0;
+  const jobsTotal = toCount(block.jobs_total);
+  const jobsKnown = jobsTotal > 0;
+  const jobsPassed = toCount(block.jobs_passed);
+  const jobsFailed = toCount(block.jobs_failed);
+  const jobsSkipped = toCount(block.jobs_skipped);
+  const knownTestJobs = toNumberOrNull(block.tests_known_jobs);
+  const unknownTestJobs = toCount(block.tests_unknown_jobs);
+  const testsPassedRaw = toNumberOrNull(block.tests_passed);
+  const testsTotalRaw = toNumberOrNull(block.tests_total);
+  const hasKnownTests =
+    !isBuild &&
+    knownTestJobs !== null &&
+    knownTestJobs > 0 &&
+    testsPassedRaw !== null &&
+    testsTotalRaw !== null;
+  const stats = runPassStats(validRuns);
+  const duration = runsDuration(validRuns);
+  const rate = stats.completed > 0 ? formatPercent(stats.passed, stats.completed) : DASH;
+  const tone = rateTone(stats.passed, stats.completed);
+  const date = dayEntry && dayEntry.date ? String(dayEntry.date) : "";
+  const jobsUnknownTitle = hasRuns
+    ? "Job list was not fetched; job counts are unknown and shown as —."
+    : "No jobs recorded for this day.";
+  const jobsTitle = jobsKnown
+    ? `${jobsPassed} passed, ${jobsFailed} failed, ${jobsSkipped} skipped of ${jobsTotal} jobs.`
+    : jobsUnknownTitle;
+  const testsTitle = isBuild
+    ? "Image build line: build and merge jobs have no test counts."
+    : hasKnownTests
+      ? "Sum of parsed Test Summary counts across test jobs in this day's runs."
+      : "No parsed test counts (logs missing, unparsed, or not fetched); shown as —, never 0.";
+  const rateTitle = isBuild
+    ? "Build success rate: completed valid image build runs, passed / (passed + failed)."
+    : "Pass rate: completed valid scheduled runs, passed / (passed + failed).";
+  const testSub = isBuild
+    ? "build line — no tests"
+    : unknownTestJobs > 0
+      ? `${formatCountWord(unknownTestJobs, "job")} unknown`
+      : hasKnownTests
+        ? "parsed from logs"
+        : "no parsed counts";
+  const kpis = [
+    {
+      key: "jobs-passed",
+      label: "Jobs Passed",
+      value: jobsKnown ? `${jobsPassed}/${jobsTotal}` : DASH,
+      sub: jobsKnown ? `of ${jobsTotal} jobs` : hasRuns ? "job list unavailable" : "no jobs",
+      tone: "",
+      title: jobsTitle,
+    },
+    {
+      key: "failed",
+      label: "Failed",
+      value: jobsKnown ? String(jobsFailed) : DASH,
+      sub: jobsKnown ? (jobsFailed === 0 ? "none" : "failed") : "job list unavailable",
+      tone: jobsKnown && jobsFailed > 0 ? "bad" : "",
+      title: jobsTitle,
+    },
+    {
+      key: "skip-cncl",
+      label: "Skip/Cncl",
+      value: jobsKnown ? String(jobsSkipped) : DASH,
+      sub: jobsKnown ? "skipped" : "job list unavailable",
+      tone: "",
+      title: jobsKnown
+        ? `${jobsSkipped} skipped job${jobsSkipped === 1 ? "" : "s"}; cancelled/other conclusions count in the job total, not here.`
+        : jobsUnknownTitle,
+    },
+    {
+      key: "tests-passed",
+      label: "Tests Passed",
+      value: hasKnownTests ? `${testsPassedRaw}/${testsTotalRaw}` : DASH,
+      sub: testSub,
+      tone: "",
+      title: testsTitle,
+    },
+    {
+      key: "pass-rate",
+      label: isBuild ? "Build Rate" : "Pass Rate",
+      value: rate,
+      sub: stats.completed > 0 ? `${stats.passed}/${stats.completed} runs` : "no completed runs",
+      tone,
+      title: rateTitle,
+    },
+    {
+      key: "duration",
+      label: "Duration",
+      value: duration.known ? formatDuration(duration.total) : DASH,
+      sub: duration.known
+        ? `${formatCountWord(validRuns.length, "run")} total`
+        : "no run duration",
+      tone: "",
+      title: duration.known
+        ? `Total duration of the ${formatCountWord(validRuns.length, "valid run")} on this day.`
+        : "Run duration is unknown (no run duration recorded).",
+    },
+  ];
+  return {
+    lineId: id,
+    label: meta.label,
+    kind: meta.kind,
+    isBuild,
+    date,
+    timezone,
+    hasRuns,
+    passRate: rate,
+    completedRuns: stats.completed,
+    kpis,
+  };
+}
+
+/** Render the selected line's latest-day KPI cards (caption + six cards). */
+export function renderOverviewKpis(status, lineId) {
+  const data = overviewKpis(status, lineId);
+  if (!data || !Array.isArray(data.kpis) || data.kpis.length === 0) {
+    return `<p class="state state--empty">Select a workflow line to see its latest-day KPIs.</p>`;
+  }
+  const dayText = data.hasRuns
+    ? `latest day <strong>${escapeHtml(data.date || DASH)}</strong>`
+    : "no runs in this window";
+  const caption = `<p class="kpi-caption"><strong>${escapeHtml(data.label || DASH)}</strong> · ${dayText} <span class="muted">(${escapeHtml(data.timezone || "Asia/Shanghai")})</span></p>`;
+  const cards = data.kpis
+    .map((kpi) => {
+      const toneClass = kpi.tone ? ` kpi--${kpi.tone}` : "";
+      const title = kpi.title ? ` title="${escapeHtml(kpi.title)}"` : "";
+      const sub = kpi.sub ? `<span class="kpi__sub">${escapeHtml(kpi.sub)}</span>` : "";
+      return `<div class="kpi${toneClass}" data-kpi="${escapeHtml(kpi.key)}"${title}><span class="kpi__label">${escapeHtml(kpi.label)}</span><span class="kpi__value">${escapeHtml(kpi.value)}</span>${sub}</div>`;
+    })
+    .join("");
+  return `${caption}<div class="kpi-grid">${cards}</div>`;
+}
+
+/**
+ * Render the compact line-health chip row: label, status dot + badge, pass
+ * (or build) rate, and slot-coverage details. Each chip is a button carrying
+ * `data-line-chip` / `data-line-id` so the controller can select that line.
+ * `context` accepts `{workflows, matrix, selectedLine}`.
+ */
+export function renderLineChips(summary, context = {}) {
+  const entries = summary && typeof summary === "object" ? Object.entries(summary) : [];
+  if (entries.length === 0) {
+    return `<p class="state state--empty">No workflow lines are configured in this snapshot.</p>`;
+  }
+  const workflows =
+    context && context.workflows && typeof context.workflows === "object" ? context.workflows : {};
+  const matrix = context && context.matrix ? context.matrix : null;
+  const selectedLine = context && context.selectedLine ? String(context.selectedLine) : "";
+  return entries
+    .map(([lineId, rawEntry]) => {
+      const entry = rawEntry && typeof rawEntry === "object" ? rawEntry : {};
+      const meta = lineWorkflowMeta(lineId, workflows, summary);
+      const isBuild = meta.kind === "image_build";
+      const state = lineState(lineId, entry, { matrix });
+      const stateClass = CARD_STATE_CLASSES[state] || "unknown";
+      const coverage = slotCoverageOf(entry);
+      const expected = coverage ? toCount(coverage.expected) : 0;
+      const met = coverage ? toCount(coverage.met) : 0;
+      const missed = coverage ? toCount(coverage.missed) : 0;
+      const pending = coverage ? toCount(coverage.pending) : 0;
+      const missedDetails = coverage ? slotsText(coverage, "missed_slots") : "";
+      const rateLabel = isBuild ? "Build rate" : "Pass rate";
+      const rateValue = formatPercent(entry.pass_rate);
+      const titleBits = [meta.label, `${rateLabel} ${rateValue}`];
+      let slotBits = "";
+      if (coverage) {
+        const parts = [];
+        if (missed > 0) {
+          parts.push(
+            `<span class="badge badge--missed line-chip__missed" title="${escapeHtml(`Missed slots: ${missed}${missedDetails ? ` (${missedDetails})` : ""}`)}">Missed slots: ${missed}</span>`,
+          );
+          titleBits.push(`Missed slots: ${missed}${missedDetails ? ` (${missedDetails})` : ""}`);
+        }
+        if (expected > 0) {
+          parts.push(`<span class="line-chip__slots">Slots met: ${met}/${expected}</span>`);
+          titleBits.push(`Slots met: ${met}/${expected}`);
+        } else {
+          parts.push(`<span class="line-chip__slots">No expected slots</span>`);
+          titleBits.push("No expected slots in window");
+        }
+        if (pending > 0) {
+          parts.push(`<span class="line-chip__slots">${formatCountWord(pending, "slot")} pending</span>`);
+          titleBits.push(`${formatCountWord(pending, "slot")} pending`);
+        }
+        slotBits = parts.join(" ");
+      } else {
+        slotBits = `<span class="line-chip__slots">Slot coverage: ${DASH}</span>`;
+        titleBits.push("Slot coverage unavailable");
+      }
+      titleBits.push(`Status: ${BADGE_LABELS[state] || state}`);
+      const selected = selectedLine === lineId;
+      const buildTag = isBuild ? ` <span class="tag tag--build">Image build</span>` : "";
+      return `<button type="button" class="line-chip line-chip--${stateClass}${selected ? " is-selected" : ""}${isBuild ? " line-chip--build" : ""}" data-line-chip data-line-id="${escapeHtml(lineId)}" data-state="${escapeHtml(state)}" aria-pressed="${selected ? "true" : "false"}" title="${escapeHtml(titleBits.join(" · "))}">
+  <span class="line-chip__top"><span class="line-chip__dot" aria-hidden="true"></span><span class="line-chip__label">${escapeHtml(meta.label)}${buildTag}</span>${statusBadge(state)}</span>
+  <span class="line-chip__stats"><span class="line-chip__rate"><span class="line-chip__k">${escapeHtml(rateLabel)}</span> <strong>${escapeHtml(rateValue)}</strong></span> ${slotBits}</span>
+</button>`;
+    })
+    .join("\n");
+}
+
+function dailyRunChip(lineId, run) {
+  const runId = run && run.run_id !== null && run.run_id !== undefined ? String(run.run_id) : "";
+  const runNumber =
+    run && run.run_number !== null && run.run_number !== undefined ? String(run.run_number) : "";
+  const when = formatDateTime(run && run.created_at);
+  const ongoing = Boolean(run && run.status && run.status !== "completed");
+  const conclusion = ongoing ? "Running" : formatConclusion(run && run.conclusion);
+  const tone = ongoing
+    ? "running"
+    : run && run.conclusion === "success"
+      ? "good"
+      : run && FAIL_CONCLUSIONS.has(run.conclusion)
+        ? "bad"
+        : "unknown";
+  const label = runNumber ? `run #${runNumber}` : `run ${runId || DASH}`;
+  const title = `Open run ${runId || DASH} · ${when} · ${conclusion}`;
+  const aria = `Open run ${runId || "unknown"} from ${when}`;
+  return `<button type="button" class="run-chip run-chip--${tone}" data-select-line="${escapeHtml(lineId)}" data-select-run="${escapeHtml(runId)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(aria)}">${escapeHtml(label)}</button>`;
+}
+
+/**
+ * Render the AMD-style Daily Run Overview: dates descending, one row per
+ * workflow line per date, with Date / Workflow / Jobs Passed / Failed /
+ * Skip/Cncl / Tests Passed / Pass Rate / Duration columns. Each row carries
+ * `slot_coverage` (missed-slot badges with local times) and run buttons that
+ * select that line/run. Job counts are `—` when `jobs_total` is 0 (including
+ * a day with runs whose job list was not fetched); test counts are `—` for
+ * the build line and when no parsed counts exist.
+ */
+export function renderDailyOverview(status, options = {}) {
+  const daily = orderedDailyEntries(status);
+  if (daily.length === 0) {
+    return `<p class="state state--empty">No daily overview data is available for this window yet. Run the collector and rebuild the snapshot.</p>`;
+  }
+  const workflows =
+    status && status.workflows && typeof status.workflows === "object" ? status.workflows : {};
+  const summary =
+    status && status.health && status.health.summary && typeof status.health.summary === "object"
+      ? status.health.summary
+      : {};
+  const lineIds = dailyLineIds(status);
+  if (lineIds.length === 0) {
+    return `<p class="state state--empty">The daily overview has no configured workflow lines.</p>`;
+  }
+  const selectedLine = options && options.selectedLine ? String(options.selectedLine) : "";
+  const timezone = (status && status.timezone) || (daily[0] && daily[0].timezone) || "Asia/Shanghai";
+  const rowsHtml = daily
+    .map((entry) => {
+      const date = entry && entry.date ? String(entry.date) : "";
+      const blocks =
+        entry && entry.workflows && typeof entry.workflows === "object" ? entry.workflows : {};
+      return lineIds
+        .map((lineId, index) => {
+          const workflow = workflows[lineId] || {};
+          const info = summary[lineId] || {};
+          const label = workflow.label || info.label || lineId;
+          const kind = workflow.kind || info.kind || "";
+          const isBuild = kind === "image_build";
+          const block =
+            blocks[lineId] && typeof blocks[lineId] === "object" ? blocks[lineId] : {};
+          const allRuns = Array.isArray(block.runs)
+            ? block.runs.filter(Boolean).filter(isScheduleRun)
+            : [];
+          const validRuns = allRuns.filter((run) => run.valid === true);
+          const runCount =
+            block.run_count !== null &&
+            block.run_count !== undefined &&
+            Number.isFinite(Number(block.run_count))
+              ? Number(block.run_count)
+              : allRuns.length;
+          const hasRuns = runCount > 0 || allRuns.length > 0;
+          const coverage = slotCoverageOf(block);
+          const missed = coverage ? toCount(coverage.missed) : 0;
+          const missedDetails = coverage ? slotsText(coverage, "missed_slots") : "";
+          const jobsTotal = toCount(block.jobs_total);
+          const jobsKnown = jobsTotal > 0;
+          const jobsPassed = toCount(block.jobs_passed);
+          const jobsFailed = toCount(block.jobs_failed);
+          const jobsSkipped = toCount(block.jobs_skipped);
+          const jobsOther = Math.max(0, jobsTotal - jobsPassed - jobsFailed - jobsSkipped);
+          const jobsTitle = jobsKnown
+            ? `${jobsPassed} passed, ${jobsFailed} failed, ${jobsSkipped} skipped${jobsOther > 0 ? `, ${jobsOther} other` : ""} of ${jobsTotal} jobs.`
+            : hasRuns
+              ? "Job list was not fetched; job counts are unknown and shown as —."
+              : "No jobs recorded for this day.";
+          const knownTestJobs = toNumberOrNull(block.tests_known_jobs);
+          const unknownTestJobs = toCount(block.tests_unknown_jobs);
+          const testsPassedRaw = toNumberOrNull(block.tests_passed);
+          const testsTotalRaw = toNumberOrNull(block.tests_total);
+          const hasKnownTests =
+            !isBuild &&
+            knownTestJobs !== null &&
+            knownTestJobs > 0 &&
+            testsPassedRaw !== null &&
+            testsTotalRaw !== null;
+          const testsValue = hasKnownTests ? `${testsPassedRaw}/${testsTotalRaw}` : DASH;
+          const testsTitle = isBuild
+            ? "Build line: build and merge jobs have no test counts."
+            : hasKnownTests
+              ? "Sum of parsed Test Summary counts across test jobs in this day's runs."
+              : "Test counts are unavailable (logs missing or unparsed) and are never shown as 0.";
+          const testsSub =
+            !isBuild && unknownTestJobs > 0
+              ? `<span class="cell-sub">${escapeHtml(formatCountWord(unknownTestJobs, "job"))} unknown</span>`
+              : "";
+          const stats = runPassStats(validRuns);
+          const duration = runsDuration(validRuns);
+          const rate = stats.completed > 0 ? formatPercent(stats.passed, stats.completed) : DASH;
+          const rateToneClass = rateTone(stats.passed, stats.completed);
+          const rateTitle = isBuild
+            ? "Build success rate: completed valid image build runs, passed / (passed + failed)."
+            : "Pass rate: completed valid scheduled runs, passed / (passed + failed).";
+          const durationValue = duration.known ? formatDuration(duration.total) : DASH;
+          const durationTitle = duration.known
+            ? `Total duration of the ${formatCountWord(validRuns.length, "valid run")} on this day.`
+            : "Run duration is unknown (no run duration recorded).";
+          const runsSorted = [...allRuns].sort(compareRunsDesc);
+          const runButtons =
+            runsSorted.length > 0
+              ? `<span class="daily-runs">${runsSorted.map((run) => dailyRunChip(lineId, run)).join(" ")}</span>`
+              : "";
+          const missedBadge =
+            missed > 0
+              ? `<span class="badge badge--missed daily-missed" title="${escapeHtml(`Missed slots: ${missed}${missedDetails ? ` (${missedDetails})` : ""}`)}">Missed slots: ${missed}</span>`
+              : "";
+          const ongoing = Boolean(
+            block.ongoing ||
+              block.has_ongoing ||
+              allRuns.some((run) => run.status && run.status !== "completed"),
+          );
+          const runningBadge = ongoing ? ` ${statusBadge("running")}` : "";
+          const selectedClass = selectedLine === lineId ? " is-selected" : "";
+          const emptyClass = hasRuns ? "" : " daily-row--empty";
+          const dateCell =
+            index === 0
+              ? `<th scope="rowgroup" class="daily-date" rowspan="${lineIds.length}"><time datetime="${escapeHtml(date)}">${escapeHtml(date)}</time></th>`
+              : "";
+          return `<tr class="daily-row${selectedClass}${emptyClass}" data-daily-line="${escapeHtml(lineId)}" data-date="${escapeHtml(date)}" data-line-id="${escapeHtml(lineId)}">
+        ${dateCell}
+        <td class="daily-workflow"><button type="button" class="link-button daily-workflow__label" data-select-line="${escapeHtml(lineId)}" title="Select ${escapeHtml(label)}">${escapeHtml(label)}</button>${isBuild ? ` <span class="tag tag--build">Image build</span>` : ""}${runButtons}${runningBadge}${missedBadge}</td>
+        <td class="num" title="${escapeHtml(jobsTitle)}">${escapeHtml(jobsKnown ? String(jobsPassed) : DASH)}</td>
+        <td class="num" title="${escapeHtml(jobsTitle)}">${escapeHtml(jobsKnown ? String(jobsFailed) : DASH)}</td>
+        <td class="num" title="${escapeHtml(jobsTitle)}">${escapeHtml(jobsKnown ? String(jobsSkipped) : DASH)}</td>
+        <td class="num" title="${escapeHtml(testsTitle)}">${escapeHtml(testsValue)}${testsSub}</td>
+        <td class="num"><span class="rate${rateToneClass ? ` rate--${rateToneClass}` : ""}" title="${escapeHtml(rateTitle)}">${escapeHtml(rate)}</span></td>
+        <td class="num" title="${escapeHtml(durationTitle)}">${escapeHtml(durationValue)}</td>
+      </tr>`;
+        })
+        .join("\n      ");
+    })
+    .join("\n      ");
+  return `<table class="data-table daily-overview-table">
+  <caption>Daily run overview · ${daily.length}-day window · newest first, grouped by start date in ${escapeHtml(timezone)} · one row per workflow line per date</caption>
+  <thead><tr><th scope="col">Date</th><th scope="col">Workflow</th><th scope="col" class="num">Jobs Passed</th><th scope="col" class="num">Failed</th><th scope="col" class="num" title="Jobs skipped or cancelled">Skip/<wbr>Cncl</th><th scope="col" class="num" title="Tests passed / total, from parsed job logs">Tests Passed</th><th scope="col" class="num">Pass Rate</th><th scope="col" class="num">Duration</th></tr></thead>
+  <tbody>
+      ${rowsHtml}
+  </tbody>
+</table>`;
+}
+
+/**
+ * Render the single compact, collapsed warning strip used in place of stacked
+ * warning banners. Shows the count, a degraded-snapshot tag/hint, and every
+ * warning's code, message, source, and local time. Returns "" when there are
+ * no warnings and the snapshot is not degraded.
+ */
+export function renderWarningStrip(warnings, options = {}) {
+  const list = Array.isArray(warnings)
+    ? warnings.filter((warning) => warning && (warning.message || warning.code))
+    : [];
+  const degraded = Boolean(options && options.degraded);
+  if (list.length === 0 && !degraded) return "";
+  const generated = options && options.generatedAt ? String(options.generatedAt) : "";
+  const timezone = (options && options.timezone) || "Asia/Shanghai";
+  const generatedBit =
+    generated && generated !== DASH ? ` (${escapeHtml(generated)} ${escapeHtml(timezone)})` : "";
+  const title = list.length > 0 ? `Data warnings (${list.length})` : "Degraded snapshot";
+  const tag = degraded && list.length > 0 ? `<span class="warning-strip__tag">Degraded snapshot</span>` : "";
+  const hint = degraded
+    ? list.length > 0
+      ? "Some logs or job details were unavailable; test counts may show —."
+      : "Some logs or job details were unavailable."
+    : "Some data was unavailable for this snapshot.";
+  const items = list
+    .map((warning) => {
+      const code = warning.code ? escapeHtml(warning.code) : "Warning";
+      const source = warning.source ? escapeHtml(warning.source) : DASH;
+      return `<li class="warning-strip__item"><span class="badge badge--warn">${code}</span><span class="warning-strip__message">${escapeHtml(warning.message || "")}</span><span class="warning-strip__meta">Source: ${source} · ${escapeHtml(formatDateTime(warning.at))} ${escapeHtml(timezone)}</span></li>`;
+    })
+    .join("");
+  const degradedHtml = degraded
+    ? `<p class="warning-strip__degraded">Some logs or job details were unavailable when this static snapshot was generated${generatedBit}. Test counts and file-level results may be missing and are shown as —; job conclusions and links are kept.</p>`
+    : "";
+  const listHtml = items ? `<ul class="warning-strip__list">${items}</ul>` : "";
+  return `<details class="warning-strip"${degraded ? ' data-degraded="true"' : ""}>
+  <summary class="warning-strip__summary"><span class="warning-strip__icon" aria-hidden="true">!</span><span class="warning-strip__title">${escapeHtml(title)}</span>${tag}<span class="warning-strip__hint">${escapeHtml(hint)}</span></summary>
+  <div class="warning-strip__body">${degradedHtml}${listHtml}</div>
+</details>`;
 }

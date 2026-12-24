@@ -28,13 +28,15 @@ import {
   lineRuns,
   pickLatestValidRun,
   renderBanner,
-  renderDailyTable,
+  renderDailyOverview,
   renderExplanationLines,
-  renderLineCards,
+  renderLineChips,
   renderMatrix,
+  renderOverviewKpis,
   renderRunJobs,
   renderRunSummary,
-  renderWarnings,
+  renderWarningStrip,
+  safeUrl,
   trendColor,
   trendSeries,
 } from "./nightly-render.js";
@@ -165,6 +167,92 @@ function hasAnyRuns(status) {
   });
 }
 
+/* --- presentation helpers ---------------------------------------------------- */
+
+function setActionLink(node, url, label) {
+  if (!node) return;
+  if (url) {
+    node.href = url;
+    node.hidden = false;
+    node.setAttribute("aria-label", label);
+    node.title = label;
+  } else {
+    node.hidden = true;
+    node.removeAttribute("href");
+    node.removeAttribute("aria-label");
+    node.removeAttribute("title");
+  }
+}
+
+/** Point the page/overview Actions at the selected workflow and the Test
+ * Results Actions at the selected run (falling back to the workflow). */
+function updateActionLinks() {
+  const doc = state.status;
+  const headerActions = el("header-actions");
+  const overviewActions = el("overview-actions");
+  const runActions = el("run-actions");
+  if (!doc) {
+    setActionLink(headerActions, "", "");
+    setActionLink(overviewActions, "", "");
+    setActionLink(runActions, "", "");
+    return;
+  }
+  const workflows = doc.workflows && typeof doc.workflows === "object" ? doc.workflows : {};
+  const summary = doc.health && doc.health.summary && typeof doc.health.summary === "object" ? doc.health.summary : {};
+  const workflow = workflows[state.selectedLine] || {};
+  const info = summary[state.selectedLine] || {};
+  const lineLabel = currentLineLabel() || state.selectedLine;
+  const workflowUrl = safeUrl(workflow.html_url || info.url);
+  const workflowLabel = `Open ${lineLabel || "the selected workflow"} on GitHub (opens in a new tab)`;
+  setActionLink(headerActions, workflowUrl, workflowLabel);
+  setActionLink(overviewActions, workflowUrl, workflowLabel);
+  const run = currentRun();
+  const runUrl = safeUrl(run && run.html_url);
+  if (runUrl && run) {
+    setActionLink(runActions, runUrl, `Open run ${run.run_id} on GitHub (opens in a new tab)`);
+  } else {
+    setActionLink(runActions, workflowUrl, workflowLabel);
+  }
+}
+
+function renderLineHealthSection() {
+  if (!state.status) return;
+  const doc = state.status;
+  const workflows = doc.workflows && typeof doc.workflows === "object" ? doc.workflows : {};
+  const summary = doc.health && doc.health.summary && typeof doc.health.summary === "object" ? doc.health.summary : {};
+  const matrix = doc.job_status_matrix && typeof doc.job_status_matrix === "object"
+    ? doc.job_status_matrix
+    : { window_days: 0, columns: [], rows: [] };
+  setHtml(
+    "line-cards",
+    renderLineChips(summary, { workflows, matrix, selectedLine: state.selectedLine }),
+  );
+}
+
+function renderKpiSection() {
+  if (!state.status) return;
+  setHtml("overview-kpis", renderOverviewKpis(state.status, state.selectedLine));
+}
+
+function renderDailySection() {
+  if (!state.status) return;
+  setHtml("daily-table", renderDailyOverview(state.status, { selectedLine: state.selectedLine }));
+}
+
+/** Keep the selected chip and daily rows visually in sync without
+ * re-rendering the tables (so scroll positions survive a selection). */
+function syncLineSelection() {
+  for (const chip of document.querySelectorAll("#line-cards [data-line-chip]")) {
+    const active = chip.getAttribute("data-line-id") === state.selectedLine;
+    chip.classList.toggle("is-selected", active);
+    chip.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+  for (const row of document.querySelectorAll("#daily-table [data-daily-line]")) {
+    row.classList.toggle("is-selected", row.getAttribute("data-daily-line") === state.selectedLine);
+  }
+  updateActionLinks();
+}
+
 /* --- trend chart ------------------------------------------------------------ */
 
 function readChartColors() {
@@ -172,12 +260,12 @@ function readChartColors() {
     const styles = getComputedStyle(document.documentElement);
     const read = (name, fallback) => (styles.getPropertyValue(name) || "").trim() || fallback;
     return {
-      text: read("--text", "#162033"),
-      muted: read("--text-muted", "#5a667c"),
-      grid: read("--border", "#d7deea"),
+      text: read("--text", "#212529"),
+      muted: read("--text-muted", "#6c757d"),
+      grid: read("--border", "#dee2e6"),
     };
   } catch (error) {
-    return { text: "#162033", muted: "#5a667c", grid: "#d7deea" };
+    return { text: "#212529", muted: "#6c757d", grid: "#dee2e6" };
   }
 }
 
@@ -252,7 +340,7 @@ function renderTrend(doc) {
             border: { color: colors.grid },
           },
           x: {
-            ticks: { color: colors.muted, maxRotation: 0, autoSkip: true },
+            ticks: { color: colors.muted, maxRotation: 0, autoSkip: true, autoSkipPadding: 14 },
             grid: { display: false },
           },
         },
@@ -297,22 +385,23 @@ function renderTrend(doc) {
 
 function renderWarningsSection(doc) {
   const warnings = Array.isArray(doc.warnings) ? doc.warnings : [];
+  const degraded = Boolean(doc.degraded || warnings.length > 0);
+  const generated = formatDateTime(doc.generated_at || "");
   const warningNode = el("warnings");
   if (warningNode) {
-    const html = renderWarnings(warnings);
+    const html = degraded
+      ? renderWarningStrip(warnings, {
+          degraded: true,
+          generatedAt: generated,
+          timezone: DISPLAY_TIMEZONE,
+        })
+      : "";
     warningNode.innerHTML = html;
     warningNode.hidden = !html;
   }
-  const generated = formatDateTime(doc.generated_at || "");
-  if (doc.degraded || warnings.length > 0) {
-    const countText = warnings.length > 0
-      ? ` ${warnings.length} warning${warnings.length === 1 ? "" : "s"} listed below.`
-      : "";
-    setBanner(
-      "warning",
-      "Degraded snapshot",
-      `Some logs or job details were unavailable when this static snapshot was generated (${generated} ${DISPLAY_TIMEZONE}). Test counts and file-level results may be missing and are shown as —; job conclusions and links are kept.${countText}`,
-    );
+  if (degraded) {
+    // Single compact warning strip above carries the degraded messaging.
+    hideBanner();
   } else if (!hasAnyRuns(doc)) {
     setBanner(
       "info",
@@ -388,6 +477,7 @@ function renderRunSection() {
       jobsNode.innerHTML = `<p class="state state--empty">No run selected.</p>`;
     }
   }
+  updateActionLinks();
 }
 
 function setRunEmpty(message) {
@@ -421,6 +511,7 @@ function populateRunSelect() {
     }
     state.selectedRunId = "";
     setRunEmpty(`No scheduled runs for this line in the ${doc.days ?? state.days}-day window.`);
+    updateActionLinks();
     return;
   }
   if (runSelect) {
@@ -438,6 +529,7 @@ function populateRunSelect() {
   }
   state.selectedRunId = target;
   if (runSelect) runSelect.value = target;
+  updateActionLinks();
   if (target) {
     loadRun(target);
     return;
@@ -451,6 +543,7 @@ function selectLine(lineId, preferredRunId) {
   if (!state.status || !lineId) return;
   const desiredRun = preferredRunId === null || preferredRunId === undefined ? "" : String(preferredRunId);
   if (state.selectedLine === lineId && !desiredRun) {
+    syncLineSelection();
     renderMatrixSection();
     return;
   }
@@ -460,6 +553,8 @@ function selectLine(lineId, preferredRunId) {
   state.runError = "";
   const lineSelect = el("line-select");
   if (lineSelect && lineSelect.value !== lineId) lineSelect.value = lineId;
+  syncLineSelection();
+  renderKpiSection();
   renderMatrixSection();
   populateRunSelect();
 }
@@ -469,6 +564,7 @@ function selectRun(runId) {
   state.selectedRunId = value;
   const runSelect = el("run-select");
   if (runSelect && runSelect.value !== value) runSelect.value = value;
+  updateActionLinks();
   if (!value) {
     setRunEmpty("Select a run to view its jobs.");
     return;
@@ -483,6 +579,7 @@ async function loadRun(runId) {
   state.runError = "";
   setHtml("run-summary", `<p class="state state--loading">Loading run ${escapeHtml(runId)} details…</p>`);
   setHtml("run-jobs", `<p class="state state--loading">Loading job results…</p>`);
+  updateActionLinks();
   const url = apiUrl(`/api/nightly-ci/runs/${encodeURIComponent(runId)}.json`);
   let response;
   try {
@@ -552,11 +649,13 @@ function setStatusLoading(days) {
     warningNode.innerHTML = "";
   }
   setHtml("line-cards", `<p class="state state--loading">Loading line health…</p>`);
+  setHtml("overview-kpis", `<p class="state state--loading">Loading KPIs…</p>`);
   setHtml("daily-table", `<p class="state state--loading">Loading daily overview…</p>`);
   setHtml("matrix-table", `<p class="state state--loading">Loading status matrix…</p>`);
   setTrendPlaceholder("Loading trend data…", "loading");
   setHtml("run-summary", `<p class="state state--loading">Loading run…</p>`);
   setHtml("run-jobs", `<p class="state state--loading">Loading job results…</p>`);
+  updateActionLinks();
   setRunControlsDisabled(true);
   const lineSelect = el("line-select");
   if (lineSelect) {
@@ -598,10 +697,12 @@ function showStatusError(days, message) {
     warningNode.innerHTML = "";
   }
   setHtml("line-cards", `<p class="state state--error">Line health is unavailable because the snapshot could not be loaded.</p>`);
+  setHtml("overview-kpis", `<p class="state state--error">KPIs are unavailable because the snapshot could not be loaded.</p>`);
   setHtml("daily-table", `<p class="state state--error">Daily overview is unavailable because the snapshot could not be loaded.</p>`);
   setHtml("matrix-table", `<p class="state state--error">Status matrix is unavailable because the snapshot could not be loaded.</p>`);
   setHtml("run-summary", `<p class="state state--error">Run details are unavailable.</p>`);
   setHtml("run-jobs", `<p class="state state--error">Job results are unavailable.</p>`);
+  updateActionLinks();
   setRunControlsDisabled(true);
   const lineSelect = el("line-select");
   if (lineSelect) {
@@ -635,15 +736,10 @@ function renderStatus(doc) {
   const summary = doc.health && doc.health.summary && typeof doc.health.summary === "object"
     ? doc.health.summary
     : {};
-  const matrix = doc.job_status_matrix && typeof doc.job_status_matrix === "object"
-    ? doc.job_status_matrix
-    : { window_days: 0, columns: [], rows: [] };
 
   if (window.AppShell && typeof window.AppShell.setUpdatedAt === "function") {
     window.AppShell.setUpdatedAt(doc.generated_at || "");
   }
-  setHtml("line-cards", renderLineCards(summary, { workflows, matrix }));
-  setHtml("daily-table", renderDailyTable(doc));
   const explanation = el("explanation-lines");
   if (explanation) {
     const html = renderExplanationLines(workflows);
@@ -674,9 +770,13 @@ function renderStatus(doc) {
       explanation.hidden = true;
       explanation.innerHTML = "";
     }
+    renderLineHealthSection();
+    renderKpiSection();
+    renderDailySection();
     setRunEmpty("No configured workflow lines are present in this snapshot.");
     renderMatrixSection();
     renderTrend(doc);
+    updateActionLinks();
     return;
   }
 
@@ -689,9 +789,13 @@ function renderStatus(doc) {
       .join("");
     lineSelect.value = selected;
   }
+  renderLineHealthSection();
+  renderKpiSection();
+  renderDailySection();
   renderTrend(doc);
   renderMatrixSection();
   populateRunSelect();
+  syncLineSelection();
 }
 
 async function loadStatus(days) {
@@ -769,6 +873,12 @@ function handleDocumentClick(event) {
     if (state.selectedRunId) loadRun(state.selectedRunId);
     return;
   }
+  const chip = target.closest("[data-line-chip]");
+  if (chip) {
+    const lineId = chip.getAttribute("data-line-id") || "";
+    if (lineId) selectLine(lineId);
+    return;
+  }
   const runButton = target.closest("[data-select-run]");
   if (runButton) {
     const lineId = runButton.getAttribute("data-select-line") || state.selectedLine;
@@ -779,6 +889,12 @@ function handleDocumentClick(event) {
     if (section && typeof section.scrollIntoView === "function") {
       section.scrollIntoView({ behavior: "smooth", block: "start" });
     }
+    return;
+  }
+  const lineButton = target.closest("[data-select-line]");
+  if (lineButton) {
+    const lineId = lineButton.getAttribute("data-select-line") || "";
+    if (lineId) selectLine(lineId);
   }
 }
 

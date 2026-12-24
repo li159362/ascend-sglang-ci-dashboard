@@ -56,6 +56,12 @@ REQUIRED_NIGHTLY_IDS = (
     "page-state",
     "warnings",
     "updated-at",
+    "window-range",
+    "explanation-lines",
+    "run-summary",
+    "overview-kpis",
+    "header-actions",
+    "run-actions",
 )
 
 
@@ -242,6 +248,87 @@ def test_nightly_page_is_strict_local_shell_with_js_hooks(built_site: Path) -> N
     assert_local_resources(html)
     assert_no_cdn_hosts(html)
     assert b"\r\n" not in page_path.read_bytes()
+
+
+def test_nightly_page_uses_compact_amd_style_layout(built_site: Path) -> None:
+    html = (built_site / "nightly-ci" / "index.html").read_text(encoding="utf-8")
+
+    # AMD-like top bar and page header.
+    assert "SGLang Dashboard" in html
+    assert 'class="brand__tag">NPU</span>' in html
+    assert "Nightly CI Health" in html
+    assert "Upstream nightly test pass/fail tracking" in html
+    for tab in ("Coverage", "Nightly CI", "Day-0", "NPU PRs"):
+        assert tab in html
+    assert html.count('aria-disabled="true"') >= 3
+    assert 'aria-current="page"' in html
+
+    # Two-column AMD dashboard: left overview + trend, right test results.
+    assert 'class="col-lg-7"' in html
+    assert 'class="col-lg-5"' in html
+    assert 'id="overview-card"' in html
+    assert 'id="trend-card"' in html
+    assert 'id="test-results"' in html
+    assert 'id="run-summary"' in html
+    assert 'id="header-actions"' in html
+    assert 'id="overview-actions"' in html
+    assert 'id="run-actions"' in html
+    assert 'id="overview-kpis"' in html
+
+    # Static-snapshot bar carries the update stamp and timezone.
+    snapshot = re.search(r'<div class="snapshot-bar"[^>]*>(.*?)</div>', html, re.DOTALL)
+    assert snapshot is not None
+    assert "Static snapshot" in snapshot.group(1)
+    assert "Last Updated" in snapshot.group(1)
+    assert 'id="updated-at"' in snapshot.group(1)
+    assert "Asia/Shanghai" in snapshot.group(1)
+
+    # Explanation is a collapsed <details> inside the required section hook.
+    explanation = re.search(
+        r'<section[^>]*\bid="explanation".*?</section>', html, re.DOTALL
+    )
+    assert explanation is not None
+    explanation_html = explanation.group(0)
+    assert '<details class="explanation-details">' in explanation_html
+    assert '<details class="explanation-details" open' not in explanation_html
+    assert "How to read this page" in explanation_html
+    assert 'id="explanation-lines"' in explanation_html
+    assert "slot_coverage" in explanation_html
+
+    # Warnings are JS-rendered into one strip hook; no static warning banners.
+    assert 'id="warnings"' in html
+    assert 'id="page-state"' in html
+    assert "banner--warning" not in html
+    assert "http://" not in html
+    assert "https://" not in html
+
+
+def test_stylesheet_covers_amd_layout_components(built_site: Path) -> None:
+    css = (built_site / "static" / "css" / "app.css").read_text(encoding="utf-8")
+    for selector in (
+        ".line-chip",
+        ".line-chip--good",
+        ".line-chip--bad",
+        ".line-chip--missed",
+        ".kpi-grid",
+        ".kpi--bad",
+        ".warning-strip",
+        ".dashboard-row",
+        ".col-lg-7",
+        ".col-lg-5",
+        ".daily-overview-table",
+        ".run-chip--good",
+        ".run-chip--bad",
+        ".explanation-details",
+        ".btn-outline-primary",
+        ".card-header",
+    ):
+        assert selector in css, f"stylesheet missing AMD component selector: {selector}"
+    assert "color-scheme: light" in css
+    assert "prefers-color-scheme" not in css
+    assert "@import" not in css
+    assert "http://" not in css
+    assert "https://" not in css
 
 
 def test_nightly_page_window_switch_uses_default_window(built_site: Path) -> None:

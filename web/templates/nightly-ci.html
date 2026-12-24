@@ -3,162 +3,181 @@
 {% block content %}
 <div class="page-head">
   <div class="page-head__text">
-    <p class="eyebrow">Scheduled nightly runs</p>
-    <h1>Nightly CI</h1>
-    <p class="page-head__lede">Scheduled overnight runs for SGLang on Ascend NPU, with NVIDIA comparison lines. Every value on this page comes from the published static snapshot.</p>
-    <p class="page-head__meta" id="window-range" hidden></p>
+    <h1 class="page-title">
+      <span class="page-title__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/><path d="M17 4v2M16 5h2"/></svg></span>
+      Nightly CI Health
+    </h1>
+    <p class="page-head__lede">Upstream nightly test pass/fail tracking — scheduled runs on <code>main</code>, NPU with NVIDIA alongside for comparison.</p>
   </div>
-  <div class="window-switch" id="window-switch" role="group" aria-label="Time window">
-    <span class="window-switch__label" aria-hidden="true">Window</span>
-    {% for days in window_options %}
-    <button type="button" class="window-btn{% if days == default_window_days %} is-active{% endif %}" data-window-days="{{ days }}" aria-pressed="{{ 'true' if days == default_window_days else 'false' }}">{{ days }}d</button>
-    {% endfor %}
+  <div class="page-head__actions">
+    <a class="btn btn-outline-primary" id="header-actions" target="_blank" rel="noopener" hidden>Actions</a>
+    <div class="window-switch" id="window-switch" role="group" aria-label="Time window">
+      <span class="window-switch__label" aria-hidden="true">Window</span>
+      {% for days in window_options %}
+      <button type="button" class="window-btn{% if days == default_window_days %} is-active{% endif %}" data-window-days="{{ days }}" aria-pressed="{{ 'true' if days == default_window_days else 'false' }}">{{ days }}d</button>
+      {% endfor %}
+    </div>
   </div>
 </div>
 
 <div id="page-state" class="page-state" role="status" aria-live="polite" hidden></div>
 <div id="warnings" class="warnings" aria-live="polite" hidden></div>
 
-<section class="panel" id="health" aria-labelledby="health-title">
-  <div class="panel__head">
-    <div>
-      <h2 id="health-title">Line health</h2>
-      <p class="panel__hint">One card per workflow line: latest scheduled valid run, window pass rate, and pass/fail streak.</p>
-    </div>
-  </div>
+<section class="line-strip" id="health" aria-label="Line health">
+  <span class="line-strip__label">Line health</span>
   <div class="line-cards" id="line-cards" aria-live="polite">
     <p class="state state--loading">Loading line health…</p>
   </div>
 </section>
 
-<section class="panel" id="daily" aria-labelledby="daily-title">
-  <div class="panel__head">
-    <div>
-      <h2 id="daily-title">Daily run overview</h2>
-      <p class="panel__hint">Runs grouped by start date in Asia/Shanghai. Image build days show build and merge jobs only, with no test counts. Missed expected slots are surfaced per day, and job counts show — when the job list was not fetched.</p>
+<div class="dashboard-row" id="dashboard">
+  <div class="col-lg-7">
+    <section class="card" id="overview-card" aria-labelledby="daily-title">
+      <div class="card-header">
+        <div class="card-header__row">
+          <h2 class="card-title" id="daily-title">Daily Run Overview</h2>
+          <a class="btn btn-outline-secondary" id="overview-actions" target="_blank" rel="noopener" hidden>Actions</a>
+        </div>
+        <div class="overview-controls">
+          <label class="control control--inline">
+            <span class="control__label">Line</span>
+            <select id="line-select" aria-label="Workflow line">
+              <option value="">Loading lines…</option>
+            </select>
+          </label>
+          <p class="overview-range" id="window-range" hidden></p>
+        </div>
+      </div>
+      <div class="card-body">
+        <div id="overview-kpis" class="kpi-wrap" aria-live="polite">
+          <p class="state state--loading">Loading KPIs…</p>
+        </div>
+        <div class="table-scroll daily-scroll" id="daily-table" aria-live="polite">
+          <p class="state state--loading">Loading daily overview…</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="trend-card" aria-labelledby="trend-title">
+      <div class="card-header card-header__row">
+        <h2 class="card-title" id="trend-title">Pass Rate Trend</h2>
+        <span class="muted card-note">Test lines only</span>
+      </div>
+      <div class="card-body">
+        <div class="chart-frame">
+          <canvas id="trend-chart" role="img" aria-label="Pass rate trend for test lines"></canvas>
+          <p id="trend-placeholder" class="chart-placeholder state state--empty">Loading trend data…</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="col-lg-5">
+    <section class="card results-card" id="test-results" aria-labelledby="test-results-title">
+      <div class="card-header">
+        <div class="card-header__row">
+          <h2 class="card-title" id="test-results-title">Test Results</h2>
+          <a class="btn btn-outline-secondary" id="run-actions" target="_blank" rel="noopener" hidden>Actions</a>
+        </div>
+        <div class="toolbar toolbar--compact" id="job-filters">
+          <label class="control control--inline control--run">
+            <span class="control__label">Run</span>
+            <select id="run-select" aria-label="Run">
+              <option value="">Loading runs…</option>
+            </select>
+          </label>
+          <label class="control control--inline control--hw">
+            <span class="control__label">Hardware</span>
+            <select id="hardware-filter" aria-label="Hardware filter">
+              <option value="">All hardware</option>
+              <option value="a3">A3</option>
+              <option value="a5">A5</option>
+              <option value="950">950</option>
+            </select>
+          </label>
+          <label class="control control--checkbox">
+            <input type="checkbox" id="only-failed">
+            <span>Only failed</span>
+          </label>
+        </div>
+      </div>
+      <div class="card-body card-body--flush">
+        <div id="run-summary" class="run-summary" aria-live="polite">
+          <p class="state">Select a run to view its jobs.</p>
+        </div>
+        <div class="table-scroll run-jobs-scroll" id="run-jobs" aria-live="polite">
+          <p class="state state--loading">Loading job results…</p>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<section class="card matrix-card" id="matrix" aria-labelledby="matrix-title">
+  <div class="card-header">
+    <div class="card-header__row">
+      <h2 class="card-title" id="matrix-title">Job Status Matrix</h2>
+      <span class="muted card-note">Selected line · Hardware and Only failed filters above apply</span>
     </div>
   </div>
-  <div class="table-scroll" id="daily-table" aria-live="polite">
-    <p class="state state--loading">Loading daily overview…</p>
+  <div class="card-body card-body--flush">
+    <div class="table-scroll matrix-scroll" id="matrix-table" aria-live="polite">
+      <p class="state state--loading">Loading status matrix…</p>
+    </div>
   </div>
 </section>
 
-<section class="panel" id="trend" aria-labelledby="trend-title">
-  <div class="panel__head">
-    <div>
-      <h2 id="trend-title">Pass rate trend</h2>
-      <p class="panel__hint">Test lines only. The NPU image build line is excluded from test pass rates and from this chart.</p>
+<section class="card explanation-card" id="explanation" aria-labelledby="explanation-title">
+  <details class="explanation-details">
+    <summary class="explanation-summary">
+      <span class="explanation-summary__title" id="explanation-title">How to read this page</span>
+      <span class="muted explanation-summary__hint">Definitions used for every number on this page. Click to expand.</span>
+    </summary>
+    <div class="explanation-body">
+      <dl class="explanation-list">
+        <div class="explanation-row">
+          <dt>Lines</dt>
+          <dd>All configured workflow lines are shown as compact line-health chips above: NPU nightly, NPU nightly PR, NPU image build, and the NVIDIA comparison lines. The NPU image build line is the only build line.<ul class="explanation-lines" id="explanation-lines" hidden></ul></dd>
+        </div>
+        <div class="explanation-row">
+          <dt>Event filter</dt>
+          <dd>Only scheduled runs (<code>event=schedule</code>) count toward line health, pass rates, the trend, and the matrix. <code>pull_request</code> and <code>workflow_dispatch</code> runs are excluded.</dd>
+        </div>
+        <div class="explanation-row">
+          <dt>Slots and grace</dt>
+          <dd>Expected slots come from each line's cron schedule. A slot is marked <code>missed</code> after its expected time plus the 4-hour grace period passes with no valid scheduled run; slots whose grace has not passed are <code>pending</code>. Every line-health chip, daily row, and matrix reports expected/met/missed/pending slot coverage (<code>slot_coverage</code>), and missed slots are listed with their local time. Days without an expected slot are <code>not_scheduled</code>. Conditional jobs are marked <code>conditional</code> when absent on a valid-run day; a missed line slot still shows <code>missing</code> (and the line's missed slot coverage is surfaced on the chip and in the daily overview).</dd>
+        </div>
+        <div class="explanation-row">
+          <dt>Persistent failure</dt>
+          <dd>A matrix row is tagged <code>Persistent failure (N fails)</code> when it has at least 3 failed days in the window or at least 2 consecutive failed cells ending at the newest date. The row is also highlighted; this summarises observed cell states and is not a root-cause judgement.</dd>
+        </div>
+        <div class="explanation-row">
+          <dt>Excluded jobs</dt>
+          <dd>Failure-analysis, cross-reference recommendation, and test-recommendation jobs are never collected, counted, or displayed in line-health chips, daily counts, Test Results, run detail, or the matrix (their exact names are documented in the README and data contract). Gate, build, and configuration jobs such as <code>check-all-jobs</code>, <code>pr-gate</code>, <code>build</code>, <code>merge</code>, <code>check-changes</code>, and <code>set-image-config</code> remain.</dd>
+        </div>
+        <div class="explanation-row">
+          <dt>Windows</dt>
+          <dd>The 7-day and 14-day windows both end today in <code>Asia/Shanghai</code>. Changing the window updates the line-health chips, KPIs, daily overview, trend, and matrix together.</dd>
+        </div>
+        <div class="explanation-row">
+          <dt>Timezone</dt>
+          <dd>Run dates are grouped by start date in <code>Asia/Shanghai</code>. Raw timestamps are stored in UTC.</dd>
+        </div>
+        <div class="explanation-row">
+          <dt>Pass rate</dt>
+          <dd>Completed valid scheduled runs only: <code>passed / (passed + failed)</code>. In-progress and cancelled runs are excluded from the denominator. Image build runs never enter test pass rates; the image build line shows its build success rate separately.</dd>
+        </div>
+        <div class="explanation-row">
+          <dt>Build line</dt>
+          <dd><code>npu_image</code> (Release Docker Images Nightly) shows build and merge jobs only. It has no test counts and is excluded from test pass rates and the trend.</dd>
+        </div>
+        <div class="explanation-row">
+          <dt>Logs and missing data</dt>
+          <dd>Test counts come from job logs (<code>Test Summary</code> and <code>TIMINGS</code>). A job whose log was never fetched shows <code>log unavailable</code>; a fetched log with no parseable markers shows <code>log fetched; no Test Summary/TIMINGS</code>. Missing or unparsed values display as <code>—</code> and are never counted as 0; job conclusions and Actions links are kept. A day with runs but no fetched job list shows <code>—</code> for job counts. Logs may come from cache or an earlier collection, and this page is a static snapshot.</dd>
+        </div>
+      </dl>
     </div>
-  </div>
-  <div class="chart-frame">
-    <canvas id="trend-chart" role="img" aria-label="Pass rate trend for test lines"></canvas>
-    <p id="trend-placeholder" class="chart-placeholder state state--empty">Loading trend data…</p>
-  </div>
-</section>
-
-<section class="panel" id="test-results" aria-labelledby="test-results-title">
-  <div class="panel__head">
-    <div>
-      <h2 id="test-results-title">Test results</h2>
-      <p class="panel__hint">Pick a workflow line and run to inspect job-level results, durations, links, and failed files. The hardware and only-failed filters apply to the job table and the matrix below.</p>
-    </div>
-  </div>
-  <div class="toolbar" id="job-filters">
-    <label class="control">
-      <span class="control__label">Line</span>
-      <select id="line-select" aria-label="Workflow line">
-        <option value="">Loading lines…</option>
-      </select>
-    </label>
-    <label class="control">
-      <span class="control__label">Run</span>
-      <select id="run-select" aria-label="Run">
-        <option value="">Loading runs…</option>
-      </select>
-    </label>
-    <label class="control">
-      <span class="control__label">Hardware</span>
-      <select id="hardware-filter" aria-label="Hardware filter">
-        <option value="">All hardware</option>
-        <option value="a3">A3</option>
-        <option value="a5">A5</option>
-        <option value="950">950</option>
-      </select>
-    </label>
-    <label class="control control--checkbox">
-      <input type="checkbox" id="only-failed">
-      <span>Only failed / abnormal</span>
-    </label>
-  </div>
-  <div id="run-summary" class="run-summary" aria-live="polite">
-    <p class="state">Select a run to view its jobs.</p>
-  </div>
-  <div class="table-scroll" id="run-jobs" aria-live="polite">
-    <p class="state state--loading">Loading job results…</p>
-  </div>
-</section>
-
-<section class="panel" id="matrix" aria-labelledby="matrix-title">
-  <div class="panel__head">
-    <div>
-      <h2 id="matrix-title">Job status matrix</h2>
-      <p class="panel__hint">Suite and job rows by day for the selected line and window. Cells distinguish pass, fail, skip, missing, not scheduled, conditional, and running; rows with repeated failures are tagged Persistent failure. The line selector, hardware filter, and only-failed toggle above apply here too.</p>
-    </div>
-  </div>
-  <div class="table-scroll" id="matrix-table" aria-live="polite">
-    <p class="state state--loading">Loading status matrix…</p>
-  </div>
-</section>
-
-<section class="panel" id="explanation" aria-labelledby="explanation-title">
-  <div class="panel__head">
-    <div>
-      <h2 id="explanation-title">How to read this page</h2>
-      <p class="panel__hint">Definitions used for every number on this page.</p>
-    </div>
-  </div>
-  <dl class="explanation-list">
-    <div class="explanation-row">
-      <dt>Lines</dt>
-      <dd>All configured workflow lines are shown: NPU nightly, NPU nightly PR, NPU image build, and the NVIDIA comparison lines. The NPU image build line is the only build line.<ul class="explanation-lines" id="explanation-lines" hidden></ul></dd>
-    </div>
-    <div class="explanation-row">
-      <dt>Event filter</dt>
-      <dd>Only scheduled runs (<code>event=schedule</code>) count toward health cards, pass rates, the trend, and the matrix. <code>pull_request</code> and <code>workflow_dispatch</code> runs are excluded.</dd>
-    </div>
-    <div class="explanation-row">
-      <dt>Slots and grace</dt>
-      <dd>Expected slots come from each line's cron schedule. A slot is marked <code>missed</code> after its expected time plus the 4-hour grace period passes with no valid scheduled run; slots whose grace has not passed are <code>pending</code>. Every line card and day cell reports expected/met/missed/pending slot coverage (<code>slot_coverage</code>), and missed slots are listed with their local time. Days without an expected slot are <code>not_scheduled</code>. Conditional jobs are marked <code>conditional</code> when absent on a valid-run day; a missed line slot still shows <code>missing</code> (and the line's missed slot coverage is surfaced on the card and in the daily overview).</dd>
-    </div>
-    <div class="explanation-row">
-      <dt>Persistent failure</dt>
-      <dd>A matrix row is tagged <code>Persistent failure (N fails)</code> when it has at least 3 failed days in the window or at least 2 consecutive failed cells ending at the newest date. The row is also highlighted; this summarises observed cell states and is not a root-cause judgement.</dd>
-    </div>
-    <div class="explanation-row">
-      <dt>Excluded jobs</dt>
-      <dd>Failure-analysis, cross-reference recommendation, and test-recommendation jobs are never collected, counted, or displayed in line cards, daily counts, Test Results, run detail, or the matrix (their exact names are documented in the README and data contract). Gate, build, and configuration jobs such as <code>check-all-jobs</code>, <code>pr-gate</code>, <code>build</code>, <code>merge</code>, <code>check-changes</code>, and <code>set-image-config</code> remain.</dd>
-    </div>
-    <div class="explanation-row">
-      <dt>Windows</dt>
-      <dd>The 7-day and 14-day windows both end today in <code>Asia/Shanghai</code>. Changing the window updates the cards, daily overview, trend, and matrix together.</dd>
-    </div>
-    <div class="explanation-row">
-      <dt>Timezone</dt>
-      <dd>Run dates are grouped by start date in <code>Asia/Shanghai</code>. Raw timestamps are stored in UTC.</dd>
-    </div>
-    <div class="explanation-row">
-      <dt>Pass rate</dt>
-      <dd>Completed valid scheduled runs only: <code>passed / (passed + failed)</code>. In-progress and cancelled runs are excluded from the denominator. Image build runs never enter test pass rates.</dd>
-    </div>
-    <div class="explanation-row">
-      <dt>Build line</dt>
-      <dd><code>npu_image</code> (Release Docker Images Nightly) shows build and merge jobs only. It has no test counts and is excluded from test pass rates and the trend.</dd>
-    </div>
-    <div class="explanation-row">
-      <dt>Logs and missing data</dt>
-      <dd>Test counts come from job logs (<code>Test Summary</code> and <code>TIMINGS</code>). A job whose log was never fetched shows <code>log unavailable</code>; a fetched log with no parseable markers shows <code>log fetched; no Test Summary/TIMINGS</code>. Missing or unparsed values display as <code>—</code> and are never counted as 0; job conclusions and Actions links are kept. Logs may come from cache or an earlier collection, and this page is a static snapshot.</dd>
-    </div>
-  </dl>
+  </details>
 </section>
 {% endblock %}
 
