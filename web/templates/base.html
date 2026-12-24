@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="description" content="Static snapshot dashboard for SGLang Nightly CI on Ascend NPU.">
+  <meta name="description" content="Static snapshot dashboard for SGLang CI on Ascend NPU.">
   <title>{{ site_title }}</title>
   <link rel="stylesheet" href="{{ base_path }}/static/vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="{{ base_path }}/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
@@ -25,32 +25,15 @@
       </button>
       <div class="collapse navbar-collapse" id="navbarNav">
         <ul class="navbar-nav me-auto">
-          <li class="nav-item">
-            <span class="nav-link disabled" aria-disabled="true" title="Coming soon"><i class="bi bi-grid-1x2"></i> Summary<span class="visually-hidden"> (coming soon)</span></span>
-          </li>
-          <li class="nav-item">
-            <span class="nav-link disabled" aria-disabled="true" title="Coming soon"><i class="bi bi-bar-chart-steps"></i> Coverage<span class="visually-hidden"> (coming soon)</span></span>
-          </li>
-          <li class="nav-item">
-            <span class="nav-link disabled" aria-disabled="true" title="Coming soon"><i class="bi bi-speedometer2"></i> Benchmarks<span class="visually-hidden"> (coming soon)</span></span>
-          </li>
           {% for item in pages %}
           <li class="nav-item">
-            <a class="nav-link{% if item.active %} active{% endif %}" href="{{ item.href }}"{% if item.active %} aria-current="page"{% endif %}><i class="bi bi-moon-stars"></i> {{ item.label }}</a>
+            {% if item.enabled %}
+            <a class="nav-link{% if item.active %} active{% endif %}" href="{{ item.href }}"{% if item.active %} aria-current="page"{% endif %}><i class="bi {{ item.icon }}"></i> {{ item.label }}</a>
+            {% else %}
+            <span class="nav-link disabled" aria-disabled="true" title="Coming soon"><i class="bi {{ item.icon }}"></i> {{ item.label }}<span class="visually-hidden"> (coming soon)</span></span>
+            {% endif %}
           </li>
           {% endfor %}
-          <li class="nav-item">
-            <span class="nav-link disabled" aria-disabled="true" title="Coming soon"><i class="bi bi-rocket-takeoff"></i> <span class="text-nowrap">Day-0</span><span class="visually-hidden"> (coming soon)</span></span>
-          </li>
-          <li class="nav-item">
-            <span class="nav-link disabled" aria-disabled="true" title="Coming soon"><i class="bi bi-box-seam"></i> Docker Images<span class="visually-hidden"> (coming soon)</span></span>
-          </li>
-          <li class="nav-item">
-            <span class="nav-link disabled" aria-disabled="true" title="Coming soon"><i class="bi bi-heart-pulse"></i> Runner Health<span class="visually-hidden"> (coming soon)</span></span>
-          </li>
-          <li class="nav-item">
-            <span class="nav-link disabled" aria-disabled="true" title="Coming soon"><i class="bi bi-git"></i> NPU PRs<span class="visually-hidden"> (coming soon)</span></span>
-          </li>
         </ul>
         <ul class="navbar-nav">
           <li class="nav-item dropdown">

@@ -1,4 +1,4 @@
-"""End-to-end smoke tests for the built Nightly CI site (Task 14).
+"""End-to-end smoke tests for the built multi-page dashboard site.
 
 The test builds the static site into a temporary directory, writes a minimal
 contract-shaped status snapshot (7-day and 14-day windows) plus run details
@@ -996,3 +996,84 @@ def test_served_site_exposes_snapshot_run_detail_and_local_assets(
         f"{base_url}/api/nightly-ci/runs/99999999999.json"
     )
     assert missing_status == 404
+
+
+# --- multi-page shell and placeholder routes ---------------------------------
+
+MULTIPAGE_ROUTES = {
+    "coverage": ("Coverage Overview", "coverage"),
+    "day0": ("Day-0 Models", "day0"),
+    "npu-prs": ("NPU PR Tracker", "npu-prs"),
+}
+ENABLED_HREFS = ("/coverage/", "/nightly-ci/", "/day0/", "/npu-prs/")
+DISABLED_NAV_LABELS = ("Summary", "Benchmarks", "Docker Images", "Runner Health")
+
+
+def test_served_multipage_shell_routes_and_placeholders(
+    served_site: dict[str, Any],
+) -> None:
+    base_url = served_site["base_url"]
+
+    # The root redirect follows config home_page (nightly-ci).
+    status, headers, root = http_get(f"{base_url}/")
+    assert status == 200
+    assert "text/html" in headers.get("content-type", "")
+    root_html = root.decode("utf-8")
+    assert 'content="0; url=/nightly-ci/"' in root_html
+    assert '<link rel="canonical" href="/nightly-ci/">' in root_html
+
+    for page_id, (title, asset) in MULTIPAGE_ROUTES.items():
+        status, headers, body = http_get(f"{base_url}/{asset}/")
+        assert status == 200, f"/{asset}/ did not return 200"
+        assert "text/html" in headers.get("content-type", "")
+        assert not body.startswith(b"\xef\xbb\xbf"), f"/{asset}/ carries a UTF-8 BOM"
+        html = body.decode("utf-8")
+
+        assert f'<body data-page="{page_id}">' in html
+        assert title in html
+        assert (
+            f'<a class="nav-link active" href="/{asset}/" aria-current="page">'
+            in html
+        ), f"/{asset}/ is not marked as the active navbar link"
+        assert html.count('aria-current="page"') == 1
+        for href in ENABLED_HREFS:
+            assert f'href="{href}"' in html, f"missing enabled nav link {href}"
+        assert html.count('aria-disabled="true"') == len(DISABLED_NAV_LABELS)
+        for label in DISABLED_NAV_LABELS:
+            assert f'title="Coming soon"' in html
+            assert f"</i> {label}<span" in html, f"missing disabled nav span {label}"
+
+        # Page-local CSS/JS only, no Nightly controller or Chart.js on placeholders.
+        assert f'<link rel="stylesheet" href="/static/css/{asset}.css">' in html
+        assert (
+            f'<script type="module" src="/static/js/{asset}.js"></script>' in html
+        )
+        assert "/static/js/nightly.js" not in html
+        assert "/static/vendor/chart.umd.min.js" not in html
+        assert "http://" not in html and "https://" not in html
+        assert "cdn" not in html.lower()
+
+        # Clear pending/empty state, no fake metrics/tables/charts.
+        assert f'id="{asset}-pending"' in html
+        assert f'id="{asset}-empty"' in html
+        assert "<table" not in html and "<canvas" not in html
+
+        # Placeholder modules are served locally and are side-effect free.
+        status, headers, js = http_get(f"{base_url}/static/js/{asset}.js")
+        assert status == 200
+        assert "javascript" in headers.get("content-type", "")
+        assert b"export {}" in js
+        assert b"fetch(" not in js and b"XMLHttpRequest" not in js
+        status, headers, css = http_get(f"{base_url}/static/css/{asset}.css")
+        assert status == 200
+        assert "text/css" in headers.get("content-type", "")
+        assert b"@import" not in css and b"http" not in css
+
+    # Nightly CI is still served and is the configured home page.
+    status, _, nightly = http_get(f"{base_url}/nightly-ci/")
+    assert status == 200
+    nightly_html = nightly.decode("utf-8")
+    assert 'href="/nightly-ci/"' in nightly_html
+    assert 'aria-current="page"' in nightly_html
+    assert "Nightly CI Health" in nightly_html
+    assert "/static/js/nightly.js" in nightly_html

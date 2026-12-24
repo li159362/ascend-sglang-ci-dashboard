@@ -5,6 +5,13 @@
 ``site_dir/static``. ``config`` is either the parsed ``config/app.yml`` mapping
 or a path to that YAML file.
 
+``config/app.yml`` declares the shell: ``pages`` in navbar order, where each
+page may be disabled (a nav-only "Coming soon" span whose template is not
+rendered) and carries an optional Bootstrap Icons class. Every enabled page
+needs a template named ``<id>.html``. The root ``index.html`` redirects to
+``home_page`` when configured (it must be an enabled page), otherwise to the
+first enabled page.
+
 The build is additive for everything outside ``static/`` and the rendered
 HTML pages: generated API payloads under ``site/api/`` (written by the
 collector) are never removed or overwritten. The output ``static/`` directory
@@ -40,13 +47,16 @@ DEFAULT_SITE_DIR = "site"
 DEFAULT_CONFIG_PATH = "config/app.yml"
 DEFAULT_WINDOW_DAYS = 7
 WINDOW_OPTIONS = (7, 14)
+DEFAULT_PAGE_ICON = "bi-circle"
 
 _PAGE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _PAGE_PATH_RE = re.compile(r"^/(?:[A-Za-z0-9][A-Za-z0-9._-]*/)*$")
+_PAGE_ICON_RE = re.compile(r"^bi-[a-z0-9]+(?:-[a-z0-9]+)*$")
 _BASE_PATH_RE = re.compile(r"^(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+$")
 
 __all__ = [
     "DEFAULT_CONFIG_PATH",
+    "DEFAULT_PAGE_ICON",
     "DEFAULT_SITE_DIR",
     "DEFAULT_WEB_DIR",
     "WINDOW_OPTIONS",
@@ -69,6 +79,12 @@ def load_app_config(path: str | Path) -> dict[str, Any]:
 
 def validate_app_config(raw: Any) -> dict[str, Any]:
     """Validate and normalize the site config mapping.
+
+    ``pages`` entries accept an optional boolean ``enabled`` (default ``True``)
+    and an optional Bootstrap Icons ``icon`` class (default
+    ``DEFAULT_PAGE_ICON``). Order is preserved. Disabled pages still need an id,
+    label and path so they can be enabled later, but no template is required
+    until they are enabled.
 
     Raises:
         ValueError: if a required field is missing or has an invalid value.
@@ -106,7 +122,7 @@ def validate_app_config(raw: Any) -> dict[str, Any]:
     if not isinstance(raw_pages, list) or not raw_pages:
         raise ValueError("pages must be a non-empty list of page mappings")
 
-    pages: list[dict[str, str]] = []
+    pages: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for index, raw_page in enumerate(raw_pages):
         if not isinstance(raw_page, Mapping):
@@ -134,13 +150,60 @@ def validate_app_config(raw: Any) -> dict[str, Any]:
                 f"pages[{index}].path must be a non-root path like /nightly-ci/, "
                 f"got {path!r}"
             )
-        pages.append({"id": page_id, "label": label.strip(), "path": normalized_path})
+
+        enabled = raw_page.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ValueError(
+                f"pages[{index}].enabled must be a boolean, got {enabled!r}"
+            )
+
+        raw_icon = raw_page.get("icon", DEFAULT_PAGE_ICON)
+        if not isinstance(raw_icon, str) or not raw_icon.strip():
+            raise ValueError(
+                f"pages[{index}].icon must be a Bootstrap Icons class like bi-git, "
+                f"got {raw_icon!r}"
+            )
+        icon = raw_icon.strip()
+        if not _PAGE_ICON_RE.fullmatch(icon):
+            raise ValueError(
+                f"pages[{index}].icon must be a Bootstrap Icons class like bi-git, "
+                f"got {raw_icon!r}"
+            )
+
+        pages.append(
+            {
+                "id": page_id,
+                "label": label.strip(),
+                "path": normalized_path,
+                "icon": icon,
+                "enabled": enabled,
+            }
+        )
         seen_ids.add(page_id)
+
+    if not any(page["enabled"] for page in pages):
+        raise ValueError("pages must include at least one enabled page")
+
+    home_page = raw.get("home_page")
+    if home_page is not None:
+        if not isinstance(home_page, str) or not home_page.strip():
+            raise ValueError("home_page must be a page id string")
+        home_page = home_page.strip()
+        pages_by_id = {page["id"]: page for page in pages}
+        if home_page not in pages_by_id:
+            raise ValueError(
+                f"home_page must reference a page id in pages, got {home_page!r}"
+            )
+        if not pages_by_id[home_page]["enabled"]:
+            raise ValueError(
+                f"home_page must reference an enabled page, got disabled page {home_page!r}"
+            )
 
     return {
         "site_title": site_title,
         "base_path": base_path,
         "default_window_days": default_window_days,
+        "home_page": home_page,
         "pages": pages,
     }
 
@@ -164,18 +227,41 @@ def build_environment(web_dir: str | Path) -> Environment:
     )
 
 
+def _resolve_home_page(config: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the enabled page that the root redirect and 404 CTA point at.
+
+    ``home_page`` wins when configured; otherwise the first enabled page in
+    navbar order is used. Validation rejects a missing or disabled home page.
+    """
+    enabled_pages = [page for page in config["pages"] if page["enabled"]]
+    if not enabled_pages:
+        raise ValueError("pages must include at least one enabled page")
+    home_page = config.get("home_page")
+    if home_page is not None:
+        for page in enabled_pages:
+            if page["id"] == home_page:
+                return page
+        raise ValueError(
+            f"home_page must reference an enabled page, got {home_page!r}"
+        )
+    return enabled_pages[0]
+
+
 def _base_context(
     config: Mapping[str, Any], page_id: str | None
 ) -> dict[str, Any]:
     """Build the shared template context for one rendered page."""
     base_path = config["base_path"]
+    home = _resolve_home_page(config)
     pages = [
         {
             "id": page["id"],
             "label": page["label"],
             "path": page["path"],
+            "icon": page["icon"],
+            "enabled": page["enabled"],
             "href": f"{base_path}{page['path']}",
-            "active": page["id"] == page_id,
+            "active": page["enabled"] and page["id"] == page_id,
         }
         for page in config["pages"]
     ]
@@ -185,7 +271,13 @@ def _base_context(
         "default_window_days": config["default_window_days"],
         "window_options": list(WINDOW_OPTIONS),
         "pages": [
-            {"id": page["id"], "label": page["label"], "path": page["path"]}
+            {
+                "id": page["id"],
+                "label": page["label"],
+                "path": page["path"],
+                "icon": page["icon"],
+                "enabled": page["enabled"],
+            }
             for page in config["pages"]
         ],
     }
@@ -194,6 +286,13 @@ def _base_context(
         "base_path": base_path,
         "default_window_days": config["default_window_days"],
         "window_options": list(WINDOW_OPTIONS),
+        "home_page": {
+            "id": home["id"],
+            "label": home["label"],
+            "path": home["path"],
+            "icon": home["icon"],
+            "href": f"{base_path}{home['path']}",
+        },
         "pages": pages,
         "page_id": page_id or "not-found",
         "app_config": app_config,
@@ -201,12 +300,12 @@ def _base_context(
 
 
 def _render_root_redirect(config: Mapping[str, Any]) -> str:
-    """Return the small root ``index.html`` that redirects to the first page."""
-    first_page = config["pages"][0]
-    target = f"{config['base_path']}{first_page['path']}"
+    """Return the small root ``index.html`` that redirects to the home page."""
+    home_page = _resolve_home_page(config)
+    target = f"{config['base_path']}{home_page['path']}"
     target_attr = html.escape(target, quote=True)
     title = html.escape(config["site_title"], quote=True)
-    label = html.escape(first_page["label"], quote=True)
+    label = html.escape(home_page["label"], quote=True)
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en">\n'
@@ -240,6 +339,10 @@ def build_site(
 ) -> None:
     """Render the site shell into ``site_dir``.
 
+    Only enabled pages are rendered (each from ``<id>.html``); disabled pages
+    stay in the navbar as "Coming soon" spans. ``404.html`` and the root
+    redirect are always written.
+
     Args:
         web_dir: source directory containing ``templates/`` and ``static/``.
         site_dir: output directory; existing files outside ``static/`` (such as
@@ -271,6 +374,8 @@ def build_site(
     # half-written site behind.
     rendered: list[tuple[Path, str]] = []
     for page in normalized["pages"]:
+        if not page["enabled"]:
+            continue
         template = env.get_template(f"{page['id']}.html")
         context = _base_context(normalized, page["id"])
         segments = [segment for segment in page["path"].split("/") if segment]

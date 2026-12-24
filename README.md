@@ -1,15 +1,19 @@
 # Ascend SGLang CI Dashboard
 
-A local-first static dashboard for upstream `sgl-project/sglang` CI, starting with the **Nightly CI** page.
-It collects GitHub Actions runs, jobs, and job logs, writes schema-checked JSON snapshots, and renders an
-English static page (vanilla ES modules + local Chart.js) that answers: are the overnight NPU lines
-healthy, what failed, what did not run, and what do the job logs say?
+A local-first static dashboard for upstream `sgl-project/sglang` CI. The shared multi-page shell
+mirrors the AMD SGLang CI navbar and serves four routes: **Coverage** (`/coverage/`), **Nightly CI**
+(`/nightly-ci/`), **Day-0** (`/day0/`) and **NPU PRs** (`/npu-prs/`). It collects GitHub Actions runs,
+jobs, and job logs, writes schema-checked JSON snapshots, and renders English static pages (vanilla ES
+modules + local Chart.js) that answer: are the overnight NPU lines healthy, what failed, what did not
+run, and what do the job logs say?
 
 The Nightly CI page is implemented and **mirrors the AMD SGLang CI Nightly CI page** 1:1 (layout, cards,
 tables, controls, visual style; NPU data and the three NPU pipelines only). Bootstrap 5.3.0, Bootstrap
 Icons 1.11.0, AMD's `style.css` and Chart.js 4.6.3 are vendored locally; nothing is fetched from a CDN.
-Coverage, Day-0, NPU PRs, Benchmarks, and Runner Health are not in this release (their navbar tabs are
-disabled "Coming soon"). The upstream `Ascend/sglang` fork is out of scope.
+**Coverage, Day-0 and NPU PRs are placeholder pages** with pending/empty states until their collectors
+and page implementations land; they render no fake data. Summary, Benchmarks, Docker Images and Runner
+Health are not in this release (their navbar tabs are disabled "Coming soon"). The upstream
+`Ascend/sglang` fork is out of scope.
 
 ## Scope
 
@@ -27,9 +31,11 @@ vendor's pipelines are configured, collected, or rendered.
 - `event=schedule` only: `pull_request` and `workflow_dispatch` runs never affect health, pass rates, the
   trend, `latest`, or the matrix.
 - **AMD Nightly CI clone (UI)**: blue `navbar navbar-expand-lg navbar-dark bg-primary` with
-  `SGLang Dashboard` + `NPU` badge; NPU-equivalent tabs (Summary, Coverage, Benchmarks, Nightly CI,
-  Day-0, Docker Images, Runner Health, NPU PRs; future pages disabled with a "Coming soon" tooltip);
-  GitHub dropdown (three NPU workflow Actions + SGLang Repo + GitHub Status) filled from the snapshot;
+  `SGLang Dashboard` + `NPU` badge; NPU-equivalent tabs in AMD order (Summary, Coverage, Benchmarks,
+  Nightly CI, Day-0, Docker Images, Runner Health, NPU PRs) rendered from `config/app.yml` with icons:
+  enabled pages are links (the current page carries `aria-current="page"`), while disabled future
+  pages render as `nav-link disabled` "Coming soon" spans; GitHub dropdown (three NPU workflow Actions
+  + SGLang Repo + GitHub Status) filled from the snapshot;
   AMD's static-snapshot banner; right-aligned `Last Updated: YYYY-MM-DD HH:MM:SS (Asia/Shanghai)` plus a
   fixed timezone badge; `Nightly CI Health` header with moon icon, subtitle, window range, refresh,
   7d/14d toggle and three NPU workflow Actions (`PR Test`, `Nightly`, `Release Docker Images`).
@@ -97,9 +103,11 @@ vendor's pipelines are configured, collected, or rendered.
   are absent (the upstream CI monitor report is not collected; never faked). Failure-analysis and
   test-recommendation jobs are filtered out of collection and rendering. Failure information is limited
   to job status, links, failed files, exit codes and parse warnings.
-- Other pages (Coverage, Day-0, NPU PRs, Benchmarks, Runner Health, Docker Images, PR Test page) and
-  excluded workflows (`full-test-npu`, `pr-test-npu`, `coverage-collection-npu`, `release-docker-npu`,
-  `ci-failure-monitor-*`). Their navbar tabs are disabled "Coming soon".
+- Other pages (Benchmarks, Runner Health, Docker Images, PR Test page) and excluded workflows
+  (`full-test-npu`, `pr-test-npu`, `coverage-collection-npu`, `release-docker-npu`,
+  `ci-failure-monitor-*`). Their navbar tabs are disabled "Coming soon". Coverage, Day-0 and NPU PRs
+  have routes and placeholder pages in this release, but their collectors/pages are implemented
+  separately (no data is collected or shown yet).
 - 30-day window, Copy/CSV/export, Copy as image, timezone switching (the page is fixed to
   Asia/Shanghai), live GitHub Status dot, run-number/date search and status filter, trend tooltip links,
   PR/issue creation, re-running workflows, or modifying upstream workflows.
@@ -224,10 +232,16 @@ python scripts/build_site.py
 python -m http.server 8000 --directory site
 ```
 
-Open <http://127.0.0.1:8000/nightly-ci/> (`/` redirects there). The build renders `web/templates/` and
-mirrors `web/static/` into `site/`; generated data under `site/api/` is preserved, `site/static/` is
-replaced as a whole. `config/app.yml` holds the site title, default window (`7`), pages, and optional
-`base_path` prefix. No CDN or external asset is used; everything under `web/static/` is local:
+Open <http://127.0.0.1:8000/nightly-ci/> (`/` redirects there). Routes: `/nightly-ci/`, `/coverage/`,
+`/day0/`, `/npu-prs/` (Coverage, Day-0 and NPU PRs are placeholders in this release). The build
+renders `web/templates/` and mirrors `web/static/` into `site/`; generated data under `site/api/` is
+preserved, `site/static/` is replaced as a whole. `config/app.yml` holds the site title, default
+window (`7`), `home_page`, optional `base_path` prefix, and the ordered `pages` list: each page has an
+`id` (template = `<id>.html`), `label`, `path`, optional `icon` (Bootstrap Icons class) and optional
+`enabled` flag (default `true`). Disabled pages stay in the navbar as "Coming soon" spans and are not
+rendered; enabled pages must have a template. The root redirect uses `home_page` when configured (it
+must be an enabled page) and otherwise falls back to the first enabled page. No CDN or external asset
+is used; everything under `web/static/` is local:
 
 - `vendor/bootstrap/` — Bootstrap 5.3.0 CSS + JS bundle + MIT license (+ `VERSION`; source-map comments
   stripped so no missing `.map` is requested).
@@ -241,6 +255,9 @@ replaced as a whole. `config/app.yml` holds the site title, default window (`7`)
   details, warning alert, KPI phone wrapping).
 - `js/app.js` (shell helpers: appUrl, absolute Last Updated, dynamic GitHub links), `js/nightly.js`
   (controller) and `js/nightly-render.js` (pure, Node-tested render helpers).
+- `css/{coverage,day0,npu-prs}.css` and `js/{coverage,day0,npu-prs}.js` — placeholder page assets for
+  Coverage, Day-0 and NPU PRs (pending/empty states only; no data is fetched until the page
+  implementations land).
 
 ## Tests
 
@@ -250,15 +267,16 @@ node --test tests/js/nightly-render.test.mjs   # dev-only; optional
 ```
 
 - `pytest` covers unit tests (time utilities, GitHub client, config, source, normalization, log parsing,
-  log selection/cache, schedule slots, aggregation, matrix, export, CLI, build), contract tests, and an
-  e2e HTTP smoke that builds the site with fixture JSON, serves it on loopback, and checks the page/API/
-  assets. It does **not** touch the network.
+  log selection/cache, schedule slots, aggregation, matrix, export, CLI, build, multi-page shell),
+  contract tests, and an e2e HTTP smoke that builds the site with fixture JSON, serves it on loopback,
+  and checks the Nightly page/API/assets plus the four routes, nav active/disabled states and
+  placeholder pages. It does **not** touch the network.
 - The JS suite exercises the pure render module (`web/static/js/nightly-render.js`) with a contract-shaped
   fixture; it needs Node 20+. The root `package.json` is dev-only (`"type": "module"`, no dependencies,
   `npm run test:js`) and exists so ESM imports resolve on UNC/Windows workspaces. The site has no Node
   runtime dependency.
 
-As of 2026-12-24 (after the AMD Nightly CI UI clone): `673 passed, 2 skipped` (pytest; the two skips are
+As of 2026-12-24 (after the multi-page shell): `706 passed, 2 skipped` (pytest; the two skips are
 POSIX-only file-mode checks on Windows) and `42 passed` (Node). Counts grow with new tests. The browser
 smoke is local-only evidence (see Acceptance evidence).
 
@@ -374,6 +392,9 @@ site/                 generated static site + API JSON (gitignored)
 
 ## Acceptance evidence
 
+- Multi-page shell (2026-12-24): `.superpowers/sdd/2026-12-24-nightly-ci/shell-multipage-report.md`,
+  smoke log `shell-smoke.txt`, screenshots `shell-{coverage,day0,npu-prs,nightly-ci}-{1440,500}.png`
+  (local, gitignored).
 - AMD Nightly CI clone (2026-12-24): `.superpowers/sdd/2026-12-24-nightly-ci/ui-clone-amd-report.md`,
   smoke log `ui-clone-smoke.txt`, screenshots `ui-clone-amd-1440.png`, `ui-clone-amd-full.png`,
   `ui-clone-amd-14d.png`, `ui-clone-amd-14d-full.png`, `ui-clone-amd-500.png`,

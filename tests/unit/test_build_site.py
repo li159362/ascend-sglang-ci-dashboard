@@ -44,17 +44,26 @@ APP_CSS = STATIC_DIR / "css" / "app.css"
 NIGHTLY_CSS = STATIC_DIR / "css" / "nightly-ci.css"
 
 EXPECTED_RENDERED_FILES = (
+    "coverage/index.html",
     "nightly-ci/index.html",
+    "day0/index.html",
+    "npu-prs/index.html",
     "index.html",
     "404.html",
 )
 EXPECTED_STATIC_FILES = (
     "css/amd-style.css",
     "css/app.css",
+    "css/coverage.css",
+    "css/day0.css",
     "css/nightly-ci.css",
+    "css/npu-prs.css",
     "js/app.js",
+    "js/coverage.js",
+    "js/day0.js",
     "js/nightly.js",
     "js/nightly-render.js",
+    "js/npu-prs.js",
     "vendor/bootstrap/bootstrap.min.css",
     "vendor/bootstrap/bootstrap.bundle.min.js",
     "vendor/bootstrap/LICENSE",
@@ -150,6 +159,65 @@ EXPECTED_NAV_TABS = (
     "Runner Health",
     "NPU PRs",
 )
+# The ordered pages declared by config/app.yml (AMD nav order).
+EXPECTED_PAGES = [
+    {
+        "id": "summary",
+        "label": "Summary",
+        "path": "/summary/",
+        "icon": "bi-grid-1x2",
+        "enabled": False,
+    },
+    {
+        "id": "coverage",
+        "label": "Coverage",
+        "path": "/coverage/",
+        "icon": "bi-bar-chart-steps",
+        "enabled": True,
+    },
+    {
+        "id": "benchmarks",
+        "label": "Benchmarks",
+        "path": "/benchmarks/",
+        "icon": "bi-speedometer2",
+        "enabled": False,
+    },
+    {
+        "id": "nightly-ci",
+        "label": "Nightly CI",
+        "path": "/nightly-ci/",
+        "icon": "bi-moon-stars",
+        "enabled": True,
+    },
+    {
+        "id": "day0",
+        "label": "Day-0",
+        "path": "/day0/",
+        "icon": "bi-rocket-takeoff",
+        "enabled": True,
+    },
+    {
+        "id": "docker-images",
+        "label": "Docker Images",
+        "path": "/docker-images/",
+        "icon": "bi-box-seam",
+        "enabled": False,
+    },
+    {
+        "id": "runner-health",
+        "label": "Runner Health",
+        "path": "/runner-health/",
+        "icon": "bi-heart-pulse",
+        "enabled": False,
+    },
+    {
+        "id": "npu-prs",
+        "label": "NPU PRs",
+        "path": "/npu-prs/",
+        "icon": "bi-git",
+        "enabled": True,
+    },
+]
 
 
 def write_app_config(path: Path, overrides: dict[str, Any] | None = None) -> Path:
@@ -271,7 +339,8 @@ def test_repo_app_config_declares_site_shell() -> None:
         "site_title": "SGLang CI · Ascend NPU",
         "base_path": "",
         "default_window_days": 7,
-        "pages": [{"id": "nightly-ci", "label": "Nightly CI", "path": "/nightly-ci/"}],
+        "home_page": "nightly-ci",
+        "pages": EXPECTED_PAGES,
     }
     assert config == expected
     assert raw == expected
@@ -357,8 +426,26 @@ def test_shell_mirrors_amd_navbar_banner_and_updated_bar(nightly_html: str) -> N
     assert nav_items(html) == list(EXPECTED_NAV_TABS)
     assert 'href="/nightly-ci/"' in html
     assert 'aria-current="page"' in html
-    assert html.count('aria-disabled="true"') >= 7
+    assert (
+        '<a class="nav-link active" href="/nightly-ci/" aria-current="page">'
+        '<i class="bi bi-moon-stars"></i> Nightly CI</a>'
+    ) in html
+    assert html.count('aria-current="page"') == 1
+    assert html.count('aria-disabled="true"') == 4
     assert "Coming soon" in html
+
+    # The navbar is rendered from config/app.yml: every page carries its icon,
+    # enabled pages are links, disabled pages are "Coming soon" spans.
+    for item in EXPECTED_PAGES:
+        icon = f'<i class="bi {item["icon"]}"></i>'
+        assert icon in html, f"nav icon missing for {item['id']}"
+        if item["enabled"]:
+            assert f'href="{item["path"]}"' in html, f"nav link missing for {item['id']}"
+        else:
+            assert (
+                '<span class="nav-link disabled" aria-disabled="true" title="Coming soon">'
+                f'{icon} {item["label"]}'
+            ) in html, f"disabled nav span missing for {item['id']}"
 
     # AMD-style static banner and the right-aligned Last Updated / timezone bar.
     banner = re.search(r'<div class="static-banner"[^>]*>([\s\S]*?)</div>', html)
@@ -592,7 +679,7 @@ def test_nightly_page_app_config_uses_default_window(nightly_html: str) -> None:
         "base_path": "",
         "default_window_days": 7,
         "window_options": [7, 14],
-        "pages": [{"id": "nightly-ci", "label": "Nightly CI", "path": "/nightly-ci/"}],
+        "pages": EXPECTED_PAGES,
     }
 
 

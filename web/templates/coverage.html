@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ base_path }}/static/css/coverage.css">
+{% endblock %}
+
+{% block content %}
+<div class="row mb-3" id="coverage-header">
+  <div class="col">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <div>
+        <h1 class="display-6"><i class="bi bi-bar-chart-steps"></i> Coverage Overview</h1>
+        <p class="text-muted mb-0">Test registration coverage for Ascend NPU — registry counts, excluded rules, tier mapping and coverage gaps</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="alert alert-info d-flex align-items-start gap-2" role="status" id="coverage-pending">
+  <i class="bi bi-hourglass-split mt-1"></i>
+  <div>
+    <strong>Coverage is a placeholder for now.</strong>
+    <p class="mb-0">Coverage data is being built; pending rules: NPU-Excluded, NPU tier mapping. No coverage numbers are shown until the collector and rules are in place.</p>
+  </div>
+</div>
+
+<div class="card" id="coverage-empty">
+  <div class="card-body text-center py-5">
+    <div class="display-6 text-muted mb-2"><i class="bi bi-bar-chart-steps"></i></div>
+    <h5 class="mb-2">Coverage data is not available yet</h5>
+    <p class="text-muted mb-3">The Coverage page will show the overview cards, backend summary, tests by folder, test tiers, disabled tests, NPU-Excluded and NPU Gap once the pending rules are confirmed.</p>
+    <span class="badge bg-secondary"><i class="bi bi-hourglass-split"></i> Pending</span>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ base_path }}/static/js/coverage.js"></script>
+{% endblock %}

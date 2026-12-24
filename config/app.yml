@@ -1,11 +1,55 @@
 # Static site shell configuration.
 # `base_path` is the deployment prefix (empty means served at the domain root).
 # `default_window_days` must be one of the windows published by the collector (7, 14).
+# `home_page` is the page id the root redirect points at; it must be enabled and
+# falls back to the first enabled page when omitted.
+# `pages` render in navbar order and follow the AMD dashboard order. `enabled`
+# defaults to true; disabled pages are nav-only "Coming soon" items and are not
+# rendered. `icon` is an optional Bootstrap Icons class (defaults to bi-circle).
+# The template for an enabled page is always `<id>.html`.
 
 site_title: "SGLang CI · Ascend NPU"
 base_path: ""
 default_window_days: 7
+home_page: nightly-ci
 pages:
+  - id: summary
+    label: "Summary"
+    path: "/summary/"
+    icon: "bi-grid-1x2"
+    enabled: false
+  - id: coverage
+    label: "Coverage"
+    path: "/coverage/"
+    icon: "bi-bar-chart-steps"
+    enabled: true
+  - id: benchmarks
+    label: "Benchmarks"
+    path: "/benchmarks/"
+    icon: "bi-speedometer2"
+    enabled: false
   - id: nightly-ci
     label: "Nightly CI"
     path: "/nightly-ci/"
+    icon: "bi-moon-stars"
+    enabled: true
+  - id: day0
+    label: "Day-0"
+    path: "/day0/"
+    icon: "bi-rocket-takeoff"
+    enabled: true
+  - id: docker-images
+    label: "Docker Images"
+    path: "/docker-images/"
+    icon: "bi-box-seam"
+    enabled: false
+  - id: runner-health
+    label: "Runner Health"
+    path: "/runner-health/"
+    icon: "bi-heart-pulse"
+    enabled: false
+  - id: npu-prs
+    label: "NPU PRs"
+    path: "/npu-prs/"
+    icon: "bi-git"
+    enabled: true
