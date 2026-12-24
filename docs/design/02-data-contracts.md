@@ -1,0 +1,563 @@
+# 数据契约（草案 v0.1）
+
+> 状态：草案（2026-12-23）— 字段/口径随 `03-open-questions.md` 答复更新；冻结前可调整。
+> 唯一权威：页面、采集器、测试都以此文档为准；其他文档只引用，不重复定义字段。
+> 通用规则见 [项目宪法](../sdd/constitution.md)、[架构设计](01-architecture.md)。
+
+## 1. 通用约定
+
+### 1.1 文件与路径
+
+| 页面 | 发布文件（`site/api/` 下） | 说明 |
+|---|---|---|
+| Coverage | `coverage/overview.json`；可选 `coverage/trends-days-30.json`、`coverage/recently-added.json` | 单页主数据 |
+| Nightly CI | `nightly-ci/status-days-7.json`、`nightly-ci/status-days-14.json`；`nightly-ci/runs/<run_id>.json` | 窗口数据 + 按 run 详情 |
+| Day-0 | `day0/status.json` | 单页主数据 |
+| NPU PRs | `npu-prs/merged-trend.json`、`npu-prs/open.json`（可选 `npu-prs/upstream.json`） | 主趋势 + 当前 open |
+| 公共 | `build-info.json` | 构建版本、schema 版本、更新时间、git sha |
+
+### 1.2 公共信封（所有发布 JSON 必带）
+
+```json
+{
+  "schema_version": "0.1",
+  "generated_at": "2026-12-23T12:00:00Z",
+  "timezone": "Asia/Shanghai",
+  "source": {"repo": "sgl-project/sglang", "commit": "<sha>", "collected_by": "collector-cli"},
+  "degraded": false,
+  "warnings": [
+    {"code": "SOURCE_FETCH_FAILED", "message": "…", "source": "…", "at": "2026-12-23T12:00:00Z"}
+  ]
+}
+```
+
+- `generated_at` / `at`：UTC，ISO 8601，带 `Z`；页面负责按显示时区格式化。
+- `timezone`：本数据中「日期聚合」所用时区（`Q-E6` 确认；建议 `Asia/Shanghai`）；同时可带 `display_timezone` 默认值。
+- `degraded`：任一关键来源失败/部分缺失时为 `true`；页面显示提示条，**不隐藏已有数据**。
+- `warnings`：可展示给用户的降级/口径提示；每条有稳定 `code`。
+- `source.commit`：用于 Coverage/Day-0 的 sglang main commit；其它页面可为空字符串。
+
+### 1.3 值语义
+
+- 缺失：`null`（明确未知/未取到）；**禁止**用 `0`、`""`、旧值、AMD 值代替。
+- 未配置规则：`null` + 对应模块 `rules.<module>.status = "pending"`；页面显示「规则待确认」，不计算（各模块独立，见 §2.1）。
+- 计数单位：字段名显式：`_files`（唯一文件数）、`_registrations`（登记条数）、`_runs`、`_jobs`、`_tests`；无后缀的计数在字段 `description`/文档中定义。**禁止**把文件数和登记条数混在同一字段。
+- 枚举值：所有 `status`/`conclusion` 映射到固定枚举（见 §6），未知值不得静默映射为 success。
+
+---
+
+## 2. Coverage — `api/coverage/overview.json`
+
+### 2.1 顶层
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| 公共信封 | — | 是 | 见 §1.2；`source.commit` 为 sglang SHA |
+| `source_config` | object | 是 | `multimodal_gen_included`（bool，待 `Q-B7` 定默认）、`parser`、`parser_version`、`excluded_rules_version`、`tier_rules_version`、`summary_source`（建议 `recomputed_from_registrations`）、`consistency`（`{ok, backend_vs_breakdown, checked_at}`） |
+| `rules` | object | 是 | 分模块规则状态，可分批确认：`excluded` / `tiers` / `headline` / `mapping` 各自 `{status: "pending"|"configured", version, form?, pending_reason?}`；`pending_reasons` 为汇总数组；`mapping` 指 Q-B8 的可比匹配键 |
+| `summary` | object | 是 | 见 §2.2 |
+| `backend_summary` | object | 是 | `{backend: {total, enabled, disabled, per_commit, nightly}}`（来自上游 parser；字段含义以 parser 为准并在页面解释） |
+| `folder_summary` | object | 是 | `{folder: {CUDA, AMD, NPU, CPU, ..., total}}` |
+| `tiers` | object \| null | `rules.tiers` 就绪后必填 | 见 §2.3；`rules.tiers.status != configured` 时为 `null` |
+| `tests_by_folder` | object | 是 | `{folder: {total, backends: {backend: [TestRecord]}}}` |
+| `tests_by_suite` | object | 是 | `{backend: {total, enabled, disabled, suites: {suite: {total, enabled, disabled, est_time, type, tests: [SuiteTest]}}}}` |
+| `disabled_tests` | array | 是 | `[DisabledRecord]` |
+| `npu_excluded` | array \| null | 规则就绪后必填 | `[ExcludedRecord]`；未配置规则为 `null` |
+| `npu_gap` | array \| null | 规则就绪后必填 | `[GapRecord]`；未配置规则为 `null` |
+| `npu_gap_summary` | object \| null | 同上 | `{files, registrations, by_tier: {...}, by_folder: {...}}` |
+
+> **Q-B8 说明**：`npu_gap`/`ExcludedRecord` 当前按「文件」建模是暂定；若业务选择模型×场景映射或集合计数，记录/汇总单位可能改为映射单元并升级契约（v0.2）。匹配键未定前 `npu_gap=null`，不得按文件路径硬算。
+| `history` | object | 否 | 预留；本期可无 |
+
+规则状态示例（分模块独立，不要求同时就绪）：
+
+```json
+"rules": {
+  "mapping": {"status": "pending", "pending_reason": "Q-B8 可比匹配键未定义"},
+  "excluded": {"status": "pending", "version": null, "pending_reason": "Q-B4 规则待业务确认"},
+  "tiers": {"status": "pending", "version": null, "pending_reason": "Q-B5 映射待确认"},
+  "headline": {"status": "pending", "metric": null, "unit": null, "formula": null},
+  "pending_reasons": ["MAPPING", "EXCLUDED", "TIERS", "HEADLINE"]
+}
+```
+
+- 各模块独立：例如 tier 规则先到位可先出 tiers，不必等 excluded/headline；`tiers`/`npu_excluded`/`npu_gap` 的 null 语义见各自字段。
+- 上游 `ci_coverage_report.py --output-format json` 的 tests 记录不含 `path`；本契约的 `path` 由采集器通过 AST/仓库文件补全，无法补全时为 `null`（不得编造）。
+- **Q-B8 匹配键未定前**：`mapping.status = pending`，`npu_gap = null`、`comparable_cuda_* = null`、`headline_pct = null`；不得按文件路径擅自计算 gap。
+
+### 2.2 `summary` 字段
+
+> 计数单位与 headline 口径待 `Q-B6` 确认；以下字段名先固定，页面按配置显示，**不允许同名不同口径**。
+> 一致性（`Q-B23`）：`summary`/`backend_summary`/`folder_summary` 必须由同一批明细重算并校验；旧 mirror 曾出现 `backend_summary.NPU=358` 与明细 354 不一致。当前（2026-12-23）NPU 362 注册条数对应 306 唯一文件（285 个有 enabled 注册）、52 个重复注册文件；页面按单位说明展示。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `npu_registered_files` / `npu_registered_registrations` | int | NPU 登记（唯一文件数 / 登记条数） |
+| `npu_enabled_files` / `npu_enabled_registrations` | int | NPU 启用（不含 disabled；是否含 full-*/multimodal/空 suite 由口径配置决定） |
+| `npu_disabled_files` / `npu_disabled_registrations` | int | NPU 禁用 |
+| `cuda_registered_files` / `cuda_registered_registrations` | int | NVIDIA/CUDA 登记 |
+| `cuda_enabled_files` / `cuda_enabled_registrations` | int | NVIDIA/CUDA 启用 |
+| `comparable_cuda_files` / `comparable_cuda_registrations` | int \| null | 扣除 NPU-Excluded 后的可比 NVIDIA 集合（`mapping` + `excluded` 就绪后）；单位为 files/registrations 或映射单元（Q-B8） |
+| `npu_excluded_files` / `npu_excluded_registrations` | int \| null | NPU-Excluded（规则就绪后） |
+| `npu_gap_files` / `npu_gap_registrations` | int \| null | NPU Gap（规则就绪后）；公式见宪法 §4.6 |
+| `coverage_pct_registered` | number \| null | 按 registered 口径的覆盖率；公式写入 `rules.headline.formula`，Q-B6/Q-B8 未定前为 null |
+| `coverage_pct_enabled` | number \| null | 按 enabled 口径的覆盖率；公式同上 |
+| `headline_metric` | string \| null | `registered` / `enabled`（页面主指标口径） |
+| `headline_unit` | string \| null | `files` / `registrations` / `mapping_units`（Q-B6/Q-B8） |
+| `headline_pct` | number \| null | 与 `headline_metric` 对应；mapping/headline 未就绪时为 null |
+| `units` | object | `{"files": "unique test files", "registrations": "registry records"}` |
+
+记录结构：
+
+```json
+TestRecord = {
+  "filename": "test_npu_qwen3_8b.py",
+  "path": "test/registered/npu/llm_models/test_npu_qwen3_8b.py",
+  "folder": "npu",
+  "suite": "extra-a-test-npu",
+  "est_time": 120,
+  "status": "per-commit" | "nightly" | "disabled",
+  "disabled_reason": null | "…"
+}
+SuiteTest = {
+  "filename": "…", "path": "…", "folder": "…", "est_time": 120,
+  "status": "per-commit" | "nightly" | "disabled", "disabled_reason": null | "…"
+}
+DisabledRecord = {
+  "filename": "…", "path": "…", "backend": "NPU" | "CUDA" | "AMD" | "CPU" | "…",
+  "suite": "…", "folder": "…", "nightly": true, "reason": "…"
+}
+ExcludedRecord = {
+  "filename": "…", "path": "…", "folder": "…", "suite": "…",
+  "reason": "…", "est_time": 36, "nightly": false,
+  "rule_id": "EX-001", "rule_source": "business-confirmed" | "inferred"
+}
+GapRecord = {
+  "filename": "…", "path": "…", "folder": "…", "tier": "core"|"extra"|"kernel"|"unknown",
+  "suite": "…", "est_time": 120, "nightly": true
+}
+```
+
+### 2.3 `tiers`
+
+```json
+{
+  "core": {"cuda": {"per_commit": 295, "nightly": 98}, "npu": {"per_commit": 0, "nightly": 0},
+           "cuda_enabled": 393, "npu_enabled": 0, "nv_only": {...}, "gap": {...},
+           "coverage_pct": 0.0},
+  "extra": {...}, "kernel": {...}, "total": {...},
+  "unmapped": {"npu_registrations": 0, "note": "…"}
+}
+```
+- 规则未配置：`tiers = null`；页面显示「NPU tier 映射待业务确认」。tier 规则与 excluded/headline 可分批确认（`rules.tiers`/`rules.excluded` 各自 status）。
+- `cuda_rules` 若确认沿用 NVIDIA 命名分层，须在 `config/coverage_tiers.yml` 固化并标来源（Q-B5）；未确认时 CUDA 列同样 `unknown`，不擅自套 AMD 规则。
+- 每条映射规则与版本记录在 `rules`；未命中 tier 的记录进入 `unknown`/`unmapped`，不得强行归类。
+
+### 2.4 规则配置文件（示意）
+
+`config/coverage_excluded.yml`：
+
+```yaml
+version: 1
+source: "待业务确认"
+rules:
+  - id: EX-001
+    reason: "Hardware-specific suite (…)"
+    match:
+      backend: CUDA
+      suite_regex: "^base-b-test-4-gpu-b200$"
+      filename_regex: ".*"
+      folder: []
+      nightly: false
+```
+
+`config/coverage_tiers.yml`：
+
+```yaml
+version: 1
+source: "待业务确认"
+rules:
+  - id: TIER-001
+    tier: core
+    match: {suite_regex: "^extra-a-test-npu$"}
+  - id: TIER-002
+    tier: kernel
+    match: {folder_regex: "^(kernels|unit)$"}
+```
+
+- 匹配顺序：按文件顺序、首条命中（first-match），未命中 → `unknown`；规则默认不写（等业务确认）。
+- 规则需带 `source`/`version`，输出到 JSON；便于审计与复核。
+
+### 2.5 可选文件
+
+- `coverage/trends-days-30.json`：`{dates: [{date, npu_enabled_files, npu_registered_files, coverage_pct, ...}]}`；仅在 `Q-B8` 确认后生成。
+- `coverage/recently-added.json`：`[{path, change_type, author, pr, date, registered_backends, coverage_impact}]`；仅在 `Q-B9` 确认后生成。
+
+---
+
+## 3. Nightly CI
+
+### 3.1 文件
+
+> **已确认线路（2026-12-24）**：`npu_nightly`（nightly-test-npu，test）、`npu_nightly_pr`（nightly-pr-test-npu，test）、`npu_image`（release-docker-npu-nightly，**image_build**）、`nv_pr`（pr-test，test）、`nv_nightly`（nightly-test-nvidia，test）、`nv_weekly`（weekly-test-nvidia，test）。仅统计 `event=schedule`；`pull_request`/`workflow_dispatch` 不计入健康度/趋势（`latest` = 最新 scheduled 有效 run）；宽限默认 4h（`grace_minutes: 240`）。
+
+- `api/nightly-ci/status-days-7.json`、`status-days-14.json`（扩展 30 天可选，窗口由 `Q-B3` 确认）；
+- `api/nightly-ci/runs/<run_id>.json`：最近窗口内 run 的详细 job/测试结果（页面按需加载）；
+- 注意：`status-days-*.json` 不内嵌大体积逐文件 TIMINGS；仅含 job 级 `tests_passed/tests_total` 与状态，逐文件结果放 run 文件。
+
+### 3.2 顶层
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| 公共信封 | — | 见 §1.2；`timezone` = 按天聚合时区 |
+| `days` | int | 7/14 |
+| `workflows` | object | `{line_id: WorkflowMeta}` |
+| `health` | object | `{summary: {line_id: LineSummary}, daily: [DailyEntry]}` |
+| `job_status_matrix` | object | 见 §3.5（可由同一数据预计算） |
+| `jobs_detail_coverage` | object | `{with_jobs, completed, failed_fetches, missing_logs}` 等采集质量统计 |
+| `config` | object | 生效的线路/事件/日程配置版本 |
+
+```json
+WorkflowMeta = {
+  "label": "Nightly Test (NPU)",
+  "vendor": "npu" | "nvidia",
+  "kind": "test" | "image_build",
+  "repo": "sgl-project/sglang",
+  "workflow_file": ".github/workflows/nightly-test-npu.yml",
+  "html_url": "https://github.com/…/actions/workflows/nightly-test-npu.yml",
+  "schedule": {"cron": "0 16 * * *", "tz": "UTC", "display": "Daily 00:00 Asia/Shanghai"},
+  "expected_slots": [{"cron": "0 16 * * *", "tz": "UTC", "grace_minutes": 240}],
+  "job_expectations": {"mode": "observed_only", "conditional_jobs": ["multi-node-poc-accuracy-odd-day", "multi-node-poc-accuracy-even-day"]},
+  "expected": true,
+  "events": {"scheduled": ["schedule"], "manual": ["workflow_dispatch"], "excluded": ["pull_request"]},
+  "enabled": true
+}
+LineSummary = {
+  "label": "…", "url": "…",
+  "kind": "test" | "image_build",
+  "total_runs": 8, "passed": 5, "failed": 2, "other": 0, "in_progress": 1,
+  "pass_rate": 71.4,                    // test: 测试 run 通过率；image_build: build/merge 成功 run 占比；均只含 scheduled 完成 run
+  "latest": {
+    "run_id": 0, "run_number": 0, "status": "completed", "conclusion": "success",
+    "event": "schedule", "created_at": "…", "updated_at": "…",
+    "html_url": "…", "head_sha": "…", "display_title": "…", "run_attempt": 1
+  },
+  "streak": {"type": "pass"|"fail"|"none", "count": 3}
+}
+DailyEntry = {
+  "date": "2026-12-23",                  // 按 timezone 聚合的日期
+  "timezone": "Asia/Shanghai",
+  "workflows": {
+    "<line_id>": {
+      "runs": [RunRecord],
+      "run_count": 1,
+      "ongoing": false,
+      "has_ongoing": false,
+      "jobs_passed": 28, "jobs_failed": 2, "jobs_skipped": 5, "jobs_total": 35,
+      "tests_passed": 123, "tests_total": 130,
+      "tests_known_jobs": 20, "tests_unknown_jobs": 8
+    }
+  }
+}
+RunRecord = {
+  "run_id": 51104596975, "run_number": 0, "status": "completed", "conclusion": "failure",
+  "event": "schedule", "run_attempt": 1, "headline_sha": "c23de43b",
+  "display_title": "Nightly Test (NPU)",
+  "created_at": "…", "run_started_at": "…", "updated_at": "…",
+  "html_url": "…", "duration_minutes": 420.5, "ongoing": false,
+  "valid": true,                          // 是否「真正跑过东西」的有效 run
+  "jobs": [JobRecord]
+}
+JobRecord = {
+  "id": 0, "name": "nightly-test-1-npu-a3 / nightly-test-1-npu-a3 (0)",
+  "suite": "nightly-test-1-npu-a3", "partition": 0,
+  "case": null,                           // multi-node matrix 的 case 名（若有）
+  "kind": "test"|"perf"|"accuracy"|"multi-node"|"gate"|"build"|"merge"|"config"|"other",
+  "hardware": "a3"|"a5"|"950"|"cpu"|null,
+  "status": "queued"|"in_progress"|"completed",
+  "conclusion": "success"|"failure"|"cancelled"|"skipped"|"neutral"|"timed_out"|"action_required"|null,
+  "created_at": "…", "started_at": "…", "completed_at": "…",
+  "duration_minutes": 42.0,
+  "labels": ["…"], "runner_name": "…",
+  "html_url": "…",
+  "tests_passed": 30, "tests_total": 30,   // 来自 Test Summary；null = 未解析
+  "tests_source": "test_summary"|null,
+  "log_available": true
+}
+```
+
+- `jobs` 仅包含该 run 的 job；`RunRecord` 的 `valid` 定义：
+  - `test` 线路：至少一个 `kind in {test, perf, accuracy, multi-node}` 的 job 达到终态且（有测试结果或成功/失败结论），排除仅 gate/config/skipped 的空跑；
+  - `image_build` 线路：至少一个 `kind in {build, merge}` 的 job 达到终态（成功/失败），排除仅 skipped/取消的空跑。
+- `event` 为 `pull_request` 的 run：**不进入 `daily/health`**；如保留审计，需带 `excluded_from_health: true` 与原因（当前 14 天内 28 条 PR 试跑 vs 12 条 schedule，`Q-B24`）。
+- `workflow_dispatch`：标 `manual`，**默认不计入** `LineSummary`/通过率/趋势（`Q-B24` 已确认）；不作为 `latest`；是否在 run 选择器中可见由 plan 定。
+- `latest` = 该线路最新 `schedule` 的有效 run；`LineSummary.total/passed/failed/pass_rate` 只含 `schedule` 已完成 run；`image_build` 线路的 `pass_rate` 为 build/merge 成功 run 占比，不参与测试通过率。
+- 多 attempt：`RunRecord` 记录 `run_attempt`；同一 run 以最新 attempt 进入统计，attempt 历史可保留在 run 文件。
+- `image_build` 线路（`npu_image`）：`tests_passed/tests_total` 为 `null`，`DailyEntry`/`JobRecord` 中无测试数；`kind` 为 `build`/`merge`；展示为独立构建线路，与测试线视觉区分（`Q-B1` 追加确认）。
+
+### 3.3 逐 run 详情文件 `api/nightly-ci/runs/<run_id>.json`
+
+```json
+{
+  "schema_version": "0.1", "generated_at": "…", "run_id": 0, "run_attempt": 1,
+  "workflow_id": "npu_nightly",
+  "jobs": [
+    {
+      "id": 0, "name": "…", "suite": "…", "partition": 0, "case": null, "kind": "test",
+      "status": "completed", "conclusion": "success",
+      "html_url": "…", "log_url": null,
+      "tests_summary": {"passed": 30, "total": 30, "raw": "Test Summary: 30/30 passed"},
+      "tests": [
+        {"file": "test/registered/npu/…py", "passed": true, "elapsed": 120}
+      ],
+      "tests_source": "timings",
+      "failed_files": [{"file": "test/registered/npu/…py", "exit_code": 137, "timeout_seconds": null}],
+      "parse_warnings": []
+    }
+  ],
+  "warnings": []
+}
+```
+
+- `tests` 来自 TIMINGS JSONL（字段 `file/passed/elapsed`；`file` 为仓库相对路径）；若与 `Test Summary` 数量不一致，保留两者并在 `parse_warnings` 说明，不擅自取一个“修正”另一个。`Begin (i/n)` 的分母是文件数−1，不能用于推总数。
+- 多机/无 TIMINGS 的 job：`tests` 为 `[]` 或 `null`，`tests_summary` 可为 `null`；页面显示 `—`。
+- 失败文件：从 `✗ FAILED: <path> returned exit code N` / 汇总块另存 `failed_files` 与 `exit_code`（可选）；`exit code 137` 等只作事实展示；本期不做根因/AI。
+
+### 3.4 状态与日程
+
+- `status`（页面徽章）取值建议：`good` / `warn` / `bad` / `running` / `unknown` / `not_scheduled` / `missed`；
+  - 映射规则由 `LineSummary` + 最新 run + 日程配置计算，前端只渲染（规则写进契约/说明）。
+  - **今天正在跑（queued/in_progress）→ `running`**，不得用昨天结果误判；`today` 按 `timezone`。
+- 日程（`expected`/`missed`/`not_scheduled`）：由 `WorkflowMeta.expected_slots`（cron + 时区 + **宽限默认 240 分钟**）与 `Q-E6` 时区计算；`not_scheduled` = 当天/该槽位本就不应跑；`missed` = 应跑但超过宽限仍无有效 run；无日程信息 → `unknown`，不猜测。
+- **多 run/日**（`npu_nightly_pr`、`nv_pr` 每天 2 次）：以 **run 槽位** 为期望单位；`LineSummary` 通过率按 run 计；Daily Run Overview 按天汇总 runs；日状态 = 任一有效 run 失败则 fail，全部成功则 pass，无有效 run 则 skip/missed（`Q-B28` 已确认）。
+- **条件 job**：`job_expectations.mode = observed_only` 时，Job Status Matrix 只对配置/实际观察到的 job 判定；奇偶日/星期数据集/`job_filter` 等条件 job 不按 `missing` 处理（可配置进 `conditional_jobs` 并标 `conditional`），避免误报（`Q-B28` 已确认）。
+- **跨天 running**：健康卡若存在 queued/in_progress 的 run（含昨天开始、今日未完）→ `running`；日报按开始日期（Asia/Shanghai）归属并标注 ongoing（`Q-B28` 已确认）。
+
+### 3.5 `job_status_matrix`
+
+```json
+{
+  "window_days": 7,
+  "columns": ["2026-12-17", "…", "2026-12-23"],
+  "rows": [
+    {"line_id": "npu_nightly", "suite": "nightly-test-1-npu-a3", "case": null,
+     "kind": "test", "hardware": "a3", "conditional": false,
+     "cells": [{"date": "2026-12-23", "state": "pass"|"fail"|"skip"|"missing"|"not_scheduled"|"conditional"|"running",
+                "run_ids": [0], "job_ids": [0], "tests_passed": 30, "tests_total": 30}]}
+  ]
+}
+```
+- 分区 job 在 suite 行聚合（`job_ids` 保留）；多机 matrix 可按 case 行或独立区域展示；`image_build` 线路 row 为 build/merge job，cells 无测试数。
+- 列由窗口与线路决定；`missing`、`not_scheduled`、`conditional` 必须区分；条件 job 不判 missing（`Q-B28`）。
+
+---
+
+## 4. Day-0 — `api/day0/status.json`
+
+### 4.1 顶层
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| 公共信封 | — | `source.commit` 可选 |
+| `available` | bool | 模型名单/配置是否已就绪；未就绪时 `false` + 页面空状态 |
+| `families` | array[string] | 家族列表（按配置） |
+| `statuses` | array[string] | 合法状态枚举 |
+| `models` | array[ModelRecord] | 见 §4.2 |
+| `summary` | object | 模型总数、by_status、CI/recipe/checkpoint 覆盖等 |
+| `signals` | array[Signal] | 见 §4.4 |
+| `sources` | object | `{models_config_version, recipe_commit, prs_source, ci_source}` |
+| `pending` | array[string] | 尚未确认/未接入的字段或模块（供页面提示） |
+
+### 4.2 `ModelRecord`
+
+```json
+{
+  "key": "deepseek-v4.1",
+  "family": "DeepSeek",
+  "name": "DeepSeek-V4.1",
+  "variants": "Flash",
+  "aliases": ["DeepSeek-V4.1-Flash"],
+  "status": "passing"|"failing"|"no_result"|"shared_only"|"not_scheduled"|"untested"|"in_progress"|"none"|"unknown"|"pending",
+  "status_detail": "1 model CI job passing (A3)",
+  "fields_status": {
+    "ci": "confirmed"|"partial"|"pending"|"missing",
+    "recipe": "…", "checkpoints": "…", "deployment": "…", "prs": "…"
+  },
+  "ci": {
+    "pass_rate": 100.0, "jobs_passed": 3, "jobs_total": 3,
+    "groups": ["nightly", "pr"],
+    "jobs": [{"workflow": "npu_nightly", "run_id": 0, "job_id": 0, "suite": "nightly-acc-test-2-npu-a3", "status": "passing", "hardware": "a3", "html_url": "…"}],
+    "coverage_matrix": {"A3": {"fp8": "covered", "w4a8": "unknown"}, "A5": {"fp8": "not_scheduled"}}
+  },
+  "checkpoints": [
+    {"source": "modelscope"|"huggingface"|"internal"|"unknown", "id": "…", "url": "…", "status": "confirmed"|"unverified"|"missing"|"pending"}
+  ],
+  "recipe": {
+    "files": ["docs/src/snippets/configs/…/deepseek-v4_1.jsx"],
+    "supported_hardware": ["h200", "…", "a3", "a5"],
+    "cells": [{"hw": "a3", "variant": "flash-1017", "verified": true}],
+    "required_cells": [{"hw": "a3", "variant": "flash-1017", "status": "covered"|"missing"|"pending"}],
+    "image": {
+      "a3": {"value": "…", "source": "recipe"|"ci_default"|"unknown", "status": "confirmed"|"missing"|"pending"},
+      "a5": {"…"},
+      "run_mode": "docker"|"python"|"unknown"   // 如 DeepSeek-V4.1 的 a3/a5 runModes 为 python
+    },
+    "cookbook_url": "…"
+  },
+  "deployment": {"kinds": ["release","nightly","preview"], "status": "…", "pending": true},
+  "prs": {"total": 0, "merged": 0, "items": [{"number": 0, "title": "…", "url": "…", "state": "open"|"closed", "merged_at": null}]},
+  "signals": [Signal]
+}
+```
+
+- `status` 映射与判定规则：沿用 AMD 的状态名但必须由配置/规则明确（Q-B27）；在确定前只用 `unknown`/`pending`，不要用 `none` 掩盖。建议默认定义见 Q-B27；统计窗口（建议 14 天）、纳入 workflow、`full-test` 是否计入均由 Q-B13/Q-B27 确认。
+- `required_cells` 的键维度与 `coverage_matrix` 轴需按 Q-B12 确认（可能是 `hw + variant + quant + nodes/strategy`，或 hw×quant 两维）；确认后更新本契约（v0.2）。
+- `required_cells`、`checkpoints`、`deployment`、`prs` 均为可选模块；未确认/未接入时 `pending`/`null`，页面显示「待确认/未接入」。
+- `image.source` 必须标注：`recipe`（来自 recipe `dockerImages`）、`ci_default`（workflow 默认镜像，仅作参考）、`unknown`；不得把 CI 默认镜像写成 recipe 镜像。
+
+### 4.3 `summary`
+
+```json
+{
+  "models": 9,
+  "by_status": {"passing": 0, "failing": 0, "no_result": 0, "shared_only": 0, "not_scheduled": 0, "untested": 0, "in_progress": 0, "none": 0, "unknown": 0, "pending": 0},
+  "with_ci": 0, "with_recipe": 0, "with_checkpoint": 0,
+  "required_cells": {"covered": 0, "missing": 0, "total": 0}
+}
+```
+
+### 4.4 `Signal`
+
+```json
+{"type": "coverage_gap"|"ci_failing"|"missing_recipe_cell"|"missing_image"|"checkpoint_pending"|"stale_data"|"other",
+ "severity": "info"|"warning"|"error",
+ "message": "…", "url": "…", "model": "deepseek-v4.1", "count": 1}
+```
+
+- Signals 为规则产出（信号文案不得声称 AI/根因结论）；规则未定则输出少量确定类型或为空并标记 `pending`。
+
+---
+
+## 5. NPU PRs
+
+### 5.1 文件
+
+- `api/npu-prs/merged-trend.json`：主数据（含历史窗口内的 NPU PR 列表 + 聚合）；
+- `api/npu-prs/open.json`：当前 open 快照；
+- `api/npu-prs/upstream.json`（可选）：无过滤的上游每日 merged 背景计数。
+
+### 5.2 `merged-trend.json`
+
+```json
+{
+  "schema_version": "0.1", "generated_at": "…", "timezone": "Asia/Shanghai",
+  "version": 1,
+  "days": 730, "base": "main", "start": "2024-12-24", "end": "2026-12-23",
+  "covered_from": "2024-12-24",
+  "config": {
+    "repos": ["sgl-project/sglang"],
+    "inclusion": {"labels": ["npu"], "title_regex": [], "authors": [], "mode": "label_or_title"},
+    "sections_version": "pending",
+    "window_definition": "merged_at date in timezone"
+  },
+  "sections": [{"id": "kernel", "label": "Kernels", "enabled": true}],
+  "npu_prs": [NpuPR],
+  "stats": {
+    "by_day": {"YYYY-MM-DD": 3},
+    "by_author": [{"login": "…", "count": 10}],
+    "by_section": [{"id": "uncategorized", "count": 100}],
+    "by_repo": {"sgl-project/sglang": 3383}
+  },
+  "npu_authors": ["login1", "login2"]
+}
+```
+
+```json
+NpuPR = {
+  "number": 60924, "repo": "sgl-project/sglang", "title": "…",
+  "author": "login", "url": "https://github.com/…/pull/60924",
+  "state": "merged"|"closed"|"open",
+  "draft": false,
+  "created_at": "…", "merged_at": "…"|null, "closed_at": "…"|null,
+  "labels": ["npu"],
+  "criteria": ["label:npu"|"title:[NPU]"|"author:…"],
+  "sections": ["kernel"]   // 规则就绪后；否则 []
+}
+```
+
+- `npu_prs` 只记录纳入范围的 PR；`merged_at != null` 才能进 merged 趋势；`stats.by_day` 以 `Q-E6` 时区取 `merged_at` 日期。
+- **覆盖范围与缺失日期**：`start`/`end` 为实际覆盖范围，`covered_from` 为首个完整覆盖日；`by_day` **只包含已覆盖日期**（已覆盖但无 PR 的日期为 0）；**未覆盖日期不填 0**（缺键/`null`）。增加 `coverage: {"complete": true, "gap_dates": []}` 或等价字段；窗口跨覆盖范围时，卡片/日均只对已覆盖日期计算并显示覆盖不足；前端不得把未覆盖显示为 0（Q-B20）。
+- 窗口 7d/30d/90d/1y/2y/YTD 由前端按 `merged_at`/日期过滤或由 `stats` 派生；**口径（窗口边界/时区/覆盖不足）在页面说明中统一**。
+- `criteria` 记录命中的纳入规则，用于审计；若业务认为不应展示，可只在 JSON 中保留。
+- 多仓库时 `by_repo`/每条 PR 的 `repo` 区分；窗口 `days` 是否多仓共用由 `Q-B16` 决定。
+- `upstream`（若提供）为 `{date: count}`（全仓库 merged PR 数，无过滤）；与 `by_day` 同口径；数据获取成本高，默认可能不提供。
+
+### 5.3 `open.json`
+
+```json
+{"schema_version": "0.1", "generated_at": "…", "timezone": "…",
+ "repos": [...], "open_prs": [NpuPR], "stats": {"by_author": [...], "by_section": [...], "total": 602}}
+```
+
+### 5.4 过滤/分节配置（示意）
+
+`config/npu_prs.yml`：
+
+```yaml
+version: 1
+repos:
+  - {repo: "sgl-project/sglang", label: "SGLang", enabled: true}
+# 其他仓库待 Q-B16 确认，默认只开主仓
+inclusion:
+  mode: "label_or_title_or_author"   # 待 Q-B17 确认
+  labels: ["npu"]
+  title_regex: ["\\[NPU\\]", "\\bAscend\\b"]
+  authors: []                        # 业务维护
+sections:
+  # 待 Q-B18；规则按顺序 first-match，未命中 -> uncategorized
+  - {id: "kernel", label: "Kernels", match: {labels: ["npu"], title_regex: ["\\[Kernel\\]"]}}
+  - {id: "models", label: "Models / Day-0", match: {title_regex: ["\\[Model\\]", "\\[Day-?0\\]"]}}
+history_days: 730
+bucket: "month"
+```
+
+---
+
+## 6. 状态枚举与映射
+
+### 6.1 GitHub job/run conclusion
+
+- `success` → pass；`failure` / `timed_out` / `startup_failure` → fail；`cancelled` → cancelled；`skipped` → skipped；`neutral` / `action_required` → unknown/other（不得当 pass）；`null` + status in_progress/queued → running。
+- run conclusion 同样规则；run 的 pass_rate 只统计已完成的、纳入范围的 runs；具体是否含 cancelled/timed_out 写在聚合规则与页面说明中（建议：cancelled 不计入分母，timed_out 计失败；`Q-B3` 可确认）。
+
+### 6.2 页面徽章
+
+| 徽章 | 触发（建议，细则 plan 定） |
+|---|---|
+| `running` | 今日有 queued/in_progress 的有效 run |
+| `good` | 最新有效 run 成功，或窗口通过率达标且无持续失败 |
+| `warn` | 最新成功但窗口内有失败 / 存在 miss / 部分日志缺失 |
+| `bad` | 最新有效 run 失败，或持续失败 |
+| `unknown` | 无数据 / 无法判定 |
+| `not_scheduled` | 按日程今天本就不应跑 |
+| `missed` | 按日程应跑但缺有效 run |
+
+- 所有徽章旁附「依据（时间/统计窗口）」，避免误读。
+
+### 6.3 缺失值展示
+
+| 数据状态 | JSON | 页面 |
+|---|---|---|
+| 未采集/未取到 | `null` + warning | `—`；tooltip 原因 |
+| 规则未配置 | `null` + 对应 `rules.<module>.status=pending` | 「规则待业务确认，暂不计算」；不显示 0 |
+| 未接入模块 | 字段缺省 + `pending` 列表 | 「本期未接入」 |
+| 采集降级 | `degraded=true` + warnings | 顶部黄色提示条 + 保留旧数据并标时间 |
+| 推断值 | 必须带 `rule_source: inferred`/标签 | 「推断版·待确认」显式标注（默认不参与正式口径） |
+
+---
+
+## 7. 变更与版本
+
+- `schema_version` 遵循：字段新增（向后兼容）升 minor；口径/字段语义/删除变更升 major，并同步页面与测试。
+- 任何契约变更先更新本文档 + 版本号 + 影响说明，再改代码；spec/plan 引用本文档版本。
+- 本文档 v0.1 的待定项见 `03-open-questions.md`；冻结时为 v1.0。
