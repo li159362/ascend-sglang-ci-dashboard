@@ -15,7 +15,7 @@ The NPU dashboard **fully mirrors the AMD SGLang CI dashboard** (https://rocm.gi
 
 - **Functionality, display, layout, sections, controls, interactions and visual style all benchmark the corresponding AMD page.** Do not invent a custom dashboard design or extra sections. When AMD has a counterpart, copy its structure and behavior as closely as possible.
 - **Only the data and pipelines are NPU.** Use the NPU data already collected/stored by this project; do not fabricate NPU values.
-- **NPU pipelines only.** The NPU dashboard shows NPU CI pipelines (`npu_nightly`, `npu_nightly_pr`, `npu_image`); NVIDIA pipelines are not lines of the NPU dashboard. An NVIDIA comparison may only appear as a separate comparison module where the corresponding AMD page has one and the user has confirmed it.
+- **NPU pipelines only.** The NPU dashboard shows NPU CI pipelines (`npu_nightly`, `npu_nightly_pr`, `npu_image`). NVIDIA pipelines and NVIDIA comparison lines are removed from the NPU dashboard (user confirmed 2026-12-24); do not add them back unless the user explicitly re-adds them.
 - `benchmark-dashboard` (https://rocm.github.io/sglang-ci/benchmark-dashboard/) is a reference example of AMD's layout/presentation. Match the corresponding AMD page for the page being built; do not mix one AMD page's content into another page.
 - Do not "improvise" a design when the user asks to align with AMD; inspect the live AMD page and copy its structure/style.
 
