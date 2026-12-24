@@ -289,3 +289,24 @@ $ python -m http.server 8000 --bind 127.0.0.1 --directory site
   `final-fix-npu-nightly-pr-14d.png`。
 - 残留/后置：完整 14 天全量日志回填（仍只缓存 30 个日志；本次 0 新下载）；真实 running/job fetch 失败未出现（测试覆盖）；矩阵无
   `pending` cell 状态；`source.commit` 固定空字符串；部署/定时/专用 token 未做。详见 `final-fix-report.md`。
+
+## 4. 多页框架 v1 验收记录（2026-12-24）
+
+> 范围：共享四页壳/路由 + Coverage/NPU PRs/Day-0 页面与采集器 + CLI + 业务确认记录。基于确认答案的 `docs/design/05-decisions.md` §7 与 `docs/design/02-data-contracts.md` §8。CI 采集/页面实现由三个并行 implementer 完成；主线做了测试、CLI 接入、真实数据复核与构建冒烟。
+
+### 4.1 提交与测试
+- 提交：`a89d3c1`（共享壳）、`abbd5df`（Coverage）、`c01e02c`/`94ae006`（NPU PRs）、`c533526`（Day-0）、`f5ee26e`（CLI）；以及业务确认与契约提交（`7ff9f18`、`2beea0c`、`6f929d6`、`d913adc`）。
+- `python -m pytest -q`：**945 passed, 4 skipped**（页面实现后；CLI 新测试 +6 后由主线复跑确认）；Node：`nightly-render` + `npu-prs-render` 共 **73 passed**。
+- 独立页面冒烟：Coverage 111/111、NPU PRs 123/123、Day-0 pending 77/77 + fixture 22/22；均 1440/500 无溢出、无控制台错误（证据 `coverage-smoke.txt`、`npu-prs-*-smoke*`、`day0-smoke.txt`）。
+
+### 4.2 真实数据
+- **Coverage**：sglang `85f2e2f5552ac1785e808153ae9009f10fe47f7c`；NPU 272 enabled files / 297 registered / 352 registrations / 21 disabled；NVIDIA 2,030 enabled；file-path comparable 1；headline enabled 0.05%；NPU-only 271；CUDA unmatched 2,029（audit，gap pending）；tiers core 554 / extra 280 / kernel 704 / unknown 492；90 天 91 点、30 天 31 点、Recently Added 1,369；全量 5,674 registrations 与上游 parser 在 10 个后端上一致；excluded/NPU tiers pending，degraded=false。
+- **NPU PRs**：1 年 `label:npu` merged 1,541（331 贡献者，365/365 天）、open 616（102 drafts + bots）、upstream 18,572 上海日（365 天）；415 Search 请求、0 retry、2227 s；merged/open 与 Search 计数一致；upstream 抽查一致；sections pending/Uncategorized；repo only `sgl-project/sglang`。
+- **Day-0**：recipe parser 240/240 文件，185 configs、14 recipes / 40 NPU cells（36 verified）、A3 image 11/14、A5 2/7、219 unverified checkpoint candidates、0 explicit checkpoints/HF URLs；API `available:false`、`models:[]`、pending 三项；无假 0。
+- **Nightly**：真实快照保持 3 NPU 线路（53 runs / 1,239 jobs、11 fetched/cached logs、1 failed log；详见 §3.1 与 HANDOFF）。
+
+### 4.3 已知限制 / 待业务
+- Coverage：按文件路径匹配导致 headline 0.05% 仅代表文件交集；NPU-Excluded（P-06）未扣、NPU tier（P-07）pending；`recently-added.json` 为 envelope（含 `changes`）；cold history ~268 s，首次批量拉 ~18k blob；历史快照以当前 parser/rules 回放并对照历史 `ci_register.py`。
+- NPU PRs：其他仓库（P-04）、PR sections（P-05）pending；1 年 upstream 约 37 min，`--no-upstream` 可缩短；2y 截断到 1y 并标注；真实 PR 标题/labels 中的 NVIDIA/AMD/ROCm 文本按 `label:npu` 规则保留。
+- Day-0：模型名单（P-01）、workflows（P-02）、checkpoint 清单/来源（P-03）pending；页面空态；recipe parser 仅 readiness 统计；动态字段不猜。
+- 规则 owner（P-08）待指定；AI/报告区不做；Summary/Benchmarks/Docker Images/Runner Health 未做；Copy/CSV、时区切换、部署/定时/专用 token 后置。

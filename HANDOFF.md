@@ -23,7 +23,7 @@
 > 新 session 请先读 `README.md`（安装/采集/构建/预览/测试命令 + UI 说明）、本文件 §3.1（当前状态、真机结果、限制与下一步）以及
 > `docs/design/04-review-log.md` 的 §3 验收记录（6 线路历史证据，已加注含 §3.9 更正）。`NEXT_SESSION_PROMPT.md` 是调研阶段的启动提示，仅作历史参考。
 
-当前阶段：**Nightly CI 已实现、验收、完成最终全分支评审修复，并按 AMD Nightly CI 1:1 克隆 UI（分支 `feat/nightly-ci`）；其他页面（Coverage / Day-0 / NPU PRs）仍待业务确认（导航中为 disabled / Coming soon）。**
+当前阶段：**四页框架 v1 已搭建（分支 `feat/nightly-ci`）：Nightly CI 完整实现并 1:1 克隆 AMD；Coverage、NPU PRs 已接真实数据并完成页面；Day-0 为 pending 页面 + cookbook recipe 解析器；剩余 8 项业务待确认（`待业务确认` sheet）以 pending/空态呈现。**
 
 ## 2. 项目范围
 
@@ -201,9 +201,30 @@ http://127.0.0.1:8899/sglang-ci/
 2. ~~按 `AGENTS.md` 的 UI/功能标准完成 Nightly CI 页面 AMD 克隆~~ **已完成（2026-12-24）**；剩余后置项：Copy as image、时区切换、
    趋势 hover 链接、AI 报告区（上游未采集）、run 搜索/状态筛选、非空 `base_path` 浏览器冒烟。
 3. 决定生产部署/定时刷新/专用 token 方案，并验证非空 `base_path` 托管。
-4. 其他页面（Coverage / Day-0 / NPU PRs）等业务规则确认后按同一采集/静态页模式推进（导航中已 disabled / Coming soon）。
+4. 等待 `待业务确认` sheet 的 P-01~P-08 业务答案：模型名单到位后 Day-0 出数据；其他仓库/PR sections 到位后补 NPU PRs；Excluded/NPU tier 到位后补 Coverage gap/tiers；之后按同一配置化入口快速补齐。
 5. 可选改进：矩阵 `pending` cell 状态、`source.commit` 如未来需要可按 run 汇总、exporter 清理旧 run 文件；矩阵 slot coverage 已暴露
    线路级 missed/pending。
+
+### 3.2 多页框架 v1（2026-12-24）
+
+**已完成**
+- 共享壳与路由（`a89d3c1`）：`/coverage/`、`/nightly-ci/`、`/day0/`、`/npu-prs/`；AMD 顺序导航（4 个 enabled 链接 + 4 个 disabled tab）；`home_page=nightly-ci`；Bootstrap/图标/AMD 样式本地化。
+- 业务确认（`7ff9f18`、`2beea0c`）：`补充确认事项` 21 项已回答并记录到 `docs/design/05-decisions.md` §7；`待业务确认` sheet 8 项（P-01~P-08）列明「当前先行处理 / 确认后落地」。
+- Coverage（`abbd5df`）：collector + 页面 + 30/90 天历史 + Recently Added。真实 sglang `85f2e2f…`：NPU 272 enabled（297 registered/352 regs/21 disabled），NVIDIA 2,030 enabled，文件路径可比 1 → headline 0.05%，NPU-only 271；CUDA tiers core 554 / extra 280 / kernel 704 / unknown 492；90 天 91 点、30 天 31 点，Recently Added 1,369 changes。`npu_excluded`/`npu_gap` 与 NPU tiers pending，headline 带「excluded 未扣」说明。
+- NPU PRs（`c01e02c`、`94ae006`）：1 年 `label:npu` merged 1,541（331 贡献者、365/365 天）、open 616、upstream 18,572（上海日，365 天）；full run 415 Search requests / 2227 s；upstream 日缓存 `data/cache/npu-prs`；页面按 AMD PR Tracker 布局（By Section 为 Uncategorized/pending；2y 截断到 1y 并标注）。
+- Day-0（`c533526`）：cookbook recipe 静态解析器（240/240 文件 → 185 configs、14 recipes/40 NPU cells、36 verified；A3 image 11/14、A5 2/7；219 unverified checkpoint candidates；动态字段不猜）+ AMD Day0 形状 pending 页面；API `available:false`、`models:[]`、`pending:[model_list, workflows, checkpoint_source]`，无假 0。
+- CLI（`f5ee26e`）：`collect coverage|npu-prs|day0` 已接入；保留 nightly；`--history-days`/`--no-upstream`；`pyproject` 用 `--import-mode=importlib` 解决同名测试文件。
+- 测试：`pytest -q` → **945 passed, 4 skipped**（页面实现提交时；CLI 新增 6 项后见最新）；Node 两套 → **73 passed**。页面冒烟：Coverage 111/111、NPU PRs 123/123、Day-0 pending 77/77 + fixture 22/22；截图与报告在 `.superpowers/sdd/2026-12-24-nightly-ci/`（`coverage-*.png`、`npu-prs-*.png`、`day0-*.png`、`*-report.md`）。
+
+**仍待业务（页面已按 pending/空态处理；见 `待业务确认` sheet）**
+- P-01 Day-0 模型名单；P-02 Day-0 对接 workflows；P-03 Day-0 checkpoint 固定清单/来源；P-04 NPU PRs 其他仓库；P-05 PR sections 规则；P-06 Coverage NPU-Excluded 清单/工具；P-07 Coverage NPU tier 映射；P-08 规则 owner（可后补）。
+
+**已知限制 / 下一步**
+- Coverage 按文件路径匹配导致 headline 0.05%（1/2,030）仅代表文件交集，不是整体 NPU 覆盖率；NPU-Excluded 未扣、NPU tiers pending；cold 历史回填约 268 s，首次会批量拉 ~18k blob；`recently-added.json` 为带 `changes` 的 envelope。
+- NPU PRs 仅主仓 `label:npu`；其他仓库/PR sections 待 P-04/P-05；完整 1 年 upstream 采集约 37 min（Search 限速），`--no-upstream` 可快速出 merged/open；真实 PR 标题/labels 中原有的 NVIDIA/AMD/ROCm 文本按 label 规则原样保留。
+- Day-0 等 P-01/P-02/P-03；当前无法算模型状态/CI/checkpoint；recipe parser 仅 readiness 统计。
+- Nightly 仍为 3 NPU 线路、bounded 14 天日志快照（11 parsed、1 fetch failed）；完整 14 天全量日志回填、部署/定时/专用 token 后置。
+- 未做：AI/报告区、Summary/Benchmarks/Docker Images/Runner Health、Copy/CSV、时区切换、run 搜索/状态筛选等（见 README）。
 
 ## 4. 已确认的表结构和判断口径
 

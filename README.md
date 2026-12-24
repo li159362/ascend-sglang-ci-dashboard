@@ -7,13 +7,17 @@ jobs, and job logs, writes schema-checked JSON snapshots, and renders English st
 modules + local Chart.js) that answer: are the overnight NPU lines healthy, what failed, what did not
 run, and what do the job logs say?
 
-The Nightly CI page is implemented and **mirrors the AMD SGLang CI Nightly CI page** 1:1 (layout, cards,
-tables, controls, visual style; NPU data and the three NPU pipelines only). Bootstrap 5.3.0, Bootstrap
-Icons 1.11.0, AMD's `style.css` and Chart.js 4.6.3 are vendored locally; nothing is fetched from a CDN.
-**Coverage, Day-0 and NPU PRs are placeholder pages** with pending/empty states until their collectors
-and page implementations land; they render no fake data. Summary, Benchmarks, Docker Images and Runner
-Health are not in this release (their navbar tabs are disabled "Coming soon"). The upstream
-`Ascend/sglang` fork is out of scope.
+The Nightly CI page **mirrors the AMD SGLang CI Nightly CI page** 1:1 (layout, cards, tables, controls,
+visual style; NPU data and the three NPU pipelines only). **Coverage** and **NPU PRs** are implemented with
+real 2026-12-24 data (`Coverage` from the cached sglang clone; `NPU PRs` from GitHub Search). **Day-0** is a
+pending-aware page plus a static cookbook-recipe parser; it shows empty/pending states until the business
+confirms the model list, workflow list and checkpoint source. Coverage's NPU-Excluded rules and NPU tier
+mapping, and NPU PRs' section rules/other repos, are likewise pending and rendered as pending/empty — no
+fake data. Bootstrap 5.3.0, Bootstrap Icons 1.11.0, AMD's `style.css` and Chart.js 4.6.3 are vendored
+locally; nothing is fetched from a CDN. Summary, Benchmarks, Docker Images and Runner Health are not in
+this release (their navbar tabs are disabled "Coming soon"). The upstream `Ascend/sglang` fork is out of
+scope. The 8 remaining business questions are tracked in the `待业务确认` sheet of
+`昇腾SGLang-CI看板-需业务确认事项.xlsx`.
 
 ## Scope
 
@@ -95,6 +99,39 @@ vendor's pipelines are configured, collected, or rendered.
   tooltips and warning copy.
 - Job logs are cached locally under `data/` (files chmod `0644`); cache hits are reused on every run.
 
+### Other implemented pages (framework v1, 2026-12-24)
+
+- **Coverage** (`/coverage/`): AMD-Coverage-shaped page with Overview cards, Backend Summary (table +
+  chart), Coverage Trends 30/90 days, Coverage detail by day, Test Tiers (CUDA vs NPU), Tests by Folder,
+  Disabled Tests, NPU-Excluded, NVIDIA Tests Not Run on NPU, Recently Added Tests and methodology.
+  Confirmed rules: file-path matching (NQ-14 A), headline **enabled only** (NQ-15), `multimodal_gen`
+  included and separate, `full-*` included as manual, empty-suite multi-node separate/unknown and not in
+  headline/gap, no workflow-matrix parsing (NQ-16), history backfill 30/90 days and Recently Added (NQ-17 D).
+  Real data: sglang `85f2e2f…`; NPU **272 enabled files** (297 registered/352 registrations, 21 disabled),
+  NVIDIA **2,030 enabled files**, comparable **1** → **0.05%**; NPU-only 271; CUDA unmatched 2,029 shown as
+  audit (gap is pending); tiers CUDA core 554 / extra 280 / kernel 704 / unknown 492. `site/api/coverage/`:
+  `overview.json`, `trends-days-30.json`, `trends-days-90.json`, `recently-added.json`.
+  **Pending**: NPU-Excluded rules (P-06) → `npu_excluded=null`, `npu_gap=null`; NPU tier mapping (P-07) →
+  `tiers.npu_status="pending"`; the headline is shown with a caveat that excluded rules are not deducted.
+- **NPU PRs** (`/npu-prs/`): AMD-PR-Tracker-shaped page (summary cards, By Section pending/Uncategorized,
+  Merged per Day with upstream grey + NPU red, PRs by Author, merged/open lists with search/pagination,
+  7d/30d/90d/1y/2y/YTD; 2y is clamped to available 1y coverage and labelled). Confirmed rules: main repo
+  `sgl-project/sglang` only, `label:npu`, 1 year, `merged_at` in Asia/Shanghai, open snapshot includes
+  draft/bot, closed-unmerged excluded, `run-ci-npu-extra` not included, Upstream = all upstream merged
+  background line (NQ-11 A). Real data: **1,541 merged** PRs (331 contributors, 365/365 days),
+  **616 open**, **18,572 upstream** merged PRs across 365 days; full run 415 Search requests, 2227 s.
+  `site/api/npu-prs/`: `merged-trend.json`, `open.json`, `upstream.json`. **Pending**: other repos (P-04) and
+  PR sections (P-05, multi-select confirmed, rules still need business) → every PR is `Uncategorized`.
+- **Day-0** (`/day0/`): AMD-Day-0-shaped page. **Pending business**: model list (P-01), workflow list (P-02),
+  checkpoint list/source (P-03); API has `available:false`, `models:[]`, `pending:[model_list, workflows,
+  checkpoint_source]`; all summary cards show `—`/Pending, never 0. Static cookbook-recipe parser is
+  implemented (240 recipe files → 185 recipe configs, 14 recipes / 40 NPU cells, 36 verified; A3 image
+  11/14, A5 2/7; 219 unverified checkpoint candidates, 0 explicit checkpoints/HF URLs); it is shown as
+  parser readiness only, never as a model list. Required cells come from recipe cells (NQ-05/06); CI is
+  pending until workflows (P-02) arrive; no NPU Model Inventory gate; checkpoint links only; missing image
+  is non-blocking (`recipe 未声明`); `site/api/day0/status.json`.
+  Rule/owner pending (P-08): config files carry version/source placeholders.
+
 ### Out of scope
 
 - **No AI or failure analysis**: no AI Analysis/Fix/Review, CI Monitor Daily Report, failure clustering,
@@ -105,9 +142,12 @@ vendor's pipelines are configured, collected, or rendered.
   to job status, links, failed files, exit codes and parse warnings.
 - Other pages (Benchmarks, Runner Health, Docker Images, PR Test page) and excluded workflows
   (`full-test-npu`, `pr-test-npu`, `coverage-collection-npu`, `release-docker-npu`,
-  `ci-failure-monitor-*`). Their navbar tabs are disabled "Coming soon". Coverage, Day-0 and NPU PRs
-  have routes and placeholder pages in this release, but their collectors/pages are implemented
-  separately (no data is collected or shown yet).
+  `ci-failure-monitor-*`). Their navbar tabs are disabled "Coming soon". Coverage, Day-0 and NPU PRs are
+  implemented as described above; their remaining pending business items are listed in the `待业务确认`
+  sheet and shown as pending/empty states (never guessed).
+- Non-goals for the new pages: AMD PR sections rules (pending P-05), other NPU PR repos (pending P-04),
+  NPU-Excluded rules (pending P-06), NPU tier mapping (pending P-07), Day-0 model/workflow/checkpoint
+  inputs (pending P-01..P-03), Model Inventory gate, AI analysis.
 - 30-day window, Copy/CSV/export, Copy as image, timezone switching (the page is fixed to
   Asia/Shanghai), live GitHub Status dot, run-number/date search and status filter, trend tooltip links,
   PR/issue creation, re-running workflows, or modifying upstream workflows.
@@ -179,6 +219,34 @@ Useful options:
 | `--now ISO` | Override collection time (default: current UTC), useful for reproducible runs. |
 | `--config PATH` | Nightly CI config YAML (default: `config/nightly_ci.yml`). |
 
+### Other page collectors
+
+```bash
+# Coverage: reads the cached sglang clone at data/cache/sglang (parse + 30/90-day history)
+python -m collector.cli collect coverage --site site --data data [--history-days 90]
+
+# NPU PRs: 1-year label:npu merged + current open + all-upstream daily background (Search API)
+python -m collector.cli collect npu-prs --site site --data data [--history-days 365] [--no-upstream]
+
+# Day-0: static cookbook-recipe parser; pending model list gives an empty/pending status
+python -m collector.cli collect day0 --site site --data data
+```
+
+- **Coverage** needs a sglang clone: `git clone --filter=blob:none --sparse --shallow-since=... <sglang>
+  data/cache/sglang` + `git sparse-checkout set test/registered python/sglang/test/ci scripts/ci
+  python/sglang/multimodal_gen/test docs/src/snippets/configs .github/workflows`. A fresh partial clone
+  batch-fetches historical blobs on first history run (~268 s cold / ~68 s warm in acceptance; current
+  clone has 4,980 commits since 2026-09-01). The collector reuses the clone and never invents missing
+  history; a failed blob fetch degrades honestly. `--history-days` overrides the history window.
+- **NPU PRs** uses `GITHUB_TOKEN`/`GH_TOKEN`/`gh auth token`; Search is rate-limited (authenticated
+  30/min). The 1-year full run (merged + open + 365 daily upstream counts) took ~37 min and 415 Search
+  requests; upstream daily counts are cached under `data/cache/npu-prs` (12 h TTL). `--no-upstream` skips
+  the upstream background for a faster merged/open-only run; missing day buckets become warnings/gaps,
+  never zero-filled.
+- **Day-0** needs no token; it parses `data/cache/sglang/docs/src/snippets/configs/**/*.jsx` statically
+  (no recipe code executed) and writes the pending status. When the model list is confirmed, it will read
+  `config/day0_models.yml` and map jobs via job→suite→model; CI/workflow pending until P-02.
+
 ### Bounded real-data smoke (recommended first run)
 
 A full 14-day log backfill is expensive: one job log was 0.3–10.8 MB in real samples (105 MB for 30 logs),
@@ -205,6 +273,12 @@ backfill.
 - `data/cache/nightly-ci/logs/<job_id>.log` — raw job logs (cache only; never committed; chmod `0644`).
 - Published JSON files are written atomically and chmodded to `0644` before the replace, so a static server
   running as another user can read them.
+- `site/api/coverage/overview.json`, `trends-days-30.json`, `trends-days-90.json`,
+  `recently-added.json` — Coverage counts/rules/tiers/tests/disabled/history (pending excluded/NPU tiers).
+- `site/api/npu-prs/merged-trend.json`, `open.json`, `upstream.json` — 1-year NPU merged PRs + 1-year
+  upstream daily counts + current open snapshot (sections pending/Uncategorized).
+- `site/api/day0/status.json` — `available:false`, `models:[]`, pending inputs and recipe-parser readiness
+  (no model list invented).
 
 Notes from real runs:
 
@@ -232,8 +306,8 @@ python scripts/build_site.py
 python -m http.server 8000 --directory site
 ```
 
-Open <http://127.0.0.1:8000/nightly-ci/> (`/` redirects there). Routes: `/nightly-ci/`, `/coverage/`,
-`/day0/`, `/npu-prs/` (Coverage, Day-0 and NPU PRs are placeholders in this release). The build
+Open <http://127.0.0.1:8000/nightly-ci/> (`/` redirects there). Routes: `/coverage/`, `/nightly-ci/`,
+`/day0/`, `/npu-prs/` (all four implemented in the framework release; Day-0 is pending business inputs). The build
 renders `web/templates/` and mirrors `web/static/` into `site/`; generated data under `site/api/` is
 preserved, `site/static/` is replaced as a whole. `config/app.yml` holds the site title, default
 window (`7`), `home_page`, optional `base_path` prefix, and the ordered `pages` list: each page has an
@@ -255,9 +329,9 @@ is used; everything under `web/static/` is local:
   details, warning alert, KPI phone wrapping).
 - `js/app.js` (shell helpers: appUrl, absolute Last Updated, dynamic GitHub links), `js/nightly.js`
   (controller) and `js/nightly-render.js` (pure, Node-tested render helpers).
-- `css/{coverage,day0,npu-prs}.css` and `js/{coverage,day0,npu-prs}.js` — placeholder page assets for
-  Coverage, Day-0 and NPU PRs (pending/empty states only; no data is fetched until the page
-  implementations land).
+- `css/{coverage,day0,npu-prs}.css` and `js/{coverage,day0,npu-prs}.js` (+ `npu-prs-render.js`) — the
+  three page implementations (Coverage charts/tables/history, NPU PRs charts/lists, Day-0 pending state
+  + recipe readiness).
 
 ## Tests
 
@@ -266,29 +340,34 @@ python -m pytest -q
 node --test tests/js/nightly-render.test.mjs   # dev-only; optional
 ```
 
-- `pytest` covers unit tests (time utilities, GitHub client, config, source, normalization, log parsing,
-  log selection/cache, schedule slots, aggregation, matrix, export, CLI, build, multi-page shell),
-  contract tests, and an e2e HTTP smoke that builds the site with fixture JSON, serves it on loopback,
-  and checks the Nightly page/API/assets plus the four routes, nav active/disabled states and
-  placeholder pages. It does **not** touch the network.
-- The JS suite exercises the pure render module (`web/static/js/nightly-render.js`) with a contract-shaped
-  fixture; it needs Node 20+. The root `package.json` is dev-only (`"type": "module"`, no dependencies,
-  `npm run test:js`) and exists so ESM imports resolve on UNC/Windows workspaces. The site has no Node
-  runtime dependency.
+- `pytest` covers unit tests for all four collectors (time/GitHub/config/source/parser/normalize/log
+  parsing/cache/schedule/aggregate/matrix/export), Coverage rules/history, Day-0 recipe parsing/status,
+  NPU PRs search/filters/aggregate/upstream, CLI, build, multi-page shell; contract tests; and e2e HTTP
+  smokes that build/serve loopback pages with fixture or real snapshot files. It does **not** touch the
+  network in committed tests. `pyproject.toml` sets `--import-mode=importlib` because `coverage/`,
+  `day0/` and `nightly_ci/` each have a `test_*.py` with shared basenames.
+- The JS suites exercise the pure render modules (`web/static/js/nightly-render.js` and
+  `web/static/js/npu-prs-render.js`) with contract-shaped fixtures; Node 20+ is dev-only. The root
+  `package.json` is dev-only (`"type": "module"`, no dependencies, `npm run test:js`) and exists so ESM
+  imports resolve on UNC/Windows workspaces. The site has no Node runtime dependency.
+- Run both JS suites:
+  `node --test tests/js/nightly-render.test.mjs tests/js/npu-prs-render.test.mjs`.
 
-As of 2026-12-24 (after the multi-page shell): `706 passed, 2 skipped` (pytest; the two skips are
-POSIX-only file-mode checks on Windows) and `42 passed` (Node). Counts grow with new tests. The browser
-smoke is local-only evidence (see Acceptance evidence).
+As of 2026-12-24 (framework v1 + real data): `945 passed, 4 skipped` (pytest; 2 JS suites: 73 passed
+total). Counts grow with new tests. Browser smoke evidence is local-only (see Acceptance evidence).
 
 ## Repository layout
 
 ```text
-collector/            Python collector (CLI, GitHub client, Nightly CI pipeline)
+collector/            Python collector (CLI, GitHub client, four page pipelines)
   common/             token resolution + retrying GitHub client, UTC/Asia-Shanghai time helpers
   nightly_ci/         source → normalize → logparse → logs → schedule → aggregate → matrix → export → service
-config/               nightly_ci.yml (lines, slots, grace, windows, backfill) and app.yml (site shell)
-web/                  Jinja2 templates, CSS (AMD style.css + shell + Nightly CI), vanilla JS modules,
-                      vendored Bootstrap 5.3.0, Bootstrap Icons 1.11.0 and Chart.js 4.6.3
+  coverage/           sglang clone → upstream registration parse → rules/tiers/headline → 30/90d history → export
+  npu_prs/            GitHub Search buckets → filters → aggregate/upstream → export
+  day0/               static recipe parser → required cells/readiness rules → pending status → export
+config/               app.yml (shell/pages) + nightly_ci.yml, coverage*.yml, npu_prs.yml, day0_models.yml
+web/                  Jinja2 templates for all four pages, CSS (AMD style + shell + page CSS), vanilla JS
+                      modules, vendored Bootstrap 5.3.0, Bootstrap Icons 1.11.0 and Chart.js 4.6.3
 scripts/build_site.py Static site builder
 tests/                unit, contract, JS, e2e, fixtures (no real network)
 docs/                 specs, design decisions/contracts, plans, review log (acceptance evidence)
@@ -387,6 +466,30 @@ site/                 generated static site + API JSON (gitignored)
   hide trend, matrix filters, warnings, 14d missed slots, 500px, loading/error/empty/404, no console
   errors, no NVIDIA/NV in the DOM). The build is also covered by pytest + Node render tests + loopback
   e2e.
+- **Coverage pending/limits**: NPU-Excluded rules (P-06) and NPU tier mapping (P-07) are pending; excluded/gap are
+  `null` and NPU tiers are pending while the CUDA tier rules are configured by naming. Because matching is
+  by file path (NQ-14 A), only 1 NPU file overlaps NVIDIA, so the enabled headline is **0.05%** (1 / 2,030);
+  this is not an overall NPU coverage measurement; raw counts and NPU-only 271 are shown alongside. The
+  90-day history applies the current parser/rules to reconstructed past trees (validated against
+  historical `ci_register.py`), and cold history runs batch-fetch ~18k blobs. `recently-added.json` is an
+  envelope object with `changes` (not a bare array); the page consumes it.
+- **NPU PRs pending/limits**: only the main repo and `label:npu` are active; other repos (P-04) and
+  sections (P-05) are pending. Sections show Uncategorized until rules arrive; a PR may belong to
+  multiple sections once configured. Real PR titles/labels mention NVIDIA/AMD/ROCm and are kept verbatim
+  (label-only inclusion). The 1-year upstream background needs 365 daily Search calls (~37 min full run,
+  cached 12 h); `--no-upstream` runs faster with an explicit gap. 2y is clamped to the available 1y and
+  labelled.
+- **Day-0 pending**: model list (P-01), workflow list (P-02) and checkpoint list/source (P-03) are pending;
+  the page is an intentional pending/empty state (no models, summary `—`). Recipe parser stats are
+  readiness-only; 66 dynamic `supportedHardware` configs, 4 dynamic `cells`, 6 A3/A5 recipes without static
+  cells and 47 function `runModes` are not guessed. No Model Inventory gate; checkpoint links only;
+  missing image is non-blocking.
+- **Pending business items**: `待业务确认` sheet P-01..P-08 (plus rule owner P-08) are the only remaining
+  business inputs; the framework renders pending/empty states for them, and the corresponding config
+  fields are placeholders ready to fill.
+- **Nightly framework note**: current Nightly snapshot is from the 3-NPU-line data (53 runs / 1,239 jobs,
+  11 fetched-or-cached logs, one failed log; see earlier bullets). Nightly's existing limitations above
+  still apply.
 - Logs are fetched on demand from GitHub, which retains Actions logs for a limited period; very old runs
   cannot be backfilled.
 
@@ -410,12 +513,22 @@ site/                 generated static site + API JSON (gitignored)
   `final-fix-report.md`, `final-fix-collect-stdout.json`, `final-fix-real-analysis.txt`,
   `final-fix-smoke.txt`, `final-fix-npu-nightly-pr-14d.png`.
 
+- Multi-page framework (2026-12-24): `docs/plans/2026-12-24-multi-page-framework.md`,
+  `.superpowers/sdd/2026-12-24-nightly-ci/{coverage,npu-prs,day0}-report.md`, page screenshots
+  `coverage-*.png`, `npu-prs-*.png`, `day0-*.png` and smoke logs (local, gitignored). Real data in
+  `site/api/coverage/` (sglang `85f2e2f…`), `site/api/npu-prs/` (1,541 merged / 616 open / 18,572
+  upstream) and `site/api/day0/status.json` (pending; 240 recipes parsed).
+- Business confirmations: `昇腾SGLang-CI看板-需业务确认事项.xlsx` — `补充确认事项` (21 answered) and
+  `待业务确认` (8 pending), plus `docs/design/05-decisions.md` §7.
+
 ## Documentation map
 
 - Spec: `docs/specs/002-nightly-ci/spec.md` (frozen v1.0)
 - Decisions: `docs/design/05-decisions.md`
 - Data contract: `docs/design/02-data-contracts.md`
 - Architecture: `docs/design/01-architecture.md`
-- Implementation plan: `docs/plans/2026-12-24-nightly-ci.md`
+- Implementation plan: `docs/plans/2026-12-24-nightly-ci.md`, `docs/plans/2026-12-24-multi-page-framework.md`
 - Review log / acceptance evidence: `docs/design/04-review-log.md`
+- Other specs: `docs/specs/001-coverage/spec.md`, `003-day0/spec.md`, `004-npu-prs/spec.md`
+- Business confirmations: `昇腾SGLang-CI看板-需业务确认事项.xlsx`
 - Handoff: `HANDOFF.md`
