@@ -8,6 +8,9 @@
 > **2026-12-24 更新**：Nightly CI 与工程基础决策已由用户逐项确认，见 [05-decisions.md](05-decisions.md)。下方 Q-B1/B2/B3/B24/B25/B28、Q-S3、Q-E1/E2/E4/E5/E6/E10/E13、Q-S5 等已确认；其余（尤其 Coverage Q-B8、Day-0、NPU PRs）仍未决，继续以本表为入口。已确认项保留作背景/选项记录，不再需要回答。
 > **2026-12-24 后续修订**：用户新标准（根 `AGENTS.md`）要求 NPU 看板只展示 NPU 线路；NVIDIA 对照线已从 NPU 看板移除。Q-S3 与 Q-B1 中关于 NVIDIA 对照线的建议不再有效，保留作修订前背景。
 
+> **2026-12-24 补充确认**：`补充确认事项` sheet 的 NQ-01~NQ-21 已由用户回答，结论见 [05-decisions.md §7](05-decisions.md#7-2026-12-24-补充确认补充确认事项-nq-01nq-21)。要点：required cells 直接用 cookbook recipe；Coverage 匹配键选文件路径、headline 只展示 enabled、特殊项按建议、Trends/Recently Added 回填 30/90 天并做；NPU PRs 用 label `npu`、回填 1 年、Upstream 用背景线；Day-0 先做空态/骨架、不做 Model Inventory；AI/报告区暂不做。仍待业务：Day-0 模型名单/流水线清单/checkpoint 清单、NPU PRs 仓库范围、PR sections、NPU-Excluded、NPU tier 映射。
+
+
 ## 0. 快速答复模板
 
 ```text

@@ -68,3 +68,40 @@
 - 按 AMD 结构移除：旧 line-health cards、旧 warning strip、底部 `How to read this page` 说明区；口径改写入 README、矩阵图例、tooltip 与 warning 文案。AI 报告区（Cause & Fix PRs / CI Monitor Daily Report / CI Failures by PR Author）因上游报告未采集而整体缺省，不伪造。
 - 时区切换、Copy as image、Copy/CSV、run 搜索/状态筛选、30d、live GitHub 状态点仍后置；固定展示 Asia/Shanghai。
 - 验证：pytest `673 passed, 2 skipped`；Node JS 渲染测试 `42 passed`；真实 3 线路快照 headless Chrome 冒烟 `80/80` 通过，截图 `ui-clone-amd-*.png`、报告 `ui-clone-amd-report.md`（`.superpowers/sdd/2026-12-24-nightly-ci/`，gitignored）。
+
+
+## 7. 2026-12-24 补充确认（补充确认事项 NQ-01~NQ-21）
+
+> 来源：用户在 `昇腾SGLang-CI看板-需业务确认事项.xlsx` 的「补充确认事项」sheet 填写，并回复了 NQ-05/06 的 required cells 解释、NQ-14 的 A 选择及剩余澄清。编号对应关系：1=NQ-05/06，2=NQ-08/09，3=NQ-14，4=NQ-16，5=NQ-10，6=NQ-12，7=NQ-15。
+
+| 编号 | 确认结论 |
+|---|---|
+| NQ-01 | AI/报告区（Cause & Fix PRs、CI Monitor Daily Report、CI Failures by PR Author）**暂时不加**；相关页签先不展示，后续等用户方案。 |
+| NQ-02 | `npu_image`（release-docker-npu-nightly 构建线）**保留**为 Nightly 第 3 条 NPU 线路。 |
+| NQ-03 | Day-0 先把页面做出来；暂时取不到的数据显示为空/待确认，后续业务确认后再补。 |
+| NQ-04 | Day-0 状态按建议 v1：14 天窗口；nightly + nightly-pr + pr-test 计入；full 手动单独标注或不计；`shared_only` 指只有共享/通用测试覆盖。 |
+| NQ-05/06 | **required cells 直接来自 cookbook recipe 配置**（不再单独向业务要清单）；CI 映射用 job → suite → 模型（recipe cell 的 hw/variant/quant/strategy 作为 cell 维度）；映射不到的显示 `unknown`。 |
+| NQ-07 | recipe 缺 A3/A5 镜像**不阻断**就绪判定；显示“recipe 未声明”。 |
+| NQ-08/09 | 不做 NPU Model Inventory 卡点；Day-0 只展示 checkpoint 链接（Hugging Face）；不验证下载/可用性；runner 权重缓存不展示；CANN/镜像版本无来源显示 `—`/未接入。 |
+| NQ-10 | NPU PR 纳入规则：先用 `label:npu`；open 列表含 draft/bot（带 label npu）；merged 只算已合并；closed 未合并不算 merged；`run-ci-npu-extra` 暂不纳入。 |
+| NQ-11 | Upstream PRs 选 A：作为 Merged per Day 的“全部 upstream merge 背景线”，NPU PR 高亮；不另做重复模块。 |
+| NQ-12 | NPU PR 历史回填 1 年；merged 按 `merged_at`；open 为当前快照；YTD 按 Asia/Shanghai 1 月 1 日。 |
+| NQ-13 | 一个 PR 可属于多个 section；分类规则仍需业务确认，页面先按未分类/pending 展示。 |
+| NQ-14 | Coverage 匹配键选 **A（文件路径）**。已知 NPU 303 个注册文件中仅 1 个与 CUDA 同名；页面需同时展示原始 counts/NPU 独有测试并明确标注低可比性，避免误读。 |
+| NQ-15 | Coverage headline 主口径 **enabled**；页面只展示 enabled（不展示 registered）；公式按 `NPU 可比 enabled / NVIDIA 可比 enabled`；单位随匹配键。 |
+| NQ-16 | Coverage 特殊项：`multimodal_gen` 计入并单列；`full-*` 计入但标 manual；空 suite 多机测试单列 `unknown`，暂不进 headline/gap；v1 不解析 workflow matrix 的实际执行映射。 |
+| NQ-17 | Coverage Trends (Last 30 Days)/detail by day 与 Recently Added Tests **本期做**；回填 30/90 天历史并展示。 |
+| NQ-18 | NPU-Excluded 规则/清单仍需业务确认；规则未定前页面对应模块显示 pending/空状态，不猜。 |
+| NQ-19 | Tier：CUDA/NVIDIA 侧沿用 `base-*`/`stage-*` → core、`extra-*` → extra、JIT/`sgl-kernel` → kernel；NPU 映射表待业务提供，未定前显示 pending。 |
+| NQ-20 | 规则长期维护按建议：由 CI/业务 owner 提 PR 修改 `config/*.yml`，记录 version/source，至少一位 owner（具体 owner 待指定）。 |
+| NQ-21 | 目标用户是业务；当前目标是把 NPU 看板做成对标 AMD 的看板。 |
+
+### 7.1 仍待业务确认（不阻塞先做页面/空态）
+
+1. **Day-0 模型名单**（要展示哪些模型/家族/别名）。
+2. **Day-0 对接流水线清单**（具体哪几条 workflow；`full-test-npu` 手动是否计入）。
+3. **Day-0 checkpoint 清单/来源**（按 NQ-09 可先展示 HF 链接；若有固定清单请业务给）。
+4. **NPU PRs 跟踪仓库**（主仓之外是否含 `sgl-kernel-npu` 等）。
+5. **PR sections 分类规则**（NQ-13；先未分类/pending）。
+6. **NPU-Excluded 清单**（NQ-18；先 pending）。
+7. **NPU tier 映射表**（NQ-19；先 pending）。
