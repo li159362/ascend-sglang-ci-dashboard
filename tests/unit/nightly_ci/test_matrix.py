@@ -757,7 +757,8 @@ def test_running_state_when_any_job_is_not_completed() -> None:
         build([DAILY_LINE], {"npu_nightly": [run]}, jobs), "nightly-test-1-npu-a3"
     )
 
-    assert cell_for(row, DEC23) == expected_cell(DEC23, "missing")
+    # The row is first observed on Dec 24, so Dec 23 is not retroactively missing.
+    assert cell_for(row, DEC23) == expected_cell(DEC23, "not_scheduled")
     assert cell_for(row, DEC24) == expected_cell(
         DEC24, "running", run_ids=[102], job_ids=[1003, 1004]
     )
@@ -1069,6 +1070,98 @@ def test_row_missing_when_absent_from_valid_run() -> None:
     )
 
 
+def test_row_first_observed_late_is_not_retroactively_missing() -> None:
+    run23 = make_run(101, created_at=RUN_CREATED[DEC23])
+    run24 = make_run(102, created_at=RUN_CREATED[DEC24])
+    jobs = {
+        101: [
+            make_job(
+                1001,
+                run_id=101,
+                suite="nightly-test-1-npu-a3",
+                tests_passed=10,
+                tests_total=10,
+            )
+        ],
+        102: [
+            make_job(
+                1002,
+                run_id=102,
+                suite="nightly-test-1-npu-a3",
+                tests_passed=10,
+                tests_total=10,
+            ),
+            make_job(
+                1003,
+                run_id=102,
+                suite="nightly-test-2-npu-a3",
+                tests_passed=5,
+                tests_total=5,
+            ),
+        ],
+    }
+
+    matrix = build([DAILY_LINE], {"npu_nightly": [run23, run24]}, jobs)
+
+    late = row_for(matrix, "nightly-test-2-npu-a3")
+    # First observed on Dec 24: never retroactively missing on Dec 23.
+    assert cell_for(late, DEC23) == expected_cell(DEC23, "not_scheduled")
+    assert cell_for(late, DEC24) == expected_cell(
+        DEC24, "pass", run_ids=[102], job_ids=[1003], tests_passed=5, tests_total=5
+    )
+    # After it exists, a missed expected date is still missing.
+    assert cell_for(late, DEC25) == expected_cell(DEC25, "missing")
+
+    existing = row_for(matrix, "nightly-test-1-npu-a3")
+    assert cell_for(existing, DEC23)["state"] == "pass"
+    assert cell_for(existing, DEC24)["state"] == "pass"
+    assert cell_for(existing, DEC25) == expected_cell(DEC25, "missing")
+
+
+def test_first_seen_counts_jobs_observed_before_the_window() -> None:
+    pre_window = make_run(100, created_at=parse_utc("2026-12-21T16:00:00Z"))
+    run23 = make_run(101, created_at=RUN_CREATED[DEC23])
+    run24 = make_run(102, created_at=RUN_CREATED[DEC24])
+    jobs = {
+        100: [
+            make_job(
+                1000,
+                run_id=100,
+                suite="nightly-test-2-npu-a3",
+                tests_passed=5,
+                tests_total=5,
+            )
+        ],
+        101: [make_job(1001, run_id=101, suite="nightly-test-1-npu-a3")],
+        102: [
+            make_job(1002, run_id=102, suite="nightly-test-1-npu-a3"),
+            make_job(
+                1003,
+                run_id=102,
+                suite="nightly-test-2-npu-a3",
+                tests_passed=5,
+                tests_total=5,
+            ),
+        ],
+    }
+
+    matrix = build(
+        [DAILY_LINE],
+        {"npu_nightly": [pre_window, run23, run24]},
+        jobs,
+        dates=[DEC23, DEC24],
+    )
+
+    # The row already existed before the window, so its Dec 23 absence is missing.
+    row_b = row_for(matrix, "nightly-test-2-npu-a3")
+    assert cell_for(row_b, DEC23) == expected_cell(
+        DEC23, "missing", run_ids=[101]
+    )
+    assert cell_for(row_b, DEC24) == expected_cell(
+        DEC24, "pass", run_ids=[102], job_ids=[1003], tests_passed=5, tests_total=5
+    )
+
+
 def test_invalid_runs_observe_rows_but_do_not_contribute_cells() -> None:
     valid = make_run(101, created_at=RUN_CREATED[DEC23])
     invalid = make_run(
@@ -1165,7 +1258,8 @@ def test_conditional_rows_absent_from_run_date_are_conditional_not_missing() -> 
     assert cell_for(odd, DEC23) == expected_cell(
         DEC23, "pass", run_ids=[101], job_ids=[1002]
     )
-    assert cell_for(even, DEC23) == expected_cell(DEC23, "conditional", run_ids=[101])
+    # The even-day row is first observed on Dec 24; Dec 23 is before it existed.
+    assert cell_for(even, DEC23) == expected_cell(DEC23, "not_scheduled")
     assert cell_for(odd, DEC24) == expected_cell(DEC24, "conditional", run_ids=[102])
     assert cell_for(even, DEC24) == expected_cell(
         DEC24, "pass", run_ids=[102], job_ids=[1004]
@@ -1253,7 +1347,8 @@ def test_conditional_row_absent_on_two_run_day_is_conditional_with_all_run_ids()
     )
 
     normal = row_for(matrix, "nightly-test-1-npu-a3", line_id="npu_nightly_pr")
-    assert cell_for(normal, DEC23) == expected_cell(DEC23, "missing", run_ids=[201])
+    # The normal row is first observed on Dec 24, so Dec 23 is not retroactively missing.
+    assert cell_for(normal, DEC23) == expected_cell(DEC23, "not_scheduled")
     assert cell_for(normal, DEC24) == expected_cell(
         DEC24,
         "pass",

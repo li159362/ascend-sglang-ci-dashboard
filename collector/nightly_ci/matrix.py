@@ -15,6 +15,11 @@ State rules (see ``docs/design/02-data-contracts.md`` §3.4/§3.5 and spec 002
   Partitions aggregate into the suite row; multi-node case names stay separate.
   Test lines only observe test-like kinds and build lines only build/merge
   kinds, so gate/config/other jobs never become rows.
+* A row is never flagged missing before it existed (spec §8.9): for a row,
+  dates earlier than its first observed local date are ``not_scheduled`` with
+  empty run ids/job ids and null test counts. The first observed date is the
+  row's earliest observed job across the supplied scheduled runs; out-of-window
+  observations count because the row already existed then.
 * When a date has no valid scheduled run (``is_valid_run``): a date that
   expects no slot is ``not_scheduled``; an expected date with a missed slot is
   ``missing``; an expected date whose slots are still pending (or was met by a
@@ -129,6 +134,20 @@ def _line_rows(
     window_days = set(window)
     window_entries = [entry for entry in entries if entry.local_day in window_days]
 
+    # Earliest local date each row was observed at, across all supplied
+    # scheduled runs: a row observed before the window already existed and must
+    # not be treated as new. Rows themselves are still created only by
+    # window-observed jobs below.
+    first_seen: dict[tuple[str, str | None], date] = {}
+    for entry in entries:
+        for job in entry.jobs:
+            if not is_matrix_kind(job.kind) or job.kind not in line_kinds:
+                continue
+            key = (job.suite, job.case)
+            seen = first_seen.get(key)
+            if seen is None or entry.local_day < seen:
+                first_seen[key] = entry.local_day
+
     observed_by_row: dict[tuple[str, str | None], list[NormalizedJob]] = {}
     for entry in window_entries:
         for job in entry.jobs:
@@ -169,6 +188,7 @@ def _line_rows(
                 day=day,
                 valid_entries=valid_by_day.get(day, ()),
                 absence=absence_states.get(day),
+                first_seen=first_seen[(suite, case)],
                 line_kinds=line_kinds,
                 suite=suite,
                 case=case,
@@ -251,6 +271,7 @@ def _build_cell(
     day: date,
     valid_entries: Sequence[_RunEntry],
     absence: str | None,
+    first_seen: date,
     line_kinds: frozenset[str],
     suite: str,
     case: str | None,
@@ -259,11 +280,15 @@ def _build_cell(
 ) -> dict[str, Any]:
     """Build one cell for a row on ``day``.
 
-    Priority: line-date states without valid runs (``not_scheduled``/
-    ``missing``), then row absence from valid runs (``conditional`` for a
-    conditional row, otherwise ``missing``), then job outcomes
+    Priority: dates before the row's first observed local date are
+    ``not_scheduled`` with empty ids/tests (never retroactively missing, spec
+    §8.9); then line-date states without valid runs (``not_scheduled``/
+    ``missing``); then row absence from valid runs (``conditional`` for a
+    conditional row, otherwise ``missing``); then job outcomes
     (``fail`` > ``running`` > ``pass`` > ``skip``).
     """
+    if day < first_seen:
+        return _cell(day, "not_scheduled", [], [], None, None)
     if not valid_entries:
         return _cell(day, absence or "not_scheduled", [], [], None, None)
 
