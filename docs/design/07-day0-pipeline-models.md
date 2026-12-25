@@ -1,0 +1,82 @@
+# Day-0 对接流水线里的模型清单（2026-12-25）
+
+> 研究范围：上游 `sgl-project/sglang` `main`（本地 checkout `bc1feb596`，2026-12-25 更新）的 3 条 Day-0 流水线：
+> `nightly-test-npu.yml`（Nightly Test NPU）、`nightly-pr-test-npu.yml`（Nightly PR Test NPU）、`pr-test-npu.yml`（PR Test NPU）。
+> 流水线 **job 都是 suite/NPU 数命名，没有 model 字段**；下表的模型是从实际被这些 workflow 调用的 suite 注册的测试文件、多机 matrix test_case 和 multimodal NPU case 反推出来的，不是官方模型清单。
+> 因此 P-01（模型名单）仍要业务确认；本清单只用于说明“这些流水线里实际出现哪些模型”。
+
+## 1. 每条流水线跑哪些 suite
+
+| 流水线 | 触发的 suite | 模型侧覆盖 |
+|---|---|---|
+| `nightly-test-npu.yml` | `nightly-test-{1,2,4,8,16}-npu-a3`、`nightly-perf-test-{2,4,16}-npu-a3`、`nightly-acc-test-{2,16}-npu-a3`、`nightly-acc-test-4-npu-a5`、多机 POC（`nightly-poc-multi-node-*`） | 专属 perf/acc/多机/HiCache 模型 + 基础/RL 测试 |
+| `nightly-pr-test-npu.yml` | 调 `pr-test-npu.yml`，`run_all_tests: true`：`extra-a-test-npu`、`extra-b-test-{1,2,4,8,16}-npu-a3`、`extra-c-acc/perf-test-*`、`multimodal-gen-test-{1,4}-npu-a3` | PR 套件里的专属模型 + 基础/RL + diffusion |
+| `pr-test-npu.yml` | PR 触发；按改动文件选择 `extra-a/b/c`、multimodal 的子集（不跑 nightly 多机/perf 套件） | 每次 PR 覆盖的模型是子集，不固定 |
+
+## 2. 模型清单（在 3 条流水线中有专属测试的）
+
+### DeepSeek
+- **DeepSeek-V4 Flash**：nightly-perf/acc、nightly multi-node、extra-c-acc-16
+- **DeepSeek-V4 Pro**：nightly multi-node accuracy
+- **DeepSeek-V4.1 Flash**：nightly multi-node HiCache；PR extra-a 的 SWA 配置测试
+- **DeepSeek-V4**：nightly/extra-b 的 RL indexer、HiCache L2 pool 测试
+
+### Qwen
+- **Qwen3.6-27B**：nightly-perf-2/4、nightly-acc-2、extra-c-perf-2
+- **Qwen3.6-35B-A3B**：nightly-perf-2、nightly-acc-2、extra-c-perf-2
+- **Qwen3.5-397B**：nightly-perf-16、nightly multi-node HiCache、extra-c-perf-16
+- **Qwen3-8B**：nightly-test-8 / extra-b-8 的 FFN prefetch 测试
+
+### GLM
+- **GLM-5.3**：nightly-perf-2、nightly multi-node、nightly HiCache（多机/16P）
+- **GLM-5.3 Flash**：nightly-perf/multi-node/HiCache
+- **GLM-5 Top64 pruned**：nightly-acc-16、extra-c-acc-16
+- **GLM-5.2**：nightly-test-2 / extra-b-2 的 RL indexer 测试
+
+### Kimi / Moonshot
+- **Kimi-K3**：nightly multi-node accuracy/perf、nightly HiCache
+- **MoonshotAI Moonlight-16B-A3B**：nightly-acc-2、extra-c-acc-2
+
+> 以上模型在 nightly 和 nightly-pr 的覆盖不完全对称：
+> - nightly 多机专属的 **DeepSeek-V4 Pro、GLM-5.3、GLM-5.3 Flash、Kimi-K3** 不在 PR 套件里；
+> - PR 套件额外包含 **DeepSeek-V4.1 SWA 配置、Qwen3-8B FFN、GLM-5 Top64** 等。
+> - `nightly-pr-test-npu` 覆盖的是 PR 套件全集；`pr-test-npu` 每次 PR 只跑与改动相关的子集。
+
+## 3. PR / Nightly PR 的 diffusion（multimodal-gen）模型
+
+只在 `pr-test-npu.yml` / `nightly-pr-test-npu.yml` 的 `multimodal-gen-test-*` 中运行，不属于 LLM Day0；如果 Day0 要包含 diffusion，再单独确认：
+
+- Qwen-Image / Qwen-Image 2.1 / Qwen-Image Edit
+- Wan2.1 T2V 1.3B、Wan2.2 T2V A14B
+- FLUX.2 Klein 4B、FLUX.2 Dev
+- Z-Image、GLM Image、ERNIE Image、JoyAI Image Edit
+- MiniMax H3、LTX-2、MOVA 360
+
+## 4. 和 Day-0 recipe（required cells 来源）的对照
+
+当前 cookbook 中有 **14 个带 A3/A5 NPU cells 的 recipe**（40 个 NPU cells，36 verified / 4 unverified）：
+
+- **DeepSeek**：DeepSeek-V4、DeepSeek-V4.1
+- **GLM**：GLM-5.1、GLM-5.2、GLM-5.3、GLM-5.3-Flash
+- **Kimi**：Kimi-K3、Kimi-K3.1-Pro
+- **Qwen**：Qwen3 on Ascend、Qwen3.8、Qwen4-35B-A3B
+- **MiniMax**：MiniMax-M3
+- **Tencent**：Hy3、Hy3 preview
+
+### 需要业务确认的错位
+
+1. **有 recipe、但当前 3 条流水线没有专属测试的模型**：`Qwen3.8`、`Qwen4-35B-A3B`、`MiniMax-M3`、`Hy3`、`Hy3 preview`、`Kimi-K3.1-Pro`、`GLM-5.1`（以及 `Qwen3 on Ascend` 是否对应流水线里的 Qwen3-8B/3.5/3.6，需要映射）。
+2. **有专属 CI、但没有同名 recipe 的模型/变体**：`Qwen3.6-27B`、`Qwen3.6-35B-A3B`、`Qwen3.5-397B`、`Moonshot Moonlight-16B-A3B`；`DeepSeek-V4 Flash/Pro`、`DeepSeek-V4.1 Flash`、`GLM-5 Top64` 属于 recipe 的变体，需确认归到哪个模型/recipe。
+3. 这直接影响 **P-01 模型名单** 和 **P-09 required recipe cells**：
+   - 选有 CI 无 recipe 的模型，required cells 会缺；
+   - 选有 recipe 无 CI 的模型，CI pass rate 会没有专属 job；
+   - 选变体模型，需要明确“一个模型对多个 recipe/多组 cells”的映射。
+
+## 5. 建议
+
+- 如果 Day0 先做 **有 CI 专属测试的 LLM 模型**：候选为  
+  `DeepSeek-V4 Flash / V4 Pro / V4.1 Flash`、`GLM-5.3 / GLM-5.3 Flash / GLM-5 Top64 / GLM-5.2`、`Kimi-K3`、`Qwen3.6-27B / Qwen3.6-35B-A3B / Qwen3.5-397B / Qwen3-8B`、`Moonshot Moonlight-16B-A3B`。
+- 如果 Day0 必须与 **cookbook recipe** 对齐：候选是上表 14 个 recipe 的模型；但其中多个当前在 3 条流水线没有专属 CI，需要补充 CI 或明确“无 CI = pending/no_result”。
+- 最终 P-01/P-09 需要业务给出：纳入哪些模型、模型与 recipe 的映射、变体/多 recipe 的 required cell 选择。
+
+> 数据来源：`nightly-test-npu.yml`、`nightly-pr-test-npu.yml`、`pr-test-npu.yml` 的 job/matrix 定义；`test/registered/npu/**` 的 `register_npu_ci` suite 注册；`test/registered/npu/accuracy|performance/**` 与多机 matrix test_case；`python/sglang/multimodal_gen/test/server/ascend/testcase_configs_npu.py`；`docs/src/snippets/configs/**` 的 NPU recipe cells。
