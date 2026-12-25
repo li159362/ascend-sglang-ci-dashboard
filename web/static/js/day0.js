@@ -6,8 +6,10 @@
  * expandable details) and the methodology footnote.
  *
  * NPU data only. The API contract is unchanged: `available: false` with
- * `models: []` and P-01/P-02/P-03 pending renders the AMD table skeleton with
- * an honest pending row (no invented model rows, no fake 0s). AMD-only slots we
+ * `models: []`, P-01 (model list) / P-09 (required recipe cells) / P-03
+ * (checkpoints) pending renders the AMD table skeleton with an honest pending
+ * row (no invented model rows, no fake 0s). P-02 workflows are confirmed;
+ * CI status is not pending for P-02. AMD-only slots we
  * do not collect (NPU PRs, registered NPU tests, CI-monitor cause/fix, Hugging
  * Face org link, CI image filter) stay present as empty/pending placeholders.
  * Recipe-parser readiness and pending business inputs are surfaced as Signals
@@ -41,7 +43,7 @@ const STATUS_META = {
   in_progress: { badge: "bg-primary", icon: "bi-hourglass-split", label: "In progress", filter: "In progress", title: "A model CI job is running" },
   none: { badge: "bg-light text-dark border", icon: "bi-dash-circle", label: "No CI evidence", filter: "No CI evidence", title: "CI data source is unavailable" },
   unknown: { badge: "bg-secondary", icon: "bi-question-circle", label: "Unknown", filter: "Unknown", title: "Status could not be determined" },
-  pending: { badge: "bg-light text-dark border", icon: "bi-hourglass", label: "Pending", filter: "Pending", title: "Waiting for business confirmation (P-01/P-02)" },
+  pending: { badge: "bg-light text-dark border", icon: "bi-hourglass", label: "Pending", filter: "Pending", title: "Waiting for business confirmation (P-01/P-09)" },
 };
 
 const JOB_VERDICT = {
@@ -75,10 +77,11 @@ const PENDING_FALLBACK = {
     label: "Model list",
     description: "Which models, families, variants and aliases should Day-0 show? No recipe model is added automatically.",
   },
-  workflows: {
-    id: "P-02",
-    label: "Workflows",
-    description: "Which workflows feed Day-0, and how do jobs map through suites to models? Model CI statuses stay pending.",
+  required_cells: {
+    id: "P-09",
+    label: "Required recipe cells",
+    description: "When a model has multiple recipe options, which recipe/cells must be covered? Do all static A3/A5 cells count as required? Do the 4 unverified cells count? How are runModes=python and dynamic cells handled?",
+    current_handling: "Provisional: all static A3/A5 cells from all matched recipes are treated as required (14 recipes / 40 NPU cells, 36 verified / 4 unverified). Dynamic/no-static-cell A3/A5 recipes (6) and A2 are excluded; required-cell coverage is not final.",
   },
   checkpoint_source: {
     id: "P-03",
@@ -193,6 +196,17 @@ function parserReady(doc) {
   return status === "ready" || status === "partial";
 }
 
+function pendingKeys(doc) {
+  return Array.isArray(doc.pending) ? doc.pending : [];
+}
+
+function requiredCellsPending(doc) {
+  if (!doc) return false;
+  if (pendingKeys(doc).includes("required_cells")) return true;
+  const rules = doc.rules || {};
+  return Boolean(rules.required_cells && rules.required_cells.pending === true);
+}
+
 function parserNoteText(doc) {
   const p = doc.recipe_parser || {};
   if (!parserReady(doc)) {
@@ -207,7 +221,10 @@ function parserNoteText(doc) {
     `A3 recipe images ${n(p.npu_recipes_with_a3_image)}/${n(p.recipes_with_a3_cells)}, A5 ${n(p.npu_recipes_with_a5_image)}/${n(p.recipes_with_a5_cells)};`,
     `${n(p.checkpoint_candidates)} unverified checkpoint candidates.`,
     "Readiness only — not model coverage; recipe candidates are never added to the model list.",
-  ].join(" ");
+    requiredCellsPending(doc)
+      ? "Required-cell rules are pending (P-09): all static A3/A5 cells are provisional; A2 and dynamic/no-static-cell recipes are excluded, so required-cell coverage is not final."
+      : "",
+  ].filter(Boolean).join(" ");
 }
 
 function parserFootnoteText(doc) {
@@ -224,12 +241,15 @@ function parserFootnoteText(doc) {
   if (counts.dynamic_run_modes) limits.push(`${counts.dynamic_run_modes} dynamic runModes`);
   if (counts.dynamic_cookbook_path) limits.push(`${counts.dynamic_cookbook_path} dynamic cookbook paths`);
   const limitText = limits.length ? ` Limitations: ${limits.join("; ")}.` : "";
+  const pendingNote = requiredCellsPending(doc)
+    ? " Required-cell rules are pending (P-09); all static A3/A5 cells are provisional and required-cell coverage is not final."
+    : "";
   return (
     `Recipe parser readiness (not model coverage): ${n(p.files_scanned)} files scanned (${n(p.recipe_configs)} recipe configs, ${n(p.benchmark_files)} benchmark tables, ${n(p.index_files)} index), ${n(p.parse_failures)} parse failures; ` +
     `${n(p.recipes_with_npu_cells)} recipes with A3/A5 cells; ${n(p.npu_cells)} NPU cells (${n(p.npu_cells_verified)} verified, ${n(p.npu_cells_unverified)} unverified); ` +
     `A3 recipe images ${n(p.npu_recipes_with_a3_image)}/${n(p.recipes_with_a3_cells)}, A5 ${n(p.npu_recipes_with_a5_image)}/${n(p.recipes_with_a5_cells)}; ` +
     `${n(p.checkpoint_candidates)} unverified checkpoint candidates (${n(p.recipes_with_explicit_checkpoints)} explicit, ${n(p.recipes_with_hf_links)} HF links).${limitText} ` +
-    "Recipe code is never executed; computed values are left unknown. Readiness only — not model coverage."
+    "Recipe code is never executed; computed values are left unknown. Readiness only — not model coverage." + pendingNote
   );
 }
 
@@ -296,11 +316,8 @@ function renderHeader(doc) {
         .join("");
       imageSelect.disabled = false;
     } else {
-      const ciPending = (doc.modules && doc.modules.ci && doc.modules.ci.status === "pending") || doc.available === false;
-      imageSelect.innerHTML = `<option value="">CI image filter (${ciPending ? "pending P-02" : "not available"})</option>`;
-      imageSelect.title = ciPending
-        ? "Which NPU CI image's runs count. CI image mapping is pending business confirmation (P-02)."
-        : "NPU CI image mapping is not provided in this payload; this AMD slot stays empty.";
+      imageSelect.innerHTML = '<option value="">CI image filter (not available)</option>';
+      imageSelect.title = "NPU CI image mapping is not provided in this payload; this AMD slot stays empty.";
       imageSelect.disabled = true;
     }
   }
@@ -542,8 +559,11 @@ function renderSummary(doc) {
       : "no families configured";
   }
 
+  const modelsPending = modules.models ? modules.models.status === "pending" : intOrNull(s.models) === null;
   let ciValue = "&mdash;";
-  let ciDetail = modules.ci && modules.ci.status === "unavailable" ? "CI data source unavailable" : "Pending workflows (P-02)";
+  let ciDetail = modelsPending
+    ? "Pending model list (P-01)"
+    : (modules.ci && modules.ci.status === "unavailable" ? "CI data source unavailable" : "CI results pending");
   let ciCls = "";
   const ci = s.ci || {};
   if (intOrNull(ci.jobs_passing) != null && intOrNull(ci.jobs_rated) != null) {
@@ -576,13 +596,19 @@ function renderSummary(doc) {
   let cellsDetail = "Pending model list (P-01)";
   let cellsCls = "";
   const rc = s.required_cells || {};
-  if (intOrNull(rc.covered) != null && intOrNull(rc.total) != null) {
+  const reqPending = requiredCellsPending(doc);
+  if (reqPending) {
+    // P-09 pending: never claim required-cell coverage/total, even if models/CI exist.
+    cellsDetail = modelsPending
+      ? "Pending model list (P-01) &amp; required-cell rules (P-09)"
+      : "Pending required-cell rules (P-09)";
+  } else if (intOrNull(rc.covered) != null && intOrNull(rc.total) != null) {
     cellsValue = `${escapeHtml(String(rc.covered))}/${escapeHtml(String(rc.total))}`;
     const missing = intOrNull(rc.missing) || 0;
     cellsDetail = `${escapeHtml(String(missing))} gap${missing === 1 ? "" : "s"} in mapped CI coverage`;
     cellsCls = missing === 0 ? "text-success" : "text-warning";
   } else if (intOrNull(rc.total) != null) {
-    cellsDetail = `${escapeHtml(String(rc.total))} required recipe cell${rc.total === 1 ? "" : "s"}; CI coverage pending (P-02)`;
+    cellsDetail = `${escapeHtml(String(rc.total))} required recipe cell${rc.total === 1 ? "" : "s"}; CI coverage pending`;
   }
 
   box.innerHTML = [
@@ -651,9 +677,13 @@ function emptyRowHtml(doc) {
   } else {
     parserText = "Recipe parser unavailable; readiness counts are not reported.";
   }
+  const requiredNote = requiredCellsPending(doc)
+    ? '<div class="small text-muted mt-1">Required-cell rules are pending (P-09): all static A3/A5 cells are provisional (14 recipes / 40 NPU cells, 36 verified / 4 unverified); dynamic/no-static-cell A3/A5 recipes (6) and A2 are excluded. Required-cell coverage is not claimed as final.</div>'
+    : "";
   return `<tr id="day0-empty-row"><td colspan="7" class="day0-empty-cell"><div class="day0-empty-copy">
     <div class="fw-bold mb-1"><i class="bi bi-hourglass-split"></i> Model list not confirmed yet (P-01)</div>
-    <div class="small text-muted">No model readiness is claimed. Pending business inputs: ${escapeHtml(pendingText)}.</div>
+    <div class="small text-muted">No model readiness or required-cell coverage is claimed. Pending business inputs: ${escapeHtml(pendingText)}.</div>
+    ${requiredNote}
     <div class="small text-muted mt-1">${escapeHtml(parserText)}</div>
   </div></td></tr>`;
 }
@@ -763,11 +793,17 @@ function ciCell(m) {
   const ci = m.ci || {};
   const field = (m.fields_status || {}).ci;
   const mapping = ci.mapping_status || "missing";
+  if (ci.required_cells_pending === true || requiredCellsPending(state.data)) {
+    const count = cells.length
+      ? `<div class="small text-muted">${escapeHtml(String(cells.length))} static A3/A5 cell${cells.length === 1 ? "" : "s"} provisional (readiness only)</div>`
+      : "";
+    return `<div class="small fw-bold text-muted">Required-cell coverage pending (P-09)</div>${count}`;
+  }
   if (field === "pending" || mapping === "pending") {
     const count = cells.length
       ? `<div class="small text-muted">${escapeHtml(String(cells.length))} required recipe cell${cells.length === 1 ? "" : "s"}</div>`
       : "";
-    return `<div class="small fw-bold text-muted">CI coverage pending (P-02)</div>${count}`;
+    return `<div class="small fw-bold text-muted">CI coverage pending</div>${count}`;
   }
   if (recipe.status === "pending") return '<div class="small text-muted">Recipe parser unavailable</div>';
   if (recipe.status === "missing") return '<div class="small text-muted">No recipe matched</div>';
@@ -916,7 +952,7 @@ function requiredCellsTable(m) {
 function ciJobsTable(m) {
   const jobs = (m.ci || {}).jobs || [];
   if (!jobs.length) {
-    if ((m.ci || {}).mapping_status === "pending") return '<div class="text-muted small">CI jobs are not loaded while workflows are pending (P-02).</div>';
+    if ((m.ci || {}).mapping_status === "pending") return '<div class="text-muted small">CI jobs are not loaded for this model.</div>';
     return '<div class="text-muted small">No mapped CI job result in the window.</div>';
   }
   const failing = jobs.some((job) => job.scope === "model" && job.verdict === "failing");
@@ -1051,14 +1087,22 @@ function recipeUrl(file) {
 function renderFootnote(doc) {
   const note = el("day0-parser-note");
   if (note) note.textContent = parserFootnoteText(doc);
+  const requiredNote = el("day0-required-cells-note");
+  if (requiredNote) {
+    const req = pendingItems(doc).find((item) => item.key === "required_cells");
+    requiredNote.hidden = !req;
+    if (req) {
+      requiredNote.textContent = `Required recipe cells (${req.id || "P-09"} pending): ${req.description} Current handling: ${req.current_handling}`;
+    }
+  }
   const legend = el("day0-legend");
   if (!legend) return;
   const sources = doc.sources || {};
   const modules = doc.modules || {};
   const pending = pendingItems(doc);
   let sourceText;
-  if (sources.ci_data_loaded) sourceText = "Job results are from the published Nightly CI run details.";
-  else if (modules.ci && modules.ci.status === "pending") sourceText = "Job results are pending CI workflow mapping (P-02).";
+  if (modules.ci && modules.ci.status === "pending") sourceText = "Job results are pending model list (P-01); CI workflows are confirmed.";
+  else if (sources.ci_data_loaded) sourceText = "Job results are from the published Nightly CI run details.";
   else if (modules.ci && modules.ci.status === "unavailable") sourceText = "Job results are unavailable (CI data source not loaded).";
   else sourceText = "No job results in the current snapshot.";
   const pendingText = pending.length ? ` ${pending.length} pending business input${pending.length === 1 ? "" : "s"}.` : "";

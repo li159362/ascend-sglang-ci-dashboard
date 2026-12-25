@@ -1,15 +1,17 @@
 # Day-0 (model readiness) configuration.
 #
-# Business status (2026-12-24): the model list (P-01), the Day-0 workflow list
-# (P-02) and the checkpoint list/source (P-03) are still PENDING in
-# `昇腾SGLang-CI看板-需业务确认事项.xlsx` -> 待业务确认. This file therefore keeps
-# `models: []`; the page shows an empty/pending state and never invents a model
-# list from the cookbook recipes. The recipe parser still runs and reports
-# readiness statistics only.
+# Business status (2026-12-25): P-02 (workflows) is ANSWERED — the Day-0
+# workflow list is the three confirmed NPU pipelines below; manual
+# `full-test-npu.yml` stays separate / not counted (NQ-04). Still PENDING:
+# the model list (P-01), the required-recipe-cell rules (P-09) and the
+# checkpoint list/source (P-03). This file therefore keeps `models: []` and
+# `required_cells_pending: true`; the page shows an empty/pending state and
+# never invents a model list or a final required-cell set from the cookbook
+# recipes. The recipe parser still runs and reports readiness statistics only.
 #
 # When answers arrive, fill `models` below (or confirm the defaults) and flip
 # the corresponding pending flags. See docs/design/02-data-contracts.md §4,
-# §8.3 and docs/design/05-decisions.md §7 (NQ-03/04/05/06/07/08/09).
+# §8.3 and docs/design/05-decisions.md §7 (NQ-03/04/05/06/07/08/09) plus P-09.
 
 version: 1
 timezone: Asia/Shanghai
@@ -43,6 +45,14 @@ timezone: Asia/Shanghai
 # recipe filename stem). No fuzzy/substring matching is performed.
 models: []
 
+# P-09 pending. Required recipe cells are currently derived provisionally as ALL
+# static A3/A5 cells from all matched recipes (14 recipes / 40 NPU cells, 36
+# verified / 4 unverified); dynamic/no-static-cell A3/A5 recipes (6) and A2 are
+# excluded. Until business confirms which recipe/cells are required when a model
+# has multiple recipe options, required-cell coverage stays pending/null and is
+# NOT claimed as final. Set false only after P-09 is answered.
+required_cells_pending: true
+
 status:
   # NQ-04 v1: 14-day window; nightly + nightly-pr + pr-test count; full manual
   # runs are kept separate and not counted.
@@ -55,9 +65,11 @@ status:
     - full-test-npu.yml
   manual_policy: separate_not_counted
   shared_only_definition: "only shared/generic tests cover the model; no model-dedicated job"
-  # P-02 pending. Keep true until the workflow list and job/suite -> model
-  # mapping are confirmed; model statuses stay pending while true.
-  workflows_pending: true
+  # P-02 answered (2026-12-25): the workflow list below is confirmed and the
+  # job -> suite -> model mapping is supplied by each model's `ci` block. This
+  # flag is kept for compatibility as metadata only; it no longer keeps CI
+  # statuses pending. (P-01 model list / P-09 required cells remain pending.)
+  workflows_pending: false
   # Used to group CI jobs in ModelRecord.ci.groups.
   workflow_groups:
     nightly-test-npu.yml: nightly
@@ -77,7 +89,8 @@ sources:
   # null/"auto" resolves the local checkout HEAD; set a SHA to pin it.
   recipe_commit: null
   cookbook_base_url: null
-  # Provenance labels; CI/PRs are not consumed by Day-0 while P-02/P-04 are pending.
+  # Provenance labels. CI workflows are confirmed (P-02); CI run details are
+  # consumed once a model list is configured. NPU PRs remain pending (P-04/P-05).
   ci_source: nightly-ci
   prs_source: npu-prs
 
@@ -102,10 +115,11 @@ checkpoint_policy:
   model_inventory_gate: false
   allowed_sources: [huggingface, modelscope, internal, unknown]
 
-# Page copy for the pending panel. `pending` in status.json is derived from the
-# state above (empty models -> model_list, workflows_pending -> workflows,
-# checkpoint source_pending -> checkpoint_source); these entries only provide
-# IDs and copy for P-01..P-03.
+# Page copy for pending inputs. `pending` in status.json is derived from the
+# state above (empty models -> model_list, required_cells_pending ->
+# required_cells, checkpoint source_pending -> checkpoint_source); these entries
+# only provide IDs and copy for the current P-01 / P-09 / P-03 keys. P-02 is
+# answered and no longer listed here.
 pending:
   - id: P-01
     key: model_list
@@ -124,26 +138,30 @@ pending:
     resolution: >-
       Populate models in config/day0_models.yml (and supply CI suites); the
       collector fills api/day0/status.json and the Models table.
-  - id: P-02
-    key: workflows
-    label: "Workflows"
-    title: "Workflows"
+  - id: P-09
+    key: required_cells
+    label: "Required recipe cells"
+    title: "Required recipe cells"
     priority: P0
     description: >-
-      Which workflows feed Day-0 (nightly-test-npu, nightly-pr-test-npu,
-      pr-test-npu, full-test-npu, multi-node)? Does manual full-test-npu count
-      in model CI status?
+      When a model has multiple recipe options, which recipe/cells must be
+      covered? Do all static A3/A5 cells count as required? Do the 4 unverified
+      cells count? How should runModes=python / dynamic cells be handled?
     impact: >-
-      Defines the CI pass rate / coverage data range; job -> suite -> model
-      mapping depends on it.
+      Defines which recipe cells are required and therefore the required-cell
+      coverage / "recipe cells with CI" summary. Until answered, required-cell
+      coverage is not final and stays pending/null.
     current_handling: >-
-      Status v1 is implemented (14-day window; nightly + nightly-pr + pr-test
-      count; full manual separate/not counted) but model CI statuses stay
-      pending until the workflow list is confirmed; no extra workflow is guessed.
+      Provisional only: required cells are all static A3/A5 cells from all
+      matched recipes (14 recipes / 40 NPU cells, 36 verified / 4 unverified).
+      Dynamic / no-static-cell A3/A5 recipes (6) and A2 are excluded. The recipe
+      parser readiness stats are shown, but no final required-cell coverage is
+      claimed.
     resolution: >-
-      Confirm the workflow list and model ci.suites/shared_suites mapping, then
-      set status.workflows_pending: false. CI observations are read from
-      Nightly CI run details (api/nightly-ci/runs) plus the PR-test workflow.
+      Confirm which recipe/cells are required when a model has multiple recipe
+      options (or that all static A3/A5 cells count), whether the 4 unverified
+      cells count, and how runModes=python/dynamic cells are handled; then set
+      required_cells_pending: false.
   - id: P-03
     key: checkpoint_source
     label: "Checkpoint list/source"

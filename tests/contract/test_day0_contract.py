@@ -90,9 +90,14 @@ def test_pending_status_contract(tmp_path: Path):
     assert document["models"] == []
     assert document["families"] == []
     assert document["signals"] == []
-    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
-    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-02", "P-03"]
+    assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-09", "P-03"]
     assert [item["key"] for item in document["pending_details"]] == document["pending"]
+    p09 = document["pending_details"][1]
+    assert p09["label"] == "Required recipe cells"
+    assert "multiple recipe options" in p09["description"]
+    assert "14 recipes / 40 NPU cells" in p09["current_handling"]
+    assert "36 verified / 4 unverified" in p09["current_handling"]
     assert document["statuses"] == list(STATUS_ENUM)
 
     # No fake zero coverage: every numeric summary field is null while pending.
@@ -123,15 +128,65 @@ def test_pending_status_contract(tmp_path: Path):
     assert sources["models_config_version"] == 1
     assert sources["recipe_commit"] == FIXTURE_COMMIT
     assert sources["prs_source"] == "pending"
-    assert sources["ci_source"] == "pending"
+    # P-02 answered: workflows confirmed; no CI load/warning while P-01 is pending.
+    assert sources["ci_source"] == "nightly-ci"
+    assert sources["ci_source_pending"] is False
+    assert sources["ci_data_loaded"] is False
+    assert sources["required_cells_pending"] is True
     assert sources["recipes_parsed"] == 3
 
     modules = document["modules"]
     assert modules["models"]["status"] == "pending"
-    assert modules["ci"]["status"] == "pending"
+    assert modules["ci"] == {"status": "pending", "pending": ["P-01"]}
     assert modules["checkpoints"]["status"] == "pending"
-    assert modules["recipes"]["status"] == "ready"
+    assert modules["recipes"] == {"status": "ready", "pending": ["P-09"]}
+    assert modules["required_cells"] == {"status": "pending", "pending": ["P-09"]}
     assert modules["signals"]["status"] == "pending"
+    assert "workflows" not in [item["key"] for item in document["pending_details"]]
+    assert "P-02" not in [item["id"] for item in document["pending_details"]]
+
+
+def test_required_cells_pending_contract_with_model_list_and_ci(tmp_path: Path):
+    """P-09 pending keeps required-cell coverage pending/null while CI status computes."""
+    models = [
+        {
+            **model("deepseek-v4.1", "DeepSeek-V4.1", "DeepSeek", variants="Flash"),
+            "recipes": [DEEPSEEK_PATH],
+            "ci": {"suites": ["nightly-test-1-npu-a3"]},
+        }
+    ]
+    config = base_config(models, required_cells_pending=True)
+    jobs = [ci_job("nightly-test-1-npu-a3", hardware="a3", job_id=11, conclusion="success")]
+    document, site = _collect(tmp_path, config, jobs=jobs)
+    assert json.loads((site / "api" / "day0" / "status.json").read_text(encoding="utf-8")) == document
+    _assert_envelope(document)
+    assert document["available"] is True
+    assert document["pending"] == ["required_cells"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-09"]
+    record = document["models"][0]
+    assert record["status"] == "passing"  # CI status is not pending for P-02/P-09
+    assert record["fields_status"]["ci"] == "confirmed"
+    assert record["ci"]["required_cells_pending"] is True
+    assert record["ci"]["pass_rate"] == 100.0
+    assert {cell["status"] for cell in record["recipe"]["required_cells"]} == {"pending"}
+    assert record["ci"]["coverage_matrix"] == {
+        "A3": {"w8a8": "pending", "w4a8": "pending"},
+        "A5": {"fp4": "pending"},
+    }
+    summary = document["summary"]
+    assert summary["ci"] == {"jobs_passing": 1, "jobs_rated": 1, "pass_rate": 100.0}
+    assert summary["required_cells"] == {"covered": None, "missing": None, "total": None}
+    assert document["modules"]["ci"] == {"status": "ready", "pending": []}
+    assert document["modules"]["required_cells"] == {"status": "pending", "pending": ["P-09"]}
+    assert document["modules"]["recipes"] == {"status": "ready", "pending": ["P-09"]}
+    assert document["rules"]["required_cells"] == {
+        "pending": True,
+        "provisional_basis": "all_static_a3_a5_cells_from_all_matched_recipes",
+        "excludes": ["a2", "dynamic_no_static_cells"],
+        "pending_id": "P-09",
+    }
+    # No coverage-gap signal is claimed while required cells are pending.
+    assert [signal["type"] for signal in record["signals"]] == ["missing_image"]
 
 
 def test_available_model_list_status_contract(tmp_path: Path):

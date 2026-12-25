@@ -44,17 +44,24 @@ def write_fixture_data(base: Path) -> Path:
 def base_config(
     models: list[dict[str, Any]] | None = None,
     *,
-    workflows_pending: bool = False,
+    required_cells_pending: bool | None = None,
     checkpoint_source_pending: bool = False,
     window_days: int = 14,
     recipe_commit: str | None = FIXTURE_COMMIT,
     **overrides: Any,
 ) -> dict[str, Any]:
-    """Build an inline Day-0 config for fixture data."""
+    """Build an inline Day-0 config for fixture data.
+
+    ``required_cells_pending`` defaults to ``True`` while the model list is
+    empty (shipped pending state) and to ``False`` once models are supplied
+    (as if P-09 were answered) unless a test passes it explicitly. P-02
+    workflows are confirmed (``workflows_pending`` is metadata only).
+    """
     config: dict[str, Any] = {
         "version": 1,
         "timezone": "Asia/Shanghai",
         "models": models or [],
+        "required_cells_pending": (not (models or [])) if required_cells_pending is None else required_cells_pending,
         "status": {
             "window_days": window_days,
             "include_workflows": [
@@ -64,7 +71,7 @@ def base_config(
             ],
             "manual_workflows": ["full-test-npu.yml"],
             "manual_policy": "separate_not_counted",
-            "workflows_pending": workflows_pending,
+            "workflows_pending": False,
         },
         "sources": {
             "repo": "sgl-project/sglang",
@@ -80,12 +87,8 @@ def base_config(
 
 
 def pending_config() -> dict[str, Any]:
-    """Inline config with no models and pending workflows/checkpoints."""
-    return base_config(
-        [],
-        workflows_pending=True,
-        checkpoint_source_pending=True,
-    )
+    """Inline config with no models and pending required-cell rules/checkpoints (P-01/P-09/P-03)."""
+    return base_config([], checkpoint_source_pending=True)
 
 
 def model(

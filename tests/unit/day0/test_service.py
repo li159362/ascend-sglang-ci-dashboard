@@ -100,10 +100,17 @@ def test_pending_document_matches_contract_and_is_published_atomically(tmp_path:
     assert document["families"] == []
     assert document["statuses"] == list(STATUS_ENUM)
     assert document["signals"] == []
-    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
-    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-02", "P-03"]
+    assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-09", "P-03"]
     assert [item["key"] for item in document["pending_details"]] == document["pending"]
     assert all(item["description"].strip() for item in document["pending_details"])
+    assert all(item["current_handling"].strip() for item in document["pending_details"])
+    p09 = document["pending_details"][1]
+    assert p09["label"] == "Required recipe cells"
+    assert "multiple recipe options" in p09["description"]
+    assert "14 recipes / 40 NPU cells" in p09["current_handling"]
+    assert "36 verified / 4 unverified" in p09["current_handling"]
+    assert "A2 are excluded" in p09["current_handling"]
 
     # Every summary value is unknown/pending, never a fake 0.
     summary = document["summary"]
@@ -122,8 +129,10 @@ def test_pending_document_matches_contract_and_is_published_atomically(tmp_path:
 
     modules = document["modules"]
     assert modules["models"] == {"status": "pending", "pending": ["P-01"]}
-    assert modules["ci"] == {"status": "pending", "pending": ["P-02"]}
-    assert modules["recipes"] == {"status": "ready", "pending": []}
+    # P-02 is answered; with no model list CI is pending on P-01, not P-02.
+    assert modules["ci"] == {"status": "pending", "pending": ["P-01"]}
+    assert modules["recipes"] == {"status": "ready", "pending": ["P-09"]}
+    assert modules["required_cells"] == {"status": "pending", "pending": ["P-09"]}
     assert modules["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
     assert modules["signals"]["status"] == "pending"
     assert modules["deployment"]["status"] == "pending"
@@ -137,8 +146,12 @@ def test_pending_document_matches_contract_and_is_published_atomically(tmp_path:
     assert sources["recipes_parsed"] == 3
     assert sources["recipe_configs"] == 3
     assert sources["npu_cells"] == 14
-    assert sources["ci_source"] == "pending"
-    assert sources["ci_source_pending"] is True
+    # P-02 answered: CI workflows are confirmed; data is not loaded while P-01
+    # is pending and no CI warning/degraded state is raised.
+    assert sources["ci_source"] == "nightly-ci"
+    assert sources["ci_source_pending"] is False
+    assert sources["ci_data_loaded"] is False
+    assert sources["required_cells_pending"] is True
     assert sources["prs_source"] == "pending"
     assert sources["prs_source_pending"] is True
     assert sources["recipe_tree_url"] == (
@@ -162,6 +175,9 @@ def test_pending_document_matches_contract_and_is_published_atomically(tmp_path:
     assert parser["checkpoint_candidates"] == 15
     assert parser["note"].startswith("Readiness only")
     assert "never added to the model list" in parser["note"]
+    assert "The model list is pending (P-01)." in parser["note"]
+    assert "Required-cell rules are pending (P-09)" in parser["note"]
+    assert "all static A3/A5 cells are provisional" in parser["note"]
     assert parser["limitation_counts"] == {"dynamic_run_modes": 1}
     assert any("No recipe in the current corpus declares an explicit checkpoints" in note for note in parser["limitations"])
 
@@ -174,7 +190,14 @@ def test_pending_document_matches_contract_and_is_published_atomically(tmp_path:
     ]
     assert rules["status"]["manual_workflows"] == ["full-test-npu.yml"]
     assert rules["status"]["manual_policy"] == "separate_not_counted"
-    assert rules["status"]["workflows_pending"] is True
+    assert rules["status"]["workflows_pending"] is False
+    assert rules["status"]["mapping"] == "configured"
+    assert rules["required_cells"] == {
+        "pending": True,
+        "provisional_basis": "all_static_a3_a5_cells_from_all_matched_recipes",
+        "excludes": ["a2", "dynamic_no_static_cells"],
+        "pending_id": "P-09",
+    }
     assert rules["image"]["ci_default_as_recipe"] is False
     assert rules["image"]["missing_label"] == "recipe 未声明"
     assert rules["checkpoint"]["links_only"] is True
@@ -191,7 +214,8 @@ def test_real_run_parses_all_240_recipes_into_pending_status(tmp_path: Path):
     assert (site / "api" / "day0" / "status.json").is_file()
     assert document["available"] is False
     assert document["models"] == []
-    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
+    assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-09", "P-03"]
     assert document["degraded"] is False
     assert document["warnings"] == []
     assert document["source"]["commit"].startswith("85f2e2f")
@@ -238,9 +262,11 @@ def test_missing_config_reports_warning_and_keeps_valid_pending_document(tmp_pat
     assert document["degraded"] is True
     codes = [warning["code"] for warning in document["warnings"]]
     assert "CONFIG_LOAD_FAILED" in codes
-    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
-    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-02", "P-03"]
+    assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-09", "P-03"]
     assert document["pending_details"][0]["label"] == "Model list"
+    assert document["pending_details"][1]["label"] == "Required recipe cells"
+    assert "multiple recipe options" in document["pending_details"][1]["description"]
     # Recipe parsing still runs even when the model config is unavailable.
     assert document["recipe_parser"]["files_scanned"] == 3
     assert document["recipe_parser"]["npu_cells"] == 14
@@ -256,13 +282,12 @@ def test_corrupt_config_reports_warning_and_writes_valid_json(tmp_path: Path):
     assert document["degraded"] is True
     assert any(w["code"] == "CONFIG_LOAD_FAILED" for w in document["warnings"])
     assert _read_published(site) == document
-    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
+    assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
 
 
 def test_missing_recipe_source_is_actionable_without_commit_noise(tmp_path: Path):
     config = base_config(
         [],
-        workflows_pending=True,
         checkpoint_source_pending=True,
         recipe_commit=None,
         sources={
@@ -286,7 +311,7 @@ def test_missing_recipe_source_is_actionable_without_commit_noise(tmp_path: Path
     assert parser["npu_cells"] is None
     assert parser["limitations"]
     assert parser["error"]
-    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
+    assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
     assert _read_published(site) == document
 
 
@@ -307,13 +332,12 @@ def test_recipe_parse_failure_is_isolated_and_reported(tmp_path: Path):
     assert parser["recipes_with_npu_cells"] == 3
     assert parser["npu_cells"] == 14
     assert _read_published(site) == document
-    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
+    assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
 
 
 def test_unknown_commit_is_reported_when_source_is_parsed_without_git(tmp_path: Path):
     config = base_config(
         [],
-        workflows_pending=True,
         checkpoint_source_pending=True,
         recipe_commit=None,
     )
@@ -335,36 +359,48 @@ def test_unknown_commit_is_reported_when_source_is_parsed_without_git(tmp_path: 
 # ---------------------------------------------------------------------------
 
 
-def test_pending_workflows_keep_model_statuses_pending_without_fake_zeros(tmp_path: Path):
-    model_cfg = dict(DEEPSEEK_MODEL)
+def test_required_cells_pending_computes_ci_status_but_keeps_coverage_pending(tmp_path: Path):
+    """P-02 is answered; P-09 keeps required-cell coverage pending/null, not CI status."""
+    model_cfg = {
+        **DEEPSEEK_MODEL,
+        "ci": {"suites": ["ds-a3"]},
+    }
     config = base_config(
         [model_cfg],
-        workflows_pending=True,
+        required_cells_pending=True,
         checkpoint_source_pending=True,
     )
-    document, site, _ = _run(tmp_path, config, jobs=[])
+    jobs = [ci_job("ds-a3", hardware="a3", job_id=1, conclusion="success")]
+    document, site, _ = _run(tmp_path, config, jobs=jobs)
     assert document["available"] is True
-    assert document["pending"] == ["workflows", "checkpoint_source"]
+    assert document["pending"] == ["required_cells", "checkpoint_source"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-09", "P-03"]
     assert [item["key"] for item in document["pending_details"]] == [
-        "workflows",
+        "required_cells",
         "checkpoint_source",
     ]
     record = _model(document, "deepseek-v4.1")
-    assert record["status"] == "pending"
-    assert record["status_detail"] == "CI workflow mapping pending business confirmation (P-02)"
-    assert record["fields_status"]["ci"] == "pending"
+    # CI status/pass rate is computed (no longer pending for P-02) ...
+    assert record["status"] == "passing"
+    assert record["status_detail"] == "1 model CI job passing (A3)"
+    assert record["fields_status"]["ci"] == "confirmed"
     assert record["fields_status"]["recipe"] == "confirmed"
-    assert record["recipe"]["files"] == [DEEPSEEK_PATH]
+    assert record["ci"]["mapping_status"] == "configured"
+    assert record["ci"]["pass_rate"] == 100.0
+    assert record["ci"]["jobs_passed"] == 1
+    assert record["ci"]["jobs_total"] == 1
+    assert [job["suite"] for job in record["ci"]["jobs"]] == ["ds-a3"]
+    # ... but P-09 keeps all required-cell coverage pending and provisional.
+    assert record["ci"]["required_cells_pending"] is True
     assert len(record["recipe"]["cells"]) == 4
     assert len(record["recipe"]["required_cells"]) == 4
     assert {cell["status"] for cell in record["recipe"]["required_cells"]} == {"pending"}
-    assert record["ci"]["mapping_status"] == "pending"
-    assert record["ci"]["pass_rate"] is None
-    assert record["ci"]["jobs_passed"] is None
-    assert record["ci"]["jobs_total"] is None
-    assert record["ci"]["jobs"] == []
-    assert record["ci"]["coverage_matrix"] == {"A3": {"w8a8": "pending", "w4a8": "pending"}, "A5": {"fp4": "pending"}}
-    # Missing image is a deterministic recipe fact and is non-blocking.
+    assert record["ci"]["coverage_matrix"] == {
+        "A3": {"w8a8": "pending", "w4a8": "pending"},
+        "A5": {"fp4": "pending"},
+    }
+    # Missing image is still a deterministic recipe fact; no coverage-gap signal
+    # is claimed while required cells are pending.
     assert [signal["type"] for signal in record["signals"]] == ["missing_image"]
     assert record["signals"][0]["severity"] == "info"
     assert record["recipe"]["image"]["a3"]["source"] == "unknown"
@@ -372,21 +408,29 @@ def test_pending_workflows_keep_model_statuses_pending_without_fake_zeros(tmp_pa
 
     summary = document["summary"]
     assert summary["models"] == 1
-    assert summary["by_status"]["pending"] == 1
-    assert summary["with_ci"] is None
+    assert summary["by_status"]["passing"] == 1
+    assert summary["by_status"]["pending"] == 0
+    assert summary["with_ci"] == 1
     assert summary["with_recipe"] == 1
     assert summary["with_checkpoint"] is None
     assert summary["deployable"] is None
-    assert summary["ci"] == {"jobs_passing": None, "jobs_rated": None, "pass_rate": None}
+    assert summary["ci"] == {"jobs_passing": 1, "jobs_rated": 1, "pass_rate": 100.0}
     assert summary["required_cells"] == {
         "covered": None,
         "missing": None,
-        "total": 4,
+        "total": None,
     }
-    assert document["modules"]["models"] == {"status": "ready", "pending": []}
-    assert document["modules"]["ci"] == {"status": "pending", "pending": ["P-02"]}
-    assert document["modules"]["signals"]["status"] == "partial"
+    modules = document["modules"]
+    assert modules["models"] == {"status": "ready", "pending": []}
+    assert modules["ci"] == {"status": "ready", "pending": []}
+    assert modules["recipes"] == {"status": "ready", "pending": ["P-09"]}
+    assert modules["required_cells"] == {"status": "pending", "pending": ["P-09"]}
+    assert modules["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
+    assert modules["signals"]["status"] == "partial"
     assert "model list comes from config/day0_models.yml" in document["recipe_parser"]["note"]
+    assert "Required-cell rules are pending (P-09)" in document["recipe_parser"]["note"]
+    assert document["rules"]["required_cells"]["pending"] is True
+    assert "workflows" not in document["pending"]
     assert _read_published(site) == document
 
 

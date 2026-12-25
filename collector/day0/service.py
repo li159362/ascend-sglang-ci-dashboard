@@ -1,10 +1,12 @@
 """Day-0 collection service: parse recipes, apply status rules, publish status.
 
-The v1 page is intentionally pending-driven: the model list (P-01), Day-0
-workflow list (P-02) and checkpoint list/source (P-03) are still awaiting
-business answers, so the shipped config has ``models: []`` and the published
-``api/day0/status.json`` has ``available: false`` and
-``pending: ["model_list", "workflows", "checkpoint_source"]``. The recipe
+The page is pending-driven: P-02 (workflows) is answered (the three confirmed
+NPU workflows; manual ``full-test-npu.yml`` stays separate), while the model
+list (P-01), the required-recipe-cell rules (P-09) and the checkpoint
+list/source (P-03) are still awaiting business answers. The shipped config
+therefore has ``models: []`` and ``required_cells_pending: true``, and the
+published ``api/day0/status.json`` has ``available: false`` and
+``pending: ["model_list", "required_cells", "checkpoint_source"]``. The recipe
 parser still runs against the local sglang cache and reports readiness
 statistics (parsed files, NPU cells, images, limitations); those statistics are
 never added to ``models`` and are not presented as model coverage.
@@ -15,14 +17,17 @@ using these rules (NQ-04 / NQ-05/06 / NQ-07 / NQ-08/09):
 * **Required cells** come from the recipe cells with ``match.hw`` in
   ``a3``/``a5`` (``hw``/``variant``/``quant``/``strategy``/``nodes`` and any
   extra match dimensions). No separate required-cell list is requested.
-* **Status v1**: 14-day local window; ``nightly-test-npu.yml``,
-  ``nightly-pr-test-npu.yml`` and ``pr-test-npu.yml`` count; manual
-  ``full-test-npu.yml`` runs are kept out of the status (documented as
-  ``separate_not_counted``). ``shared_only`` means only shared/generic coverage
-  with no model-dedicated job. A model with no CI mapping is ``untested``; a
-  mapped model with no CI data source is ``none``; a mapped model with no job in
-  the window is ``not_scheduled``. CI mapping is ``job -> suite -> model`` via
-  the model's ``ci.suites`` / ``ci.shared_suites``; unmapped jobs never count.
+* **Status v1**: 14-day local window; the confirmed P-02 workflows
+  ``nightly-test-npu.yml``, ``nightly-pr-test-npu.yml`` and ``pr-test-npu.yml``
+  count; manual ``full-test-npu.yml`` runs are kept out of the status
+  (documented as ``separate_not_counted``). ``shared_only`` means only
+  shared/generic coverage with no model-dedicated job. A model with no CI
+  mapping is ``untested``; a mapped model with no CI data source is ``none``; a
+  mapped model with no job in the window is ``not_scheduled``. CI mapping is
+  ``job -> suite -> model`` via the model's ``ci.suites`` /
+  ``ci.shared_suites``; unmapped jobs never count. CI status is no longer
+  pending for P-02; it is pending/unavailable only while the model list (P-01)
+  or CI data is missing.
 * **CI pass rate** uses the newest job per mapped suite in the window. Only
   model-dedicated suites decide pass rate; shared suites count as coverage
   only. A model passes only when it has at least one dedicated result and every
@@ -32,9 +37,14 @@ using these rules (NQ-04 / NQ-05/06 / NQ-07 / NQ-08/09):
   (dedicated or shared). If the suite mapping carries cell dimensions
   (``variant``/``quant``/``strategy``/``nodes``) they must match the cell;
   otherwise coverage is hardware-level only (documented limitation, since CI
-  jobs do not carry quant/variant/strategy in v1). Coverage is ``pending``
-  while the workflows/mapping or CI data are not available; gaps are
-  ``missing``.
+  jobs do not carry quant/variant/strategy in v1). **P-09 pending:** while
+  ``required_cells_pending`` is true, required cells are only provisional (all
+  static A3/A5 cells from all matched recipes; 6 dynamic/no-static-cell A3/A5
+  recipes and A2 excluded), so cell statuses/matrix stay ``pending`` and the
+  summary required-cell block stays ``null``; model CI status/pass rate can
+  still be computed once the model list and CI data exist. Once P-09 is
+  answered, coverage is ``pending`` while the mapping or CI data are not
+  available; gaps are ``missing``.
 * **Images**: ``image.source`` is ``recipe`` or ``unknown``; a missing A3/A5
   recipe image is non-blocking (NQ-07 A) and reported as ``recipe 未声明``. A
   CI default image is never used as a recipe image.
@@ -49,10 +59,10 @@ using these rules (NQ-04 / NQ-05/06 / NQ-07 / NQ-08/09):
 point. ``client`` is accepted for interface symmetry with other collectors and
 is currently unused (no network access is required or performed). It parses
 ``data_dir/cache/sglang/docs/src/snippets/configs/**/*.jsx``, resolves the
-recipe commit from the local checkout, optionally loads CI observations from
-``site_dir/api/nightly-ci/runs/*.json`` (only when the workflow input is no
-longer pending), writes ``site_dir/api/day0/status.json`` atomically, and
-returns the published document.
+recipe commit from the local checkout, loads CI observations from
+``site_dir/api/nightly-ci/runs/*.json`` once a model list is configured
+(P-02 workflows are confirmed), writes ``site_dir/api/day0/status.json``
+atomically, and returns the published document.
 """
 
 from __future__ import annotations
@@ -167,7 +177,8 @@ def _fallback_config(source_path: str | None) -> Day0Config:
         {
             "version": 1,
             "models": [],
-            "status": {"workflows_pending": True},
+            "status": {"workflows_pending": False},
+            "required_cells_pending": True,
             "checkpoint_policy": {"source_pending": True},
         }
     )
@@ -252,9 +263,9 @@ def _load_ci_jobs(
 ) -> tuple[list[dict[str, Any]], bool, list[dict[str, str]]]:
     """Load CI job observations from published Nightly run details.
 
-    Only called when the workflow input is confirmed (``workflows_pending`` is
-    false). Returns ``(jobs, available, warnings)``; a missing run-detail
-    directory is reported as an actionable warning and ``available=False``.
+    Only called when a model list is configured (P-02 workflows are confirmed).
+    Returns ``(jobs, available, warnings)``; a missing run-detail directory is
+    reported as an actionable warning and ``available=False``.
     """
     generated_at = at
     runs_dir = site_dir / "api" / "nightly-ci" / "runs"
@@ -776,7 +787,7 @@ def _status_detail(
     mapping_exists: bool,
 ) -> str:
     if status == "pending":
-        return "CI workflow mapping pending business confirmation (P-02)"
+        return "CI status pending model list/CI data"
     if status == "untested":
         return "no CI suite mapping configured for this model"
     if status == "none":
@@ -876,7 +887,10 @@ def _build_ci_block(
     """
     mapping_entries = _mapping_entries(model)
     mapping_exists = bool(mapping_entries)
-    mapping_pending = config.workflows_pending
+    # P-02 workflows are confirmed; CI status no longer waits on P-02. P-09
+    # required-cell rules are pending by default, so cell coverage stays pending
+    # while the pass rate/status can still be computed from mapped CI jobs.
+    required_cells_pending = config.required_cells_pending
     required_cells = [dict(cell) for cell in recipe.get("required_cells", [])]
 
     def base_ci(
@@ -897,9 +911,11 @@ def _build_ci_block(
             "groups": groups,
             "jobs": jobs,
             "coverage_matrix": _matrix_from_cells(
-                cells, mapping_pending or not mapping_exists or not ci_available
+                cells,
+                required_cells_pending or not mapping_exists or not ci_available,
             ),
             "mapping_status": mapping_status,
+            "required_cells_pending": required_cells_pending,
             "coverage_basis": "mapping_dims_or_hardware",
             "window_days": config.window_days,
             "include_workflows": list(config.include_workflows),
@@ -916,17 +932,6 @@ def _build_ci_block(
             item["suites"] = []
             cells.append(item)
         return cells
-
-    if mapping_pending:
-        cells = pending_or_unavailable_cells("pending")
-        ci = base_ci(mapping_status="pending", jobs=[], cells=cells, groups=[])
-        return (
-            ci,
-            "pending",
-            _status_detail("pending", dedicated=[], shared=[], config=config, mapping_exists=False),
-            "pending",
-            cells,
-        )
 
     if not mapping_exists:
         cells = pending_or_unavailable_cells("pending")
@@ -976,18 +981,22 @@ def _build_ci_block(
     groups = [group for group in _GROUP_ORDER if group in group_set]
     groups.extend(sorted(group_set - set(groups)))
 
-    # Evaluate coverage for every required cell.
-    cells: list[dict[str, Any]] = []
-    for cell in required_cells:
-        covering = [
-            (entry, job)
-            for entry, job in matched
-            if _mapping_covers_cell(entry, job, cell)
-        ]
-        item = dict(cell)
-        item["status"] = "covered" if covering else "missing"
-        item["suites"] = sorted({entry["suite"] for entry, _job in covering})
-        cells.append(item)
+    # Evaluate coverage for every required cell, unless P-09 required-cell rules
+    # are still pending: then all cells stay pending and coverage is not claimed.
+    if required_cells_pending:
+        cells = pending_or_unavailable_cells("pending")
+    else:
+        cells = []
+        for cell in required_cells:
+            covering = [
+                (entry, job)
+                for entry, job in matched
+                if _mapping_covers_cell(entry, job, cell)
+            ]
+            item = dict(cell)
+            item["status"] = "covered" if covering else "missing"
+            item["suites"] = sorted({entry["suite"] for entry, _job in covering})
+            cells.append(item)
 
     # Status from the dedicated jobs (shared jobs count as coverage only).
     verdicts = [job["verdict"] for _entry, job in dedicated]
@@ -1024,7 +1033,7 @@ def _build_ci_block(
             "pass_rate": round(100.0 * passing / rated, 1) if rated else None,
         }
     )
-    ci["coverage_matrix"] = _matrix_from_cells(cells, False)
+    ci["coverage_matrix"] = _matrix_from_cells(cells, required_cells_pending)
 
     if not dedicated:
         field_status = "partial"
@@ -1180,7 +1189,7 @@ def _build_summary(
         for record in records
         if record["fields_status"].get("recipe") in ("confirmed", "partial")
     )
-    if config.workflows_pending or not ci_available:
+    if not ci_available:
         with_ci: int | None = None
         ci_summary = {"jobs_passing": None, "jobs_rated": None, "pass_rate": None}
     else:
@@ -1212,9 +1221,16 @@ def _build_summary(
         for record in records
     )
     has_mapping = any(_mapping_entries(model) for model in config.models)
-    if config.workflows_pending or not has_mapping or not ci_available:
+    if config.required_cells_pending:
+        # P-09 pending: no final required-cell coverage or total is claimed, even
+        # though CI pass rate/status above can be computed.
         covered: int | None = None
         missing: int | None = None
+        total: int | None = None
+    elif not has_mapping or not ci_available:
+        covered = None
+        missing = None
+        total = total_cells if records else None
     else:
         covered = sum(
             1
@@ -1228,6 +1244,7 @@ def _build_summary(
             for cell in (record.get("recipe") or {}).get("required_cells") or []
             if cell.get("status") == "missing"
         )
+        total = total_cells
     return {
         "models": len(records),
         "by_status": by_status,
@@ -1239,7 +1256,7 @@ def _build_summary(
         "required_cells": {
             "covered": covered,
             "missing": missing,
-            "total": total_cells if records else None,
+            "total": total,
         },
     }
 
@@ -1338,6 +1355,12 @@ def _recipe_parser_block(
                 if config.model_list_pending
                 else "The model list comes from config/day0_models.yml."
             )
+            + (
+                " Required-cell rules are pending (P-09); all static A3/A5 cells are provisional"
+                " (A2 and dynamic/no-static-cell recipes excluded)."
+                if config.required_cells_pending
+                else ""
+            )
         ),
     }
 
@@ -1357,20 +1380,27 @@ def _modules_block(
         }
 
     model_pending = config.model_list_pending
+    required_pending = config.required_cells_pending
     signals_status = (
         "pending"
         if model_pending
-        else ("partial" if config.workflows_pending else "ready")
+        else ("partial" if required_pending else "ready")
     )
+    required_state = {
+        "status": "pending" if required_pending else "ready",
+        "pending": [pending_ids["required_cells"]] if required_pending and "required_cells" in pending_ids else [],
+    }
     return {
         "models": state("pending" if model_pending else "ready", "model_list" if model_pending else None),
         "ci": state(
-            "pending"
-            if config.workflows_pending
-            else ("ready" if ci_available else "unavailable"),
-            "workflows" if config.workflows_pending else None,
+            "pending" if model_pending else ("ready" if ci_available else "unavailable"),
+            "model_list" if model_pending else None,
         ),
-        "recipes": {"status": recipe_status, "pending": []},
+        "recipes": {
+            "status": recipe_status,
+            "pending": [pending_ids["required_cells"]] if required_pending and "required_cells" in pending_ids else [],
+        },
+        "required_cells": required_state,
         "checkpoints": state(
             "pending" if config.checkpoint_source_pending else "ready",
             "checkpoint_source" if config.checkpoint_source_pending else None,
@@ -1405,9 +1435,10 @@ def _source_block(
         "npu_cells": stats.get("npu_cells") if stats else None,
         "prs_source": "pending",
         "prs_source_pending": True,
-        "ci_source": "pending" if config.workflows_pending else config.ci_source,
-        "ci_source_pending": config.workflows_pending,
+        "ci_source": config.ci_source,
+        "ci_source_pending": False,
         "ci_data_loaded": bool(ci_available),
+        "required_cells_pending": config.required_cells_pending,
         "cookbook_base_url": config.cookbook_base_url,
     }
 
@@ -1469,10 +1500,13 @@ def collect_day0(
     empty-model status document rather than an invalid/partial JSON file.
 
     ``ci_jobs`` lets a caller (or a test) supply normalized CI observations;
-    when omitted and the workflow input is confirmed, jobs are read from the
-    published Nightly run details under ``site_dir/api/nightly-ci/runs``. While
-    ``workflows_pending`` is true no CI data affects model statuses: rows stay
-    ``pending``. ``client`` is accepted for interface symmetry and is unused.
+    when omitted and a model list is configured, jobs are read from the
+    published Nightly run details under ``site_dir/api/nightly-ci/runs``
+    (P-02 workflows are confirmed). With no model list, no CI data is loaded and
+    no CI-source warning is raised. ``required_cells_pending`` (P-09) keeps
+    required-cell coverage/statuses and the summary required-cell block pending
+    even when CI pass-rate/status is computed. ``client`` is accepted for
+    interface symmetry and is unused.
 
     The document is written atomically to ``site_dir/api/day0/status.json`` and
     returned.
@@ -1588,7 +1622,9 @@ def collect_day0(
         error=recipe_error,
     )
 
-    # CI observations are only loaded/used when the workflow input is confirmed.
+    # P-02 workflows are confirmed. CI observations are loaded only once a model
+    # list exists (P-01); with no models there is nothing to map, so no CI-source
+    # warning/degraded state is raised for the pending page.
     ci_available = False
     ci_loaded = False
     ci_observations: list[Mapping[str, Any]] | None = None
@@ -1596,7 +1632,7 @@ def collect_day0(
         ci_observations = list(ci_jobs)
         ci_available = True
         ci_loaded = True
-    elif not resolved_config.workflows_pending:
+    elif resolved_config.models:
         ci_observations, ci_available, ci_warnings = _load_ci_jobs(
             site_path, resolved_config, at=generated_at
         )
@@ -1654,10 +1690,17 @@ def collect_day0(
             "manual_workflows": list(resolved_config.manual_workflows),
             "manual_policy": resolved_config.manual_policy,
             "shared_only_definition": resolved_config.shared_only_definition,
-            "workflows_pending": resolved_config.workflows_pending,
-            "mapping": "pending" if resolved_config.workflows_pending else "configured",
+            # P-02 answered: workflows are confirmed; mapping is per-model config.
+            "workflows_pending": False,
+            "mapping": "configured",
             "coverage_basis": "mapping_dims_or_hardware",
-            "ci_source": "nightly-ci run details" if not resolved_config.workflows_pending else "pending",
+            "ci_source": "nightly-ci run details",
+        },
+        "required_cells": {
+            "pending": resolved_config.required_cells_pending,
+            "provisional_basis": "all_static_a3_a5_cells_from_all_matched_recipes",
+            "excludes": ["a2", "dynamic_no_static_cells"],
+            "pending_id": "P-09",
         },
         "image": dict(resolved_config.image_policy),
         "checkpoint": dict(resolved_config.checkpoint_policy),

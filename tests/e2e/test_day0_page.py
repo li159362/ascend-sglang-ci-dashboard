@@ -135,7 +135,7 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
     assert "bi-rocket-takeoff" in html
     assert "Ascend NPU coverage for the confirmed Day-0 model list" in html
     assert 'id="day0-image"' in html
-    assert "CI image filter (pending P-02)" in html
+    assert "CI image filter (not available)" in html
     assert 'id="day0-shot"' in html
     assert "Copy as image" in html
     assert 'data-no-capture' in html
@@ -170,7 +170,10 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
     # Loading text and empty/pending model row in the AMD table skeleton.
     assert "Loading the day-0 models..." in html
     assert "Model list not confirmed yet" in html
-    assert "Pending business inputs: model list (P-01), workflows (P-02), checkpoint list/source (P-03)" in html
+    assert "Pending business inputs: model list (P-01), required recipe cells (P-09), checkpoint list/source (P-03)" in html
+    assert "Required-cell rules are provisional (P-09)" in html
+    assert "P-09" in html
+    assert "P-02" not in html  # P-02 answered: no longer a pending/page input
 
     # Models table mirrors AMD columns (NPU mapping) + chevron.
     for header in (
@@ -198,6 +201,13 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
         "Cause",
         "Fix",
         "Warnings and pending inputs are collapsed under",
+        "Required recipe cells (P-09 pending)",
+        "multiple recipe options",
+        "14 recipes / 40 NPU cells",
+        "36 verified / 4 unverified",
+        "dynamic/no-static-cell A3/A5 recipes (6)",
+        "runModes=python",
+        "Required-cell coverage stays pending until P-09 is answered",
         "recipe 未声明",
         "non-blocking (NQ-07 A)",
         "never a CI default image",
@@ -238,6 +248,10 @@ def test_day0_assets_are_local_and_reference_status_endpoint(served_day0):
     assert "NPU tests: not collected" in js
     assert "NPU PRs not connected" in js
     assert "Cause/Fix PRs: not collected" in js
+    assert "Required-cell coverage pending (P-09)" in js
+    assert "Pending required-cell rules (P-09)" in js
+    assert "CI image filter (not available)" in js
+    assert "Pending workflows (P-02)" not in js
     # The only fetch target is the same-origin Day-0 status JSON.
     assert re.findall(r"fetch\(([^;]+)\);", js) == [
         'apiUrl("/api/day0/status.json"), { cache: "no-store" }'
@@ -280,10 +294,23 @@ def test_day0_status_json_is_pending_contract_and_matches_service_output(served_
     assert document["models"] == []
     assert document["families"] == []
     assert document["signals"] == []
-    assert document["pending"] == ["model_list", "workflows", "checkpoint_source"]
-    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-02", "P-03"]
+    assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-09", "P-03"]
     assert [item["key"] for item in document["pending_details"]] == document["pending"]
     assert all(item["description"].strip() for item in document["pending_details"])
+    assert all(item["current_handling"].strip() for item in document["pending_details"])
+    p09 = document["pending_details"][1]
+    assert p09["label"] == "Required recipe cells"
+    assert "multiple recipe options" in p09["description"]
+    assert "all static A3/A5 cells" in p09["description"]
+    assert "4 unverified" in p09["description"]
+    assert "runModes=python" in p09["description"]
+    assert "14 recipes / 40 NPU cells" in p09["current_handling"]
+    assert "36 verified / 4 unverified" in p09["current_handling"]
+    assert "Dynamic / no-static-cell A3/A5 recipes (6)" in p09["current_handling"]
+    assert "A2 are excluded" in p09["current_handling"]
+    assert "workflows" not in [item["key"] for item in document["pending_details"]]
+    assert "P-02" not in [item["id"] for item in document["pending_details"]]
     assert document["degraded"] is False
     assert document["warnings"] == []
 
@@ -316,12 +343,26 @@ def test_day0_status_json_is_pending_contract_and_matches_service_output(served_
     # Recipe-parser stats never leak into model rows or summary coverage.
     assert document["sources"]["recipes_parsed"] == 3
     assert document["sources"]["recipe_commit"] == FIXTURE_COMMIT
-    assert document["sources"]["ci_source"] == "pending"
+    # P-02 answered: workflows confirmed; no CI load/warning while P-01 is pending.
+    assert document["sources"]["ci_source"] == "nightly-ci"
+    assert document["sources"]["ci_source_pending"] is False
+    assert document["sources"]["ci_data_loaded"] is False
+    assert document["sources"]["required_cells_pending"] is True
     assert document["sources"]["prs_source"] == "pending"
-    assert document["modules"]["models"]["status"] == "pending"
-    assert document["modules"]["ci"]["status"] == "pending"
-    assert document["modules"]["recipes"]["status"] == "ready"
+    assert document["modules"]["models"] == {"status": "pending", "pending": ["P-01"]}
+    assert document["modules"]["ci"] == {"status": "pending", "pending": ["P-01"]}
+    assert document["modules"]["recipes"] == {"status": "ready", "pending": ["P-09"]}
+    assert document["modules"]["required_cells"] == {"status": "pending", "pending": ["P-09"]}
+    assert document["modules"]["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
     assert document["rules"]["status"]["window_days"] == 14
+    assert document["rules"]["status"]["workflows_pending"] is False
+    assert document["rules"]["status"]["mapping"] == "configured"
+    assert document["rules"]["required_cells"] == {
+        "pending": True,
+        "provisional_basis": "all_static_a3_a5_cells_from_all_matched_recipes",
+        "excludes": ["a2", "dynamic_no_static_cells"],
+        "pending_id": "P-09",
+    }
     assert document["rules"]["image"]["missing_label"] == "recipe 未声明"
 
 

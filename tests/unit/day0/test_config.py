@@ -21,9 +21,11 @@ def test_shipped_config_is_pending_and_empty():
     assert config.timezone == "Asia/Shanghai"
     assert config.models == ()
     assert config.model_list_pending is True
-    assert config.workflows_pending is True
+    # P-02 answered: workflows are confirmed; P-09 required cells are pending.
+    assert config.workflows_pending is False
+    assert config.required_cells_pending is True
     assert config.checkpoint_source_pending is True
-    assert config.pending_keys() == ("model_list", "workflows", "checkpoint_source")
+    assert config.pending_keys() == ("model_list", "required_cells", "checkpoint_source")
     assert config.window_days == 14
     assert config.include_workflows == DEFAULT_INCLUDE_WORKFLOWS
     assert config.include_workflows == (
@@ -42,20 +44,38 @@ def test_shipped_config_is_pending_and_empty():
     assert config.checkpoint_policy["verify_available"] is False
     assert config.checkpoint_policy["model_inventory_gate"] is False
     assert config.checkpoint_policy["runner_cache_shown"] is False
+
     details = config.pending_details()
-    assert [item["id"] for item in details] == ["P-01", "P-02", "P-03"]
+    assert [item["id"] for item in details] == ["P-01", "P-09", "P-03"]
     assert [item["key"] for item in details] == [
         "model_list",
-        "workflows",
+        "required_cells",
         "checkpoint_source",
     ]
     assert [item["label"] for item in details] == [
         "Model list",
-        "Workflows",
+        "Required recipe cells",
         "Checkpoint list/source",
     ]
     assert all(item["description"].strip() for item in details)
+    assert all(item["current_handling"].strip() for item in details)
     assert all(item["status"] == "pending" for item in details)
+    # P-02 no longer appears as a pending input.
+    assert "workflows" not in [item["key"] for item in details]
+    assert "P-02" not in [item["id"] for item in details]
+
+    p09 = details[1]
+    assert p09["priority"] == "P0"
+    assert "multiple recipe options" in p09["description"]
+    assert "all static A3/A5 cells" in p09["description"]
+    assert "4 unverified" in p09["description"]
+    assert "runModes=python" in p09["description"]
+    assert "14 recipes / 40 NPU cells" in p09["current_handling"]
+    assert "36 verified / 4 unverified" in p09["current_handling"]
+    assert "Dynamic / no-static-cell A3/A5 recipes (6)" in p09["current_handling"]
+    assert "A2 are excluded" in p09["current_handling"]
+    assert "required_cells_pending: false" in p09["resolution"]
+
     assert config.workflow_groups["nightly-test-npu.yml"] == "nightly"
     assert config.workflow_groups["pr-test-npu.yml"] == "pr"
     assert config.workflow_aliases["npu_nightly"] == "nightly-test-npu.yml"
@@ -64,12 +84,12 @@ def test_shipped_config_is_pending_and_empty():
 def test_pending_keys_are_derived_from_state_not_stale_yaml_entries():
     raw = base_config(
         [model("demo", "Demo", "Demo", ci={"suites": ["suite-a"]})],
-        workflows_pending=False,
+        required_cells_pending=False,
         checkpoint_source_pending=False,
     )
     raw["pending"] = [
         {"id": "P-01", "key": "model_list", "label": "Model list"},
-        {"id": "P-02", "key": "workflows", "label": "Workflows"},
+        {"id": "P-09", "key": "required_cells", "label": "Required recipe cells"},
         {"id": "P-03", "key": "checkpoint_source", "label": "Checkpoints"},
     ]
     config = parse_config_dict(raw)
@@ -80,19 +100,52 @@ def test_pending_keys_are_derived_from_state_not_stale_yaml_entries():
 def test_models_present_removes_only_model_list_pending():
     raw = base_config(
         [model("demo", "Demo", "Demo")],
-        workflows_pending=True,
+        required_cells_pending=True,
         checkpoint_source_pending=True,
     )
     config = parse_config_dict(raw)
     assert config.model_list_pending is False
-    assert config.pending_keys() == ("workflows", "checkpoint_source")
+    assert config.pending_keys() == ("required_cells", "checkpoint_source")
     assert [item["key"] for item in config.pending_details()] == [
-        "workflows",
+        "required_cells",
         "checkpoint_source",
     ]
     # Default copy is generated when the YAML does not provide pending items.
-    assert [item["id"] for item in config.pending_details()] == ["P-02", "P-03"]
-    assert config.pending_details()[0]["label"] == "Workflows"
+    details = config.pending_details()
+    assert [item["id"] for item in details] == ["P-09", "P-03"]
+    assert details[0]["label"] == "Required recipe cells"
+    assert "multiple recipe options" in details[0]["description"]
+    assert "14 recipes / 40 NPU cells" in details[0]["current_handling"]
+    assert details[1]["label"] == "Checkpoint list/source"
+
+
+def test_workflows_are_no_longer_a_pending_key_even_if_legacy_flag_is_set():
+    raw = base_config(
+        [model("demo", "Demo", "Demo")],
+        required_cells_pending=False,
+        checkpoint_source_pending=False,
+    )
+    raw["status"]["workflows_pending"] = True
+    raw["pending"] = [{"id": "P-02", "key": "workflows", "label": "Workflows"}]
+    config = parse_config_dict(raw)
+    assert config.workflows_pending is True  # parsed metadata only
+    assert config.pending_keys() == ()
+    assert config.pending_details() == []
+
+
+def test_required_cells_pending_defaults_true_and_can_be_disabled():
+    default_config = parse_config_dict({"version": 1, "models": []})
+    assert default_config.required_cells_pending is True
+    assert "required_cells" in default_config.pending_keys()
+    disabled = parse_config_dict(
+        {
+            "version": 1,
+            "models": [{"key": "k", "name": "N", "family": "F"}],
+            "required_cells_pending": False,
+        }
+    )
+    assert disabled.required_cells_pending is False
+    assert "required_cells" not in disabled.pending_keys()
 
 
 def test_models_schema_accepts_explicit_recipes_and_ci_mapping():
@@ -163,6 +216,7 @@ def test_models_schema_accepts_explicit_recipes_and_ci_mapping():
             "workflow_groups",
         ),
         ({"version": 1, "status": {"workflows_pending": "yes"}}, "workflows_pending"),
+        ({"version": 1, "required_cells_pending": "yes"}, "required_cells_pending"),
         ({"version": 1, "pending": [{"id": "P-01"}]}, "pending[0].key"),
         (
             {
