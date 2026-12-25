@@ -1,0 +1,112 @@
+name: Collect and deploy dashboard
+
+# Refresh cadence: every 20 minutes.
+# GitHub's schedule trigger is best-effort (it can be delayed or skipped under
+# load), so the primary trigger is an external workflow_dispatch call every
+# 20 minutes (see deploy/cloudflare-worker/). The schedule below is a fallback.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/20 * * * *"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: collect-deploy
+  cancel-in-progress: false
+
+jobs:
+  collect-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install collector
+        run: python -m pip install -e .
+
+      - name: Restore data caches
+        uses: actions/cache@v4
+        with:
+          path: data/cache
+          key: npu-data-${{ github.run_id }}
+          restore-keys: |
+            npu-data-
+
+      - name: Prepare sglang clone
+        run: |
+          set -euo pipefail
+          if [ ! -d data/cache/sglang/.git ]; then
+            git clone --filter=blob:none --sparse --shallow-since="2026-09-01" \
+              https://github.com/sgl-project/sglang.git data/cache/sglang
+          else
+            git -C data/cache/sglang fetch origin main
+            git -C data/cache/sglang reset --hard FETCH_HEAD
+          fi
+          git -C data/cache/sglang sparse-checkout set \
+            test/registered python/sglang/test/ci scripts/ci \
+            python/sglang/multimodal_gen/test docs/src/snippets/configs .github/workflows
+
+      - name: Collect Coverage
+        id: coverage
+        continue-on-error: true
+        run: python -m collector.cli collect coverage --site site --data data
+
+      - name: Collect NPU PRs (incremental)
+        id: npu
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.SGLANG_READ_TOKEN }}
+        run: python -m collector.cli collect npu-prs --site site --data data
+
+      - name: Collect Nightly CI
+        id: nightly
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.SGLANG_READ_TOKEN }}
+        run: >-
+          python -m collector.cli collect nightly-ci
+          --site site --data data --days 14 --max-log-jobs 6
+
+      - name: Collect Day-0
+        id: day0
+        continue-on-error: true
+        run: python -m collector.cli collect day0 --site site --data data
+
+      - name: Build site
+        run: >-
+          python scripts/build_site.py
+          --web web --site site --config config/app.yml
+          --base-path /ascend-sglang-ci-dashboard
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Report collector failures
+        if: >-
+          steps.coverage.outcome == 'failure' || steps.npu.outcome == 'failure' ||
+          steps.nightly.outcome == 'failure' || steps.day0.outcome == 'failure'
+        run: |
+          echo "One or more collectors failed: coverage=${{ steps.coverage.outcome }} npu=${{ steps.npu.outcome }} nightly=${{ steps.nightly.outcome }} day0=${{ steps.day0.outcome }}"
+          exit 1

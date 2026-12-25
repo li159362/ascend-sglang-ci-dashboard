@@ -1063,3 +1063,26 @@ def test_script_entrypoint_builds_site(tmp_path: Path) -> None:
     assert (
         site_dir / "static" / "vendor" / "bootstrap-icons" / "fonts" / "bootstrap-icons.woff2"
     ).is_file()
+
+def test_main_base_path_override_for_project_pages(tmp_path: Path, capsys) -> None:
+    site_dir = tmp_path / "site"
+    assert main(
+        [
+            "--web",
+            str(WEB_DIR),
+            "--site",
+            str(site_dir),
+            "--config",
+            str(APP_CONFIG_PATH),
+            "--base-path",
+            "/ascend-sglang-ci-dashboard",
+        ]
+    ) == 0
+    html = (site_dir / "nightly-ci" / "index.html").read_text(encoding="utf-8")
+    assert '/ascend-sglang-ci-dashboard/static/js/nightly.js' in html
+    assert "/ascend-sglang-ci-dashboard/nightly-ci/" in html
+    root = (site_dir / "index.html").read_text(encoding="utf-8")
+    assert "url=/ascend-sglang-ci-dashboard/nightly-ci/" in root
+    app = extract_app_config(html) if "extract_app_config" in globals() else None
+    assert "ascend-sglang-ci-dashboard" in html
+    assert "Built site in" in capsys.readouterr().out

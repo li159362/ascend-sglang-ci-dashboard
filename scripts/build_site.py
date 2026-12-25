@@ -414,6 +414,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_CONFIG_PATH,
         help=f"site config YAML (default: {DEFAULT_CONFIG_PATH})",
     )
+    parser.add_argument(
+        "--base-path",
+        default=None,
+        help=(
+            "override base_path from the config for this build "
+            "(e.g. /ascend-sglang-ci-dashboard for project GitHub Pages); "
+            "leave unset to use the config value"
+        ),
+    )
     return parser
 
 
@@ -422,6 +431,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         config = load_app_config(args.config)
+        if args.base_path is not None:
+            config = validate_app_config({**config, "base_path": args.base_path})
         build_site(Path(args.web), Path(args.site), config)
     except (OSError, TypeError, ValueError, TemplateError, yaml.YAMLError) as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -1,0 +1,14 @@
+name = "ascend-dashboard-cron"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["*/20 * * * *"]
+
+[vars]
+OWNER = "li159362"
+REPO = "ascend-sglang-ci-dashboard"
+
+# GH_DISPATCH_TOKEN is a secret, not a plain var. Set it with:
+#   wrangler secret put GH_DISPATCH_TOKEN
+# (fine-grained PAT with Actions: write on OWNER/REPO only; no Contents write).
