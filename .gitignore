@@ -8,3 +8,7 @@ __pycache__/
 .superpowers/
 *:Zone.Identifier
 .wrangler/
+
+# Internal business/research documents: local only, never committed/pushed
+昇腾SGLang-CI看板*
+AMD-Day0-*
