@@ -706,6 +706,8 @@ def served_site(tmp_path_factory: pytest.TempPathFactory):
 
 NIGHTLY_IDS = (
     "nightly-header",
+    "cache-status",
+    "nightly-shot",
     "refresh-button",
     "window-switch",
     "workflow-actions",
@@ -731,16 +733,30 @@ NIGHTLY_IDS = (
     "trend-chart",
     "trend-placeholder",
     "test-results",
-    "run-actions",
+    "runReportLink",
+    "runReportLabel",
     "selected-jobs-label",
-    "run-select",
-    "hardware-filter",
-    "only-failed",
     "jobs-placeholder",
     "jobs-content",
-    "run-meta",
-    "jobs-note",
     "job-rows",
+    "prCard",
+    "prCount",
+    "prFilterLabel",
+    "prDate",
+    "prUpdated",
+    "prGroup",
+    "prImage",
+    "prUnlinked",
+    "prBotComments",
+    "prShot",
+    "prBody",
+    "reportCard",
+    "reportDate",
+    "reportStatus",
+    "reportSnapshot",
+    "reportIssueLink",
+    "reportIssueLabel",
+    "reportBody",
     "matrix-card",
     "show-passing-jobs",
     "matrix-hardware-filter",
@@ -751,7 +767,14 @@ NIGHTLY_IDS = (
     "matrix-body",
     "matrix-legend",
     "matrix-slot-coverage",
+    "boardCard",
+    "boardRange",
+    "boardCauses",
+    "boardCausesCount",
+    "boardFixes",
+    "boardFixesCount",
     "updated-at",
+    "timeZoneSelect",
     "timezone-label",
 )
 EXPECTED_SCRIPTS = [
@@ -811,6 +834,75 @@ def test_served_page_references_vendored_stack_and_amd_clone_hooks(
     assert 'id="workflow-actions"' in html
     for expected_id in NIGHTLY_IDS:
         assert f'id="{expected_id}"' in html, f"missing hook id={expected_id}"
+
+    # AMD module order: top row, Cause & Fix PRs, CI Monitor Daily Report, Job Status Matrix,
+    # CI Failures by PR Author. NPU does not collect the CI Monitor report, so those cards are
+    # present as empty/pending placeholders (never fake PR data).
+    order = [
+        html.index('id="nightly-top"'),
+        html.index('id="prCard"'),
+        html.index('id="reportCard"'),
+        html.index('id="matrix-card"'),
+        html.index('id="boardCard"'),
+    ]
+    assert order == sorted(order)
+    assert '<i class="bi bi-git"></i> Cause &amp; Fix PRs' in html
+    assert '<i class="bi bi-journal-text"></i> CI Monitor Daily Report' in html
+    assert '<i class="bi bi-people"></i> CI Failures by PR Author' in html
+    assert "No CI Monitor report is collected for NPU yet" in html
+    assert "No CI Monitor daily report is collected for NPU yet" in html
+    assert "no PR data is fabricated" in html
+    assert "no narrative, clusters or run analysis are fabricated" in html
+    assert "Daily report (pending)" in html
+    assert "CI Monitor daily report is not collected for NPU yet" in html
+    assert "Copy as image" in html
+    assert html.count("data-no-capture") >= 10
+    assert html.count('data-no-capture') == html.lower().count('data-no-capture')
+    for select_id in ("prDate", "reportDate", "prGroup", "prImage"):
+        select_tag = re.search(rf'<select\b[^>]*\bid="{select_id}"[^>]*>', html).group(0)
+        assert "disabled" in select_tag, select_id
+    assert "disabled" in re.search(r'<button\b[^>]*\bid="prShot"[^>]*>', html).group(0)
+    # AMD's nine overview columns + six Test Results columns.
+    overview_head = re.search(
+        r'<table[^>]*\bid="overview-table"[^>]*>[\s\S]*?<thead[^>]*>([\s\S]*?)</thead>',
+        html,
+    )
+    assert overview_head is not None
+    overview_headers = [
+        " ".join(re.sub(r"<[^>]+>", " ", cell).split())
+        for cell in re.findall(r"<th\b[^>]*>([\s\S]*?)</th>", overview_head.group(1))
+    ]
+    assert overview_headers == [
+        "Date",
+        "Workflow",
+        "Jobs Passed",
+        "Failed",
+        "Skip/ Cncl",
+        "Tests Passed",
+        "Pass Rate",
+        "Duration",
+        "Run",
+    ]
+    results_head = re.search(
+        r'<table[^>]*class="table table-sm table-hover table-wrap mb-0 results-table"[\s\S]*?<thead[^>]*>([\s\S]*?)</thead>',
+        html,
+    )
+    assert results_head is not None
+    results_headers = [
+        " ".join(re.sub(r"<[^>]+>", " ", cell).split())
+        for cell in re.findall(r"<th\b[^>]*>([\s\S]*?)</th>", results_head.group(1))
+    ]
+    assert results_headers == ["Job Name", "Status", "Duration", "Log", "Cause PR", "In-flight fix"]
+    assert 'id="run-actions"' not in html
+    assert 'id="run-select"' not in html
+    assert 'id="hardware-filter"' not in html
+    assert 'id="only-failed"' not in html
+    assert 'id="run-meta"' not in html
+    assert 'id="jobs-note"' not in html
+    assert 'id="window-range"' not in html
+    # AMD's global timezone select comes from the shared shell; Copy as image is page-owned.
+    assert 'id="timeZoneSelect"' in html
+    assert 'onchange="setDisplayTimeZone(this.value)"' in html
     for old_hook in OLD_CUSTOM_HOOKS:
         assert old_hook not in html, f"old custom hook still served: {old_hook}"
     assert 'id="run-summary"' not in html
@@ -832,11 +924,15 @@ def test_served_page_references_vendored_stack_and_amd_clone_hooks(
         "miles",
         "amd bot",
         "amd prs",
-        "ci monitor daily report",
-        "cause & fix",
-        "ci failures by pr author",
+        "amd-bot",
+        "rocm",
+        "mi355x",
     ):
         assert marker not in lowered, f"unexpected external/forbidden reference: {marker}"
+    # AMD-only report module titles ARE expected now (as pending placeholders), not forbidden.
+    assert "cause &amp; fix prs" in lowered
+    assert "ci monitor daily report" in lowered
+    assert "ci failures by pr author" in lowered
     assert re.search(r"\bNV\b", html) is None
     assert not re.search(r"\bline-card", lowered)
 
@@ -849,6 +945,25 @@ def test_served_page_references_vendored_stack_and_amd_clone_hooks(
     assert b"data-retry-run" in nightly_js
     assert b"/api/nightly-ci/status-days-" in nightly_js
     assert b"NVIDIA" not in nightly_js
+    # Page-owned Copy as image uses the locally vendored html2canvas lazily (no CDN).
+    assert b"/static/vendor/html2canvas/html2canvas.min.js" in nightly_js
+    assert b"html2canvas" in nightly_js
+    assert b"copied" not in nightly_js.lower() or b"Copied image" in nightly_js
+    assert b"cdn.jsdelivr" not in nightly_js.lower()
+    assert b"https://cdn" not in nightly_js.lower()
+    # AMD timezone/shell helpers are used, not re-implemented: the page redraws in place on change.
+    assert b"displayTimeZoneId" in nightly_js
+    assert b"onTimeZoneChange" in nightly_js
+    # Removed NPU-only Test Results hooks stay gone from the controller.
+    for stale in (
+        b'el("run-select")',
+        b'el("run-actions")',
+        b'el("only-failed")',
+        b'el("run-meta")',
+        b'el("jobs-note")',
+        b'el("window-range")',
+    ):
+        assert stale not in nightly_js, f"stale hook {stale!r} in nightly.js"
 
 
 def test_served_site_exposes_snapshot_run_detail_and_local_assets(
@@ -862,6 +977,20 @@ def test_served_site_exposes_snapshot_run_detail_and_local_assets(
     assert len(chart) > 100_000
     assert b"Chart.js v4.6.3" in chart[:400]
 
+    # html2canvas 1.4.1 for Copy as image, served locally (AMD loads it from a CDN).
+    status, headers, h2c = http_get(f"{base_url}/static/vendor/html2canvas/html2canvas.min.js")
+    assert status == 200
+    assert "javascript" in headers.get("content-type", "")
+    assert len(h2c) > 100_000
+    assert b"html2canvas 1.4.1" in h2c[:400]
+    assert b"sourceMappingURL" not in h2c
+    status, headers, h2c_license = http_get(f"{base_url}/static/vendor/html2canvas/LICENSE")
+    assert status == 200
+    assert b"Permission is hereby granted" in h2c_license
+    status, headers, h2c_version = http_get(f"{base_url}/static/vendor/html2canvas/VERSION")
+    assert status == 200
+    assert b"html2canvas@1.4.1" in h2c_version
+
     status, headers, render_js = http_get(f"{base_url}/static/js/nightly-render.js")
     assert status == 200
     assert "javascript" in headers.get("content-type", "")
@@ -874,8 +1003,19 @@ def test_served_site_exposes_snapshot_run_detail_and_local_assets(
         b"export function trendSeries",
         b"export function renderWarnings",
         b"export function githubMenuLinks",
+        b"export function matrixPassTotals",
+        b"export function runMetaTitle",
+        b"export function formatTimestamp",
+        b"export function setActiveTimeZone",
     ):
         assert exported in render_js, f"render module missing {exported!r}"
+    for removed in (
+        b"export function runSelectOptions",
+        b"export function renderRunMeta",
+        b"export function jobFiltersNote",
+        b"export function describeFilters",
+    ):
+        assert removed not in render_js, f"removed helper still exported: {removed!r}"
     assert b"export function renderLineCards" not in render_js
     assert b"export function renderLineChips" not in render_js
     assert b"NVIDIA" not in render_js

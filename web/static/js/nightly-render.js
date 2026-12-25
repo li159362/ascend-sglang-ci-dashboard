@@ -35,6 +35,12 @@
 
 const DASH = "\u2014";
 const DISPLAY_TIMEZONE = "Asia/Shanghai";
+
+/* Wall-clock display zone for every helper below. Pure imports/tests default to
+ * Asia/Shanghai (the snapshot's grouping zone); the page controller calls
+ * setActiveTimeZone() with the viewer's choice (undefined/"local" = the
+ * viewer's own zone, like AMD's timezone select). */
+let activeTimeZone = DISPLAY_TIMEZONE;
 const FAIL_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
 const ABNORMAL_MATRIX_STATES = new Set(["fail", "missing", "running"]);
 const TEST_JOB_KINDS = new Set(["test", "perf", "accuracy", "multi-node"]);
@@ -192,14 +198,38 @@ export function formatPercent(value, total) {
   return `${number.toFixed(1)}%`;
 }
 
-/** Render an ISO timestamp as "YYYY-MM-DD HH:MM" in Asia/Shanghai. */
-export function formatDateTime(value, timeZone = DISPLAY_TIMEZONE) {
+/**
+ * Set the zone used by every wall-clock helper in this module.
+ * `undefined`, null, "", or "local" means the viewer's own zone (AMD's
+ * default); any IANA id (e.g. "Asia/Shanghai") fixes the display zone.
+ */
+export function setActiveTimeZone(timeZone) {
+  if (timeZone === null || timeZone === undefined || timeZone === "" || timeZone === "local") {
+    activeTimeZone = undefined;
+  } else {
+    activeTimeZone = String(timeZone);
+  }
+}
+
+/** The active IANA zone, or "local" when the viewer's own zone is used. */
+export function getActiveTimeZone() {
+  return activeTimeZone === undefined ? "local" : activeTimeZone;
+}
+
+function resolveTimeZone(timeZone) {
+  if (timeZone === undefined) return activeTimeZone;
+  if (timeZone === null || timeZone === "" || timeZone === "local") return undefined;
+  return String(timeZone);
+}
+
+/** Render an ISO timestamp as "YYYY-MM-DD HH:MM" in the active display zone. */
+export function formatDateTime(value, timeZone = activeTimeZone) {
   if (typeof value !== "string" || value.trim() === "") return DASH;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return DASH;
   try {
     const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone,
+      timeZone: resolveTimeZone(timeZone),
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -218,6 +248,56 @@ export function formatDateTime(value, timeZone = DISPLAY_TIMEZONE) {
     const minute = lookup("minute");
     if (!year || !month || !day || !hour || !minute) return DASH;
     return `${year}-${month}-${day} ${hour}:${minute}`;
+  } catch (error) {
+    return DASH;
+  }
+}
+
+/**
+ * Format an absolute moment the way AMD's `formatTimestamp` does in this
+ * locale: "2026/12/25 GMT+8 13:52:03" (date, short zone name, 24h clock).
+ * Every absolute time shown on the page goes through this so the chosen
+ * timezone is always named. Returns "—" for missing/invalid input.
+ */
+export function formatTimestamp(value, timeZone = activeTimeZone) {
+  if (typeof value !== "string" || value.trim() === "") return DASH;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return DASH;
+  try {
+    if (
+      typeof window !== "undefined" &&
+      typeof window.formatTimestamp === "function" &&
+      timeZone === activeTimeZone
+    ) {
+      const localized = window.formatTimestamp(value);
+      if (typeof localized === "string" && localized && localized !== String(value)) {
+        return localized;
+      }
+    }
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: resolveTimeZone(timeZone),
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "short",
+    }).formatToParts(date);
+    const lookup = (type) => {
+      const part = parts.find((item) => item.type === type);
+      return part ? part.value : "";
+    };
+    const year = lookup("year");
+    const month = lookup("month");
+    const day = lookup("day");
+    const hour = lookup("hour");
+    const minute = lookup("minute");
+    const second = lookup("second");
+    const zone = lookup("timeZoneName");
+    if (!year || !month || !day || !hour || !minute || !second || !zone) return DASH;
+    return `${year}/${month}/${day} ${zone} ${hour}:${minute}:${second}`;
   } catch (error) {
     return DASH;
   }
@@ -737,7 +817,7 @@ export function runDurationMinutes(run, now) {
       minutes,
       title:
         minutes !== null
-          ? `Started ${formatDateTime(startedRaw)} ${DISPLAY_TIMEZONE}; elapsed, still running as of the last refresh.`
+          ? `Started ${formatTimestamp(startedRaw)}; elapsed, still running as of the last refresh.`
           : "Still running; elapsed time is unknown.",
     };
   }
@@ -754,9 +834,9 @@ export function runDurationMinutes(run, now) {
   const bits = [];
   if (known) bits.push(`Total duration ${formatDuration(minutes)}`);
   const startedRaw = record.started_at || record.run_started_at;
-  if (startedRaw) bits.push(`Started ${formatDateTime(startedRaw)} ${DISPLAY_TIMEZONE}`);
+  if (startedRaw) bits.push(`Started ${formatTimestamp(startedRaw)}`);
   const finishedRaw = record.completed_at || record.updated_at;
-  if (finishedRaw) bits.push(`Finished ${formatDateTime(finishedRaw)} ${DISPLAY_TIMEZONE}`);
+  if (finishedRaw) bits.push(`Finished ${formatTimestamp(finishedRaw)}`);
   return {
     running: false,
     known,
@@ -807,7 +887,7 @@ function coverageOf(block) {
 
 function slotTimeText(slot) {
   if (!slot || typeof slot !== "object") return "";
-  const when = formatDateTime(slot.scheduled_at);
+  const when = formatTimestamp(slot.scheduled_at);
   if (when !== DASH) return when;
   return slot.local_date ? String(slot.local_date) : "";
 }
@@ -848,6 +928,7 @@ export function overviewRows(status, options = {}) {
       const block = blocks[lineId] && typeof blocks[lineId] === "object" ? blocks[lineId] : null;
       if (!block) continue;
       const meta = workflowMeta(lineId, status);
+      const workflowUrl = safeUrl(meta.workflow && meta.workflow.html_url);
       const runs = (Array.isArray(block.runs) ? block.runs.filter(Boolean) : [])
         .filter(isScheduleRun)
         .sort(compareRunsDesc);
@@ -868,6 +949,7 @@ export function overviewRows(status, options = {}) {
             lineId,
             label: meta.label,
             isBuild: meta.isBuild,
+            workflowUrl,
             run,
             block,
             metrics: runMetrics(run, { block, isBuild: meta.isBuild }),
@@ -890,6 +972,7 @@ export function overviewRows(status, options = {}) {
           lineId,
           label: meta.label,
           isBuild: meta.isBuild,
+          workflowUrl,
           block,
           missed,
           missedDetails,
@@ -905,6 +988,7 @@ export function overviewRows(status, options = {}) {
           lineId,
           label: meta.label,
           isBuild: meta.isBuild,
+          workflowUrl,
           block,
           missed: 0,
           missedDetails: "",
@@ -964,7 +1048,7 @@ function renderRunRowCells(row, dateCell) {
   const link = runUrl
     ? `<a class="run-link" href="${escapeHtml(runUrl)}" target="_blank" rel="noopener" data-no-select title="Open run on GitHub">#${escapeHtml(number)}</a>`
     : `#${escapeHtml(number)}`;
-  const runStatus = `<span class="run-status" title="${escapeHtml(`Run ${runStatusText(run)} \u00b7 created ${formatDateTime(run && run.created_at)} ${DISPLAY_TIMEZONE}`)}">${runStatusIcon(run)} ${link}</span>`;
+  const runStatus = `<span class="run-status" title="${escapeHtml(`Run ${runStatusText(run)} \u00b7 created ${formatTimestamp(run && run.created_at)}`)}">${runStatusIcon(run)} ${link}</span>`;
   const buildTag = row.isBuild
     ? ' <span class="badge bg-info-subtle text-info-emphasis fw-normal image-build-tag">Image build</span>'
     : "";
@@ -1026,13 +1110,14 @@ function renderRunRowCells(row, dateCell) {
   const runTitle = `${label} \u00b7 run #${number} \u00b7 ${runStatusText(run)} \u00b7 ${row.date}`;
   return `<tr class="${rowClasses.join(" ")}" data-run-id="${escapeHtml(runId)}" data-run-number="${escapeHtml(number)}" data-line-id="${escapeHtml(row.lineId)}" data-date="${escapeHtml(row.date)}" data-valid="${run && run.valid === false ? "false" : "true"}" tabindex="0" title="${escapeHtml(runTitle)}">
         ${dateCell}
-        <td class="overview-workflow">${escapeHtml(label)}${buildTag} ${missedBadge} ${pendingBadge} ${runStatus}</td>
+        <td class="overview-workflow">${escapeHtml(label)}${buildTag} ${missedBadge} ${pendingBadge}</td>
         <td class="text-center" title="${escapeHtml(jobsCellTitle(metrics))}">${jobsText}</td>
         <td class="text-center" title="${escapeHtml(jobsCellTitle(metrics))}">${failedText}</td>
         <td class="text-center" title="${escapeHtml(jobsCellTitle(metrics))}">${skipText}</td>
         <td class="text-center" title="${escapeHtml(testsCellTitle(metrics))}">${testsText}</td>
         <td class="text-center" title="${escapeHtml(row.pass.title)}">${passText}</td>
         <td class="text-center duration-cell">${durationText}</td>
+        <td class="text-center run-cell">${runStatus}</td>
       </tr>`;
 }
 
@@ -1049,7 +1134,7 @@ function renderPlaceholderRow(row, dateCell) {
   } else {
     const next =
       row.pendingSlotAt && row.pendingSlotAt.scheduled_at
-        ? `next slot ${formatDateTime(row.pendingSlotAt.scheduled_at)} ${DISPLAY_TIMEZONE}`
+        ? `next slot ${formatTimestamp(row.pendingSlotAt.scheduled_at)}`
         : row.pendingDetails
           ? `pending ${row.pendingDetails}`
           : "";
@@ -1060,6 +1145,10 @@ function renderPlaceholderRow(row, dateCell) {
       ? ` ${pendingBadgeHtml(row.pending, row.pendingDetails)}`
       : "";
   const dashes = `<td class="text-center"><span class="text-muted">${DASH}</span></td>`;
+  let runCell = `<span class="text-muted">${DASH}</span>`;
+  if (row.reason === "scheduled" && row.workflowUrl) {
+    runCell = `<a class="run-link" href="${escapeHtml(row.workflowUrl)}" target="_blank" rel="noopener" title="Open this workflow's runs on GitHub"><small>runs</small></a>`;
+  }
   return `<tr class="run-row run-row--placeholder" data-line-id="${escapeHtml(row.lineId)}" data-date="${escapeHtml(row.date)}" data-placeholder="${escapeHtml(row.reason)}">
         ${dateCell}
         <td class="overview-workflow">${escapeHtml(row.label)}${buildTag} ${statusHtml}${pendingExtra}</td>
@@ -1069,15 +1158,19 @@ function renderPlaceholderRow(row, dateCell) {
         ${dashes}
         ${dashes}
         ${dashes}
+        <td class="text-center run-cell">${runCell}</td>
       </tr>`;
 }
 
 /**
  * Render the tbody rows of the Daily Run Overview (AMD columns: Date,
  * Workflow, Jobs Passed, Failed, Skip/Cncl, Tests Passed, Pass Rate,
- * Duration). Rows are grouped by date with a rowspan date cell; each run row
- * carries `data-run-id`/`data-line-id`/`data-date`/`data-valid` and
+ * Duration, Run). Rows are grouped by date with a rowspan date cell; each run
+ * row carries `data-run-id`/`data-line-id`/`data-date`/`data-valid` and
  * `tabindex="0"` for row selection. Selected runs get the `selected` class.
+ * The Run column holds the status icon + `#run_number` link (AMD's ninth
+ * column); Scheduled rows link `runs` to the workflow. Date cells carry the
+ * pending daily-report icon slot (no CI Monitor report is collected for NPU).
  */
 export function renderDailyOverviewRows(status, options = {}) {
   const opts = options && typeof options === "object" ? options : {};
@@ -1087,7 +1180,7 @@ export function renderDailyOverviewRows(status, options = {}) {
     const message = selectedLine
       ? "No scheduled runs for the selected line in this window yet."
       : "No scheduled runs found.";
-    return `<tr><td colspan="8" class="text-center text-muted py-3">${escapeHtml(message)}</td></tr>`;
+    return `<tr><td colspan="9" class="text-center text-muted py-3">${escapeHtml(message)}</td></tr>`;
   }
   const timezone = (status && status.timezone) || DISPLAY_TIMEZONE;
   const perDate = new Map();
@@ -1098,7 +1191,9 @@ export function renderDailyOverviewRows(status, options = {}) {
     if (!seenDates.has(row.date)) {
       seenDates.add(row.date);
       const span = perDate.get(row.date) || 1;
-      dateCell = `<td rowspan="${span}" class="overview-date"><time datetime="${escapeHtml(row.date)}" title="${escapeHtml(`${row.date} (${timezone})`)}"><strong>${escapeHtml(formatDateShort(row.date))}</strong> <span class="text-muted">${escapeHtml(formatWeekday(row.date))}</span></time></td>`;
+      const pendingReport =
+        '<span class="report-date-badge is-pending" title="CI Monitor daily report pending — not collected for NPU" aria-label="CI Monitor daily report pending"><i class="bi bi-journal-text"></i></span>';
+      dateCell = `<td rowspan="${span}" class="overview-date"><time datetime="${escapeHtml(row.date)}" title="${escapeHtml(`${row.date} (${timezone})`)}"><strong>${escapeHtml(formatDateShort(row.date))}</strong> <span class="text-muted">${escapeHtml(formatWeekday(row.date))}</span></time> ${pendingReport}</td>`;
     }
     if (row.kind === "run") return renderRunRowCells(row, dateCell);
     return renderPlaceholderRow(row, dateCell);
@@ -1245,23 +1340,38 @@ export function renderRunKpis(run, options = {}) {
 
 /* --- job table -------------------------------------------------------------- */
 
-function renderJobFiles(job, isFailed) {
-  if (BUILD_JOB_KINDS.has(job.kind)) {
-    return `<span class="text-muted">${DASH}</span>`;
-  }
+const GATE_JOB_RE = /finish|wait-for-|check-all/i;
+
+/** AMD treats failed gate-ish jobs as "gate" in Cause PR; the CI monitor skips them. */
+function isGateJob(job) {
+  return job.kind === "gate" || GATE_JOB_RE.test(String(job.name || ""));
+}
+
+function renderJobDetails(job, isFailed) {
+  if (BUILD_JOB_KINDS.has(job.kind)) return "";
   const failedFiles = Array.isArray(job.failed_files) ? job.failed_files.filter(Boolean) : [];
   const tests = Array.isArray(job.tests) ? job.tests.filter(Boolean) : [];
   const warnings = Array.isArray(job.parse_warnings)
     ? job.parse_warnings.filter(Boolean)
     : [];
+  const testsKnown =
+    job.tests_passed !== null &&
+    job.tests_passed !== undefined &&
+    job.tests_total !== null &&
+    job.tests_total !== undefined;
   if (failedFiles.length === 0 && tests.length === 0 && warnings.length === 0) {
+    // NPU's tests/files data has no AMD column; fold the counts and log status
+    // into the Job Name cell so nothing is lost while the table keeps AMD's columns.
+    if (testsKnown) {
+      return `<span class="job-name__tests"><span class="text-success">${escapeHtml(job.tests_passed)}</span><span class="text-muted">/${escapeHtml(job.tests_total)}</span> tests</span>`;
+    }
     if (job.log_available === false) {
-      return `<span class="text-muted">${DASH} <span class="job-files__hint">log unavailable</span></span>`;
+      return '<span class="job-files__hint">log unavailable</span>';
     }
     if (job.log_available === true && job.log_parsed === false) {
-      return `<span class="text-muted">${DASH} <span class="job-files__hint">log fetched; no Test Summary/TIMINGS</span></span>`;
+      return '<span class="job-files__hint">log fetched; no Test Summary/TIMINGS</span>';
     }
-    return `<span class="text-muted">${DASH}</span>`;
+    return "";
   }
 
   const sections = [];
@@ -1303,12 +1413,12 @@ function renderJobFiles(job, isFailed) {
     );
   }
   const summaryBits = [];
+  summaryBits.push(testsKnown ? `${job.tests_passed}/${job.tests_total} tests` : `tests ${DASH}`);
   if (failedFiles.length > 0) summaryBits.push(formatCountWord(failedFiles.length, "failed file"));
   if (tests.length > 0) summaryBits.push(formatCountWord(tests.length, "test file"));
   if (warnings.length > 0) summaryBits.push(formatCountWord(warnings.length, "warning"));
-  const open = "";
   const failedClass = failedFiles.length > 0 || isFailed ? " job-files__details--failed" : "";
-  return `<details class="job-files__details${failedClass}"${open}><summary>${escapeHtml(summaryBits.join(" \u00b7 "))}</summary>${sections.join("")}</details>`;
+  return `<div class="job-files"><details class="job-files__details${failedClass}"><summary>${escapeHtml(summaryBits.join(" \u00b7 "))}</summary>${sections.join("")}</details></div>`;
 }
 
 function renderJobLinks(job) {
@@ -1360,29 +1470,6 @@ function jobMetaHtml(job, name) {
   return bits.join(" ");
 }
 
-function jobTestsCell(job) {
-  const known =
-    job.tests_passed !== null &&
-    job.tests_passed !== undefined &&
-    job.tests_total !== null &&
-    job.tests_total !== undefined;
-  if (known) {
-    return {
-      html: `<span class="text-success">${escapeHtml(job.tests_passed)}</span><span class="text-muted">/${escapeHtml(job.tests_total)}</span>`,
-      title: `Test Summary: ${job.tests_passed}/${job.tests_total} tests passed`,
-    };
-  }
-  let title = "Tests unknown: no parsed Test Summary/TIMINGS.";
-  if (BUILD_JOB_KINDS.has(job.kind)) {
-    title = "Build/merge jobs have no test counts.";
-  } else if (job.log_available === false) {
-    title = "Tests unknown: log unavailable.";
-  } else if (job.log_available === true && job.log_parsed === false) {
-    title = "Tests unknown: log fetched but no Test Summary/TIMINGS.";
-  }
-  return { html: `<span class="text-muted">${DASH}</span>`, title };
-}
-
 function jobSortOrder(job) {
   if (job.status && job.status !== "completed") return 2;
   if (FAIL_CONCLUSIONS.has(job.conclusion)) return 0;
@@ -1392,6 +1479,9 @@ function jobSortOrder(job) {
   return 5;
 }
 
+const PENDING_CAUSE_TITLE = "Pending — CI Monitor cause PR analysis is not collected for NPU yet";
+const PENDING_FIX_TITLE = "Pending — CI Monitor in-flight fix analysis is not collected for NPU yet";
+
 function renderJobRow(job) {
   const name = job.name || job.suite || `job ${job.id === null || job.id === undefined ? DASH : job.id}`;
   const isFailed = FAIL_CONCLUSIONS.has(job.conclusion);
@@ -1400,34 +1490,51 @@ function renderJobRow(job) {
   const hardware =
     job.hardware === null || job.hardware === undefined ? "" : String(job.hardware);
   const meta = jobMetaHtml(job, name);
-  const tests = jobTestsCell(job);
+  const details = renderJobDetails(job, isFailed);
+  // The tests count / log-status hint has no AMD column; keep it inline with
+  // the hardware/kind meta badges so rows stay compact. Only the expandable
+  // tests/files detail block gets its own line.
+  const inlineDetail =
+    details && !details.startsWith('<div class="job-files">') ? details : "";
+  const blockDetail = inlineDetail ? "" : details;
+  const metaLine = [meta, inlineDetail].filter(Boolean).join(" ");
+  const gate = isFailed && isGateJob(job);
+  // AMD's Cause PR / In-flight fix are CI Monitor columns. NPU does not collect
+  // that report yet: failed gate jobs mirror AMD's "gate"; other failed jobs get
+  // a pending dash; passing rows keep the cells empty like AMD.
+  let causeCell = "";
+  let fixCell = "";
+  if (gate) {
+    causeCell =
+      '<span class="text-muted small" title="Fails when a job it waits on failed; the CI monitor does not analyse it">gate</span>';
+  } else if (isFailed) {
+    causeCell = `<span class="text-muted" title="${PENDING_CAUSE_TITLE}">${DASH}</span>`;
+    fixCell = `<span class="text-muted" title="${PENDING_FIX_TITLE}">${DASH}</span>`;
+  }
   return `<tr class="job-row${isFailed ? " job-row-fail" : ""}" data-job-id="${escapeHtml(jobId)}" data-hardware="${escapeHtml(hardware)}" data-state="${escapeHtml(info.state)}">
-        <td><span class="job-name__main">${escapeHtml(name)}</span>${meta ? `<span class="job-name__meta">${meta}</span>` : ""}</td>
+        <td class="job-name"><span class="job-name__main">${escapeHtml(name)}</span>${metaLine ? `<span class="job-name__meta">${metaLine}</span>` : ""}${blockDetail}</td>
         <td class="text-center">${conclusionBadge(job)}</td>
         <td class="text-center duration-cell">${escapeHtml(formatDuration(job.duration_minutes))}</td>
-        <td class="text-center" title="${escapeHtml(tests.title)}">${tests.html}</td>
-        <td class="job-files">${renderJobFiles(job, isFailed)}</td>
         <td class="text-center">${renderJobLinks(job)}</td>
+        <td>${causeCell}</td>
+        <td>${fixCell}</td>
       </tr>`;
 }
 
 /**
  * Render the rows of the Test Results job table for one run detail document.
- * Rows are worst-first (failed/timed out, cancelled, running, success,
- * skipped) then by suite/partition; `filters` (`{hardware, onlyFailed}`)
- * narrows them. Empty runs/filters return a colspan=6 table row.
+ * Columns mirror AMD: Job Name (NPU test/file details folded in), Status,
+ * Duration, Log, Cause PR, In-flight fix. Rows are worst-first (failed/timed
+ * out, cancelled, running, success, skipped) then by suite/partition. An
+ * empty run returns a colspan=6 table row.
  */
-export function renderJobRows(runDetail, filters = {}) {
+export function renderJobRows(runDetail) {
   const detail = runDetail && typeof runDetail === "object" ? runDetail : {};
   const allJobs = Array.isArray(detail.jobs) ? detail.jobs.filter(Boolean) : [];
   if (allJobs.length === 0) {
     return '<tr class="table-empty-row"><td colspan="6" class="text-center text-muted py-4">No jobs were recorded for this run. The job list may have failed to fetch.</td></tr>';
   }
-  const jobs = applyFilters(allJobs, filters || {});
-  if (jobs.length === 0) {
-    return `<tr class="table-empty-row"><td colspan="6" class="text-center text-muted py-4">No jobs match the current filters (${allJobs.length} jobs in this run).</td></tr>`;
-  }
-  const sorted = [...jobs].sort((left, right) => {
+  const sorted = [...allJobs].sort((left, right) => {
     const orderDiff = jobSortOrder(left) - jobSortOrder(right);
     if (orderDiff !== 0) return orderDiff;
     const leftName = String(left.suite || left.name || "");
@@ -1452,13 +1559,13 @@ function isAbnormalRow(row) {
 }
 
 /**
- * Filter matrix rows or job rows. `filters` may contain:
+ * Filter matrix rows (the Job Status Matrix controls). `filters` may contain:
  *   - `line`: keep rows whose `line_id` equals the value (rows without a
  *     `line_id` are unaffected);
  *   - `hardware`: keep rows whose `hardware` matches (case-insensitive; null
  *     hardware rows are dropped while a hardware filter is active);
- *   - `onlyFailed`: keep abnormal rows — a matrix row with any fail, missing,
- *     or running cell, or a job that is not a completed success.
+ *   - `onlyFailed`: keep abnormal rows — any fail, missing, or running cell
+ *     (AMD's "Show passing jobs" off).
  */
 export function applyFilters(rows, filters = {}) {
   if (!Array.isArray(rows)) return [];
@@ -1483,29 +1590,18 @@ export function applyFilters(rows, filters = {}) {
   });
 }
 
-/** Human description of the active job/matrix filters (for notes/tooltips). */
-export function describeFilters(filters) {
-  const bits = [];
-  if (filters && filters.hardware) bits.push(`Hardware: ${formatHardware(filters.hardware)}`);
-  if (filters && filters.onlyFailed) bits.push("only failed / abnormal");
-  return bits.join(" \u00b7 ");
-}
-
-/** "Showing X of Y jobs · Hardware: A3 · only failed / abnormal" (or ""). */
-export function jobFiltersNote(total, shown, filters) {
-  const active = describeFilters(filters);
-  if (!active) return "";
-  return `Showing ${shown} of ${total} jobs \u00b7 ${active}`;
-}
-
-/** Small "Run 123 · Created … · Head abc1234 · Attempt 2" line for Test Results. */
-export function renderRunMeta(run, detail, options = {}) {
+/**
+ * Plain-text tooltip for the selected-jobs badge: run id, created (named
+ * zone), head SHA, attempt and duration. AMD has no run-meta line, so these
+ * snapshot facts ride on the badge's title instead.
+ */
+export function runMetaTitle(run, detail, options = {}) {
   if (!run || typeof run !== "object") return "";
   const opts = options && typeof options === "object" ? options : {};
   const bits = [];
   const runId = run.run_id === null || run.run_id === undefined ? DASH : String(run.run_id);
   bits.push(`Run ${runId}`);
-  bits.push(`Created ${formatDateTime(run.created_at)} ${DISPLAY_TIMEZONE}`);
+  bits.push(`Created ${formatTimestamp(run.created_at)}`);
   const sha = (detail && detail.head_sha) || run.head_sha;
   if (sha) bits.push(`Head ${String(sha).slice(0, 7)}`);
   const attempt =
@@ -1515,7 +1611,7 @@ export function renderRunMeta(run, detail, options = {}) {
   if (attempt !== null && attempt !== undefined) bits.push(`Attempt ${attempt}`);
   const duration = runDurationMinutes(run, opts.now);
   if (duration.known) bits.push(`Duration ${formatDuration(duration.minutes)}`);
-  return bits.map((bit) => `<span>${escapeHtml(bit)}</span>`).join(" \u00b7 ");
+  return bits.join(" \u00b7 ");
 }
 
 /**
@@ -1744,7 +1840,94 @@ export function renderMatrixRows(matrix, options = {}) {
     </tr>`);
   }
   flushGroup();
+  const passTotals =
+    opts.passTotals && typeof opts.passTotals === "object" ? opts.passTotals : null;
+  if (passTotals) {
+    const cells = columns
+      .map((date) => {
+        const total = passTotals[String(date)];
+        if (!total || !total.known) {
+          return `<td class="text-center text-muted">${DASH}</td>`;
+        }
+        const cls = total.passed === total.total ? "text-success" : "text-danger";
+        return `<td class="text-center ${cls}">${total.passed}/${total.total}</td>`;
+      })
+      .join("");
+    html += `<tr class="matrix-total-row"><td class="matrix-task" style="background: #f8f9fa;">Pass / Total</td>${cells}</tr>`;
+  }
   return html;
+}
+
+/**
+ * "Pass / Total" footer values for AMD's matrix row: per date, the number of
+ * successful jobs over successful + failed jobs across the visible lines (and
+ * the Hardware filter, AMD's Image filter equivalent). Runs with no embedded
+ * jobs fall back to the day/line block totals when no Hardware filter is
+ * active; dates without any known pass/fail jobs are `known: false` → `—`
+ * (never a fabricated 0/0). Skipped/cancelled/running jobs are not counted,
+ * matching AMD's footer.
+ */
+export function matrixPassTotals(status, options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const lineFilter = opts.line ? String(opts.line) : "";
+  const hardware = opts.hardware
+    ? String(opts.hardware).trim().toLowerCase()
+    : "";
+  const lineIds = lineFilter ? [lineFilter] : lineOrder(status);
+  const totals = {};
+  for (const entry of dailyOf(status)) {
+    const date = entry && entry.date ? String(entry.date) : "";
+    if (!date) continue;
+    const blocks =
+      entry && entry.workflows && typeof entry.workflows === "object" ? entry.workflows : {};
+    let passed = 0;
+    let total = 0;
+    let known = false;
+    for (const lineId of lineIds) {
+      const block = blocks[lineId] && typeof blocks[lineId] === "object" ? blocks[lineId] : null;
+      if (!block) continue;
+      const runs = (Array.isArray(block.runs) ? block.runs.filter(Boolean) : []).filter(
+        isScheduleRun,
+      );
+      let jobCount = 0;
+      for (const run of runs) {
+        const jobs = Array.isArray(run.jobs) ? run.jobs.filter(Boolean) : [];
+        jobCount += jobs.length;
+        for (const job of jobs) {
+          if (hardware) {
+            const rowHardware =
+              job.hardware === null || job.hardware === undefined
+                ? ""
+                : String(job.hardware).trim().toLowerCase();
+            if (rowHardware !== hardware) continue;
+          }
+          if (job.status && job.status !== "completed") continue;
+          if (job.conclusion === "success") {
+            passed += 1;
+            total += 1;
+            known = true;
+          } else if (FAIL_CONCLUSIONS.has(job.conclusion)) {
+            total += 1;
+            known = true;
+          }
+        }
+      }
+      if (jobCount === 0 && !hardware && runs.length > 0) {
+        const fallbackTotal = toCount(block.jobs_total);
+        if (fallbackTotal > 0) {
+          const fallbackPassed = toCount(block.jobs_passed);
+          const fallbackFailed = toCount(block.jobs_failed);
+          if (fallbackPassed > 0 || fallbackFailed > 0) {
+            passed += fallbackPassed;
+            total += fallbackPassed + fallbackFailed;
+            known = true;
+          }
+        }
+      }
+    }
+    totals[date] = { passed, total, known };
+  }
+  return totals;
 }
 
 /** Full Job Status Matrix table (head + rows); the page fills head/body itself. */
@@ -1894,48 +2077,6 @@ export function passRateColor(value) {
   return PASS_RATE_POINT_COLORS.bad;
 }
 
-/* --- run selector ----------------------------------------------------------- */
-
-/**
- * `<option>`/`<optgroup>` markup for the Test Results run select: all
- * scheduled runs for the active line filter, grouped by line, newest first.
- * Each value is the run id; the label is "YYYY-MM-DD HH:MM · #N · Status".
- */
-export function runSelectOptions(status, options = {}) {
-  const opts = options && typeof options === "object" ? options : {};
-  const selectedLine = opts.selectedLine ? String(opts.selectedLine) : "";
-  const runs = runsForSelection(status, selectedLine);
-  if (runs.length === 0) {
-    return '<option value="">No runs in window</option>';
-  }
-  const byLine = new Map();
-  for (const run of runs) {
-    if (!byLine.has(run.lineId)) byLine.set(run.lineId, []);
-    byLine.get(run.lineId).push(run);
-  }
-  const order = lineOrder(status).filter((lineId) => byLine.has(lineId));
-  for (const lineId of byLine.keys()) {
-    if (!order.includes(lineId)) order.push(lineId);
-  }
-  return order
-    .map((lineId) => {
-      const meta = workflowMeta(lineId, status);
-      const items = byLine
-        .get(lineId)
-        .map((run) => {
-          const runId =
-            run.run_id === null || run.run_id === undefined ? "" : String(run.run_id);
-          const number = runNumberText(run);
-          const bits = [formatDateTime(run.created_at), `#${number || DASH}`, runStatusText(run)];
-          if (run.valid === false) bits.push("no valid jobs");
-          return `<option value="${escapeHtml(runId)}" title="run ${escapeHtml(runId)}">${escapeHtml(bits.join(" \u00b7 "))}</option>`;
-        })
-        .join("");
-      return `<optgroup label="${escapeHtml(meta.label)}">${items}</optgroup>`;
-    })
-    .join("");
-}
-
 /* --- external links --------------------------------------------------------- */
 
 /**
@@ -1987,7 +2128,6 @@ export function renderWarnings(warnings, options = {}) {
     : [];
   const degraded = Boolean(opts.degraded);
   if (list.length === 0 && !degraded) return "";
-  const timezone = (opts && opts.timezone) || DISPLAY_TIMEZONE;
   if (list.length === 0) {
     return '<div class="alert alert-warning warning-alert py-2 px-3 mb-3" role="alert" data-degraded="true"><i class="bi bi-exclamation-triangle-fill me-2"></i><strong>Degraded snapshot.</strong> Some logs or job details were unavailable when this static snapshot was generated; test counts and file-level results may be missing and are shown as —. Job conclusions and links are kept.</div>';
   }
@@ -1995,8 +2135,8 @@ export function renderWarnings(warnings, options = {}) {
     .map((warning) => {
       const code = warning.code ? escapeHtml(warning.code) : "Warning";
       const source = warning.source ? escapeHtml(warning.source) : DASH;
-      const when = formatDateTime(warning.at, timezone);
-      return `<li class="warning-item"><span class="badge bg-warning-subtle text-warning-emphasis border warning-code">${code}</span>${escapeHtml(warning.message || "")}<span class="warning-meta">Source: ${source} \u00b7 ${escapeHtml(when)} ${escapeHtml(timezone)}</span></li>`;
+      const when = formatTimestamp(warning.at);
+      return `<li class="warning-item"><span class="badge bg-warning-subtle text-warning-emphasis border warning-code">${code}</span>${escapeHtml(warning.message || "")}<span class="warning-meta">Source: ${source} \u00b7 ${escapeHtml(when)}</span></li>`;
     })
     .join("");
   const title = degraded ? "Degraded snapshot" : "Data warnings";

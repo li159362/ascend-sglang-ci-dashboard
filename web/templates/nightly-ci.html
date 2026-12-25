@@ -13,7 +13,10 @@
         <p class="text-muted mb-0">Upstream nightly test pass/fail tracking — scheduled runs on <code>main</code>, Ascend NPU workflows</p>
       </div>
       <div class="d-flex gap-2 align-items-center flex-wrap" id="nightly-actions">
-        <small class="text-muted" id="window-range"></small>
+        <small class="text-muted" id="cache-status"></small>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="nightly-shot" data-no-capture title="Copy a picture of the header, Daily Run Overview, trend and Test Results to paste into a chat or email (downloads a PNG where the browser cannot copy images)">
+          <i class="bi bi-image"></i> <span>Copy as image</span>
+        </button>
         <button type="button" class="btn btn-outline-secondary btn-sm" id="refresh-button" title="Refresh from the published snapshot" aria-label="Refresh from the published snapshot">
           <i class="bi bi-arrow-clockwise"></i>
         </button>
@@ -49,10 +52,10 @@
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
             <h5 class="mb-0 text-nowrap">Daily Run Overview</h5>
             <div class="d-flex flex-wrap justify-content-end align-items-center gap-2">
-              <select class="form-select form-select-sm py-0" id="line-select" style="width: auto;" aria-label="Workflow line filter" title="Which workflow lines to show in Daily Run Overview, the trend and the matrix.">
+              <select class="form-select form-select-sm py-0" id="line-select" style="width: auto;" aria-label="Workflow line filter" data-no-capture title="Which workflow lines to show in Daily Run Overview, the trend and the matrix.">
                 <option value="">All NPU lines</option>
               </select>
-              <button type="button" class="btn btn-outline-secondary btn-sm py-0 text-nowrap" id="trend-toggle" aria-expanded="true" title="Show or hide the Pass Rate / Duration trend chart">
+              <button type="button" class="btn btn-outline-secondary btn-sm py-0 text-nowrap" id="trend-toggle" aria-expanded="true" data-no-capture title="Show or hide the Pass Rate / Duration trend chart">
                 <i class="bi bi-graph-up"></i> <span>Hide trend</span>
               </button>
               <span class="badge bg-secondary" id="selected-run-label">—</span>
@@ -73,6 +76,7 @@
                   <th class="text-center" title="Tests passed / total, from parsed job logs">Tests Passed</th>
                   <th class="text-center">Pass Rate</th>
                   <th class="text-center">Duration</th>
+                  <th class="text-center">Run</th>
                 </tr>
               </thead>
               <tbody id="daily-rows"></tbody>
@@ -103,26 +107,13 @@
 
     <div class="col-lg-6 results-col">
       <div class="card" id="test-results">
-        <div class="card-header">
-          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <h5 class="mb-0">Test Results</h5>
-            <div class="d-flex gap-2 align-items-center flex-wrap">
-              <a class="btn btn-outline-secondary btn-sm" id="run-actions" href="#" target="_blank" rel="noopener" title="Open the selected run on GitHub" hidden><i class="bi bi-github"></i> Actions</a>
-              <span class="badge bg-light text-dark" id="selected-jobs-label">Select a run</span>
-            </div>
-          </div>
-          <div class="d-flex flex-wrap align-items-center gap-2 mt-2" id="job-filters">
-            <select class="form-select form-select-sm py-0" id="run-select" style="width: auto; max-width: 100%;" aria-label="Run"><option value="">Loading runs…</option></select>
-            <select class="form-select form-select-sm py-0" id="hardware-filter" style="width: auto;" aria-label="Hardware filter">
-              <option value="">All hardware</option>
-              <option value="a3">A3</option>
-              <option value="a5">A5</option>
-              <option value="950">950</option>
-            </select>
-            <div class="form-check mb-0">
-              <input class="form-check-input" type="checkbox" id="only-failed" title="Show only failed/abnormal jobs; synced with the matrix Show passing jobs switch">
-              <label class="form-check-label small" for="only-failed">Only failed</label>
-            </div>
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <h5 class="mb-0">Test Results</h5>
+          <div class="d-flex gap-2 align-items-center flex-wrap">
+            <a class="btn btn-outline-secondary btn-sm disabled" id="runReportLink" role="link" aria-disabled="true" title="CI Monitor daily report is not collected for NPU yet (pending)">
+              <i class="bi bi-journal-text"></i> <span id="runReportLabel">Daily report (pending)</span>
+            </a>
+            <span class="badge bg-light text-dark" id="selected-jobs-label">Select a run</span>
           </div>
         </div>
         <div class="card-body p-0">
@@ -131,8 +122,6 @@
             <p class="mt-2 mb-0">Click a row in Daily Run Overview to see job details</p>
           </div>
           <div id="jobs-content" class="d-none">
-            <p id="run-meta" class="small text-muted px-3 pt-2 mb-0"></p>
-            <p id="jobs-note" class="small text-muted px-3 py-1 mb-0" hidden></p>
             <div class="table-responsive jobs-scroll">
               <table class="table table-sm table-hover table-wrap mb-0 results-table" style="font-size: 0.82rem;">
                 <thead class="table-light">
@@ -140,9 +129,9 @@
                     <th>Job Name</th>
                     <th class="text-center" style="width: 68px;">Status</th>
                     <th class="text-center" style="width: 64px;">Duration</th>
-                    <th class="text-center" style="width: 56px;">Tests</th>
-                    <th class="text-center" style="width: 124px;">Files</th>
-                    <th class="text-center" style="width: 38px;">Log</th>
+                    <th class="text-center" style="width: 34px;">Log</th>
+                    <th style="width: 24%;" title="Pending — CI Monitor cause PR analysis is not collected for NPU yet">Cause PR</th>
+                    <th style="width: 24%;" title="Pending — CI Monitor in-flight fix analysis is not collected for NPU yet">In-flight fix</th>
                   </tr>
                 </thead>
                 <tbody id="job-rows"></tbody>
@@ -154,15 +143,85 @@
     </div>
   </div>
 
+  <!-- Cause & fix PRs: AMD's CI-monitor module. NPU does not collect the report yet; keep AMD's
+       card, controls and legend as an empty/pending placeholder (no invented PR data). -->
+  <div class="card mb-4" id="prCard">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <h5 class="mb-0"><i class="bi bi-git"></i> Cause &amp; Fix PRs <span class="text-muted fw-normal fs-6" id="prCount"></span>
+        <span class="badge bg-light text-dark border fw-normal fs-6 text-wrap d-none" id="prFilterLabel"></span></h5>
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <div class="d-flex align-items-center gap-2 flex-wrap flex-md-nowrap">
+          <small class="text-muted text-nowrap" data-no-capture>CI Monitor report</small>
+          <select class="form-select form-select-sm" id="prDate" style="width: auto;" data-no-capture disabled title="Which day's CI Monitor report to read the PRs from. No CI Monitor report is collected for NPU yet.">
+            <option value="">pending</option>
+          </select>
+          <small class="text-muted text-nowrap" id="prUpdated" title="When the bot last updated this day's CI Monitor report issue (pending — not collected for NPU)">pending</small>
+          <select class="form-select form-select-sm" id="prGroup" style="width: auto;" data-no-capture disabled title="Which kind of workflow's failures to list">
+            <option value="all" selected>All workflows</option>
+            <option value="pr">PR Test</option>
+            <option value="nightly">Nightly Test</option>
+            <option value="image">Release Docker Images</option>
+            <option value="fixed">Fixed</option>
+          </select>
+          <select class="form-select form-select-sm" id="prImage" style="width: auto;" data-no-capture disabled title="Which hardware's failed jobs to list. No CI Monitor report is collected for NPU yet.">
+            <option value="all" selected>All hardware</option>
+            <option value="a3">A3</option>
+            <option value="a5">A5</option>
+            <option value="950">950</option>
+          </select>
+        </div>
+        <button class="btn btn-outline-secondary btn-sm d-none" id="prUnlinked" data-no-capture title="Clusters the report only lists as carry-overs, with no failed job this page could link to"></button>
+        <button class="btn btn-outline-secondary btn-sm d-none" id="prBotComments" data-no-capture title="Show or hide the badges for the comments the CI monitor posted on cause PRs"></button>
+        <button class="btn btn-outline-secondary btn-sm" id="prShot" disabled data-no-capture title="Copy a picture of this card, as filtered, to paste into a chat or email (downloads a PNG where the browser cannot copy images) — pending until CI Monitor data is collected for NPU">
+          <i class="bi bi-image"></i> <span>Copy as image</span>
+        </button>
+      </div>
+    </div>
+    <div class="pr-legend text-muted px-3 py-1 border-bottom">
+      <span class="badge pr-badge cause">Cause</span> PR the bot thinks introduced the failure ·
+      <span class="badge pr-badge cause">Exposed</span> PR whose new test first caught it ·
+      <span class="badge pr-badge fix">Fix</span> in-flight fix the bot confirmed (✅) ·
+      <span class="badge pr-badge fix-candidate">Fix?</span> candidate it has not confirmed covers this failure (⚠️: partial, overlapping or stalled) ·
+      <span class="badge pr-badge bot-comment"><i class="bi bi-chat-left-text"></i> CI monitor bot</span> the bot commented on the cause PR ·
+      status on GitHub: <span class="pr-state draft">draft</span> <span class="pr-state open">open</span>
+      <span class="pr-state merged">merged</span> · fixes closed without merging are hidden
+    </div>
+    <div class="card-body p-0" id="prBody">
+      <div class="text-muted p-3">No CI Monitor report is collected for NPU yet. This report module is an empty placeholder; cause/fix PR analysis stays pending and no PR data is fabricated.</div>
+    </div>
+  </div>
+
+  <!-- CI Monitor daily report: AMD's triage narrative. NPU does not collect it; pending placeholder. -->
+  <div class="card mb-4" id="reportCard">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <h5 class="mb-0"><i class="bi bi-journal-text"></i> CI Monitor Daily Report</h5>
+        <select class="form-select form-select-sm" id="reportDate" style="width: auto;" disabled title="Which day's CI Monitor report to read. No CI Monitor report is collected for NPU yet.">
+          <option value="">pending</option>
+        </select>
+        <span id="reportStatus"></span>
+      </div>
+      <div class="d-flex align-items-center gap-2">
+        <small class="text-muted" id="reportSnapshot">pending</small>
+        <a class="btn btn-outline-secondary btn-sm disabled" id="reportIssueLink" role="link" aria-disabled="true" title="CI Monitor report issue is not collected for NPU yet (pending)">
+          <i class="bi bi-github"></i> <span id="reportIssueLabel">issue</span>
+        </a>
+      </div>
+    </div>
+    <div class="card-body report-body" id="reportBody">
+      <div class="text-muted p-3">No CI Monitor daily report is collected for NPU yet. This report module is an empty placeholder; no narrative, clusters or run analysis are fabricated.</div>
+    </div>
+  </div>
+
   <div class="card mb-4" id="matrix-card">
     <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
       <h5 class="mb-0"><i class="bi bi-table"></i> Job Status Matrix</h5>
       <div class="d-flex gap-2 align-items-center flex-wrap">
         <div class="form-check form-switch mb-0">
-          <input class="form-check-input" type="checkbox" id="show-passing-jobs" checked title="Show passing matrix rows; synced with Only failed (unchecked = only failed/abnormal rows)">
+          <input class="form-check-input" type="checkbox" id="show-passing-jobs" checked title="Show passing matrix rows (AMD's Show passing jobs)">
           <label class="form-check-label small" for="show-passing-jobs">Show passing jobs</label>
         </div>
-        <div class="d-flex align-items-center gap-1">
+        <div class="d-flex align-items-center gap-1" title="NPU hardware (A3 / A5 / 950) the matrix jobs ran on; AMD's Image filter equivalent.">
           <label class="small text-muted mb-0" for="matrix-hardware-filter">Hardware</label>
           <select class="form-select form-select-sm" id="matrix-hardware-filter" style="width: auto;" aria-label="Matrix hardware filter">
             <option value="">All</option>
@@ -199,6 +258,32 @@
         <span class="matrix-legend__item">Tests under a cell are parsed Test Summary counts when known; otherwise hover for —.</span>
       </div>
       <div class="matrix-slot-coverage small text-muted mt-1" id="matrix-slot-coverage"></div>
+    </div>
+  </div>
+
+  <!-- CI failures by PR author: AMD's CI-monitor leaderboard. NPU does not collect it; pending placeholder. -->
+  <div class="card mb-4" id="boardCard">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <h5 class="mb-0"><i class="bi bi-people"></i> CI Failures by PR Author</h5>
+      <small class="text-muted" id="boardRange">pending</small>
+    </div>
+    <div class="pr-legend text-muted px-3 py-1 border-bottom">
+      Every cause and fix PR the CI monitor reports named in this window, grouped by the PR's author.
+      A <strong>cause</strong> is the bot's hypothesis (its confidence is on each badge), not a verified bisect;
+      <strong>exposed</strong> counts PRs whose new test first caught an existing break. Jobs are failed jobs the
+      reports tie to the PR; days are report days it was named on.
+    </div>
+    <div class="card-body p-0">
+      <div class="row g-0">
+        <div class="col-lg-6 border-end">
+          <div class="px-3 pt-2 fw-semibold small">PRs linked to CI failures <span class="text-muted fw-normal" id="boardCausesCount"></span></div>
+          <div id="boardCauses"><div class="text-muted p-3 small">No CI Monitor report is collected for NPU yet — pending.</div></div>
+        </div>
+        <div class="col-lg-6">
+          <div class="px-3 pt-2 fw-semibold small">Fixes for CI failures <span class="text-muted fw-normal" id="boardFixesCount"></span></div>
+          <div id="boardFixes"><div class="text-muted p-3 small">No CI Monitor report is collected for NPU yet — pending.</div></div>
+        </div>
+      </div>
     </div>
   </div>
 </div>

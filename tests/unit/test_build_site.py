@@ -75,9 +75,14 @@ EXPECTED_STATIC_FILES = (
     "vendor/bootstrap-icons/VERSION",
     "vendor/chart.umd.min.js",
     "vendor/Chart.js.LICENSE.md",
+    "vendor/html2canvas/html2canvas.min.js",
+    "vendor/html2canvas/LICENSE",
+    "vendor/html2canvas/VERSION",
 )
 REQUIRED_NIGHTLY_IDS = (
     "nightly-header",
+    "cache-status",
+    "nightly-shot",
     "refresh-button",
     "window-switch",
     "workflow-actions",
@@ -103,16 +108,30 @@ REQUIRED_NIGHTLY_IDS = (
     "trend-chart",
     "trend-placeholder",
     "test-results",
-    "run-actions",
+    "runReportLink",
+    "runReportLabel",
     "selected-jobs-label",
-    "run-select",
-    "hardware-filter",
-    "only-failed",
     "jobs-placeholder",
     "jobs-content",
-    "run-meta",
-    "jobs-note",
     "job-rows",
+    "prCard",
+    "prCount",
+    "prFilterLabel",
+    "prDate",
+    "prUpdated",
+    "prGroup",
+    "prImage",
+    "prUnlinked",
+    "prBotComments",
+    "prShot",
+    "prBody",
+    "reportCard",
+    "reportDate",
+    "reportStatus",
+    "reportSnapshot",
+    "reportIssueLink",
+    "reportIssueLabel",
+    "reportBody",
     "matrix-card",
     "show-passing-jobs",
     "matrix-hardware-filter",
@@ -123,7 +142,12 @@ REQUIRED_NIGHTLY_IDS = (
     "matrix-body",
     "matrix-legend",
     "matrix-slot-coverage",
-    "window-range",
+    "boardCard",
+    "boardRange",
+    "boardCauses",
+    "boardCausesCount",
+    "boardFixes",
+    "boardFixesCount",
     "updated-at",
     "timezone-label",
 )
@@ -138,10 +162,10 @@ FORBIDDEN_MARKERS = (
     "aiter",
     "miles",
     "amd bot",
+    "amd-bot",
     "amd prs",
-    "ci monitor daily report",
-    "cause & fix",
-    "ci failures by pr author",
+    "rocm",
+    "mi355x",
     "how to read this page",
     "explanation-details",
     "warning-strip",
@@ -523,6 +547,11 @@ def test_nightly_page_has_amd_header_window_and_npu_actions(nightly_html: str) -
     assert "scheduled runs on <code>main</code>" in html
     assert "Ascend NPU workflows" in html
 
+    # AMD header: cache freshness slot + Copy as image before refresh (no custom window range).
+    assert 'id="cache-status"' in html
+    assert 'id="nightly-shot"' in html
+    assert "Copy as image" in html
+    assert 'id="window-range"' not in html
     assert 'id="refresh-button"' in html
     seven = window_button(html, 7)
     fourteen = window_button(html, 14)
@@ -550,8 +579,12 @@ def test_nightly_page_has_amd_header_window_and_npu_actions(nightly_html: str) -
 
 def test_nightly_page_has_amd_two_equal_columns_and_loading_hooks(nightly_html: str) -> None:
     html = nightly_html
-    assert html.count('class="col-lg-6"') == 1
-    assert html.count('class="col-lg-6 results-col"') == 1
+    # Two equal main columns (left overview/trend + right Test Results); the PR-author board
+    # below also splits 50/50 with the same Bootstrap column class.
+    assert html.count('<div class="col-lg-6">') == 2
+    assert html.count('<div class="col-lg-6 results-col">') == 1
+    assert html.count('<div class="col-lg-6 border-end">') == 1
+    assert html.index('<div class="col-lg-6">') < html.index('<div class="col-lg-6 results-col">')
     assert 'class="col-lg-7"' not in html
     assert 'id="overview-card"' in html
     assert 'id="test-results"' in html
@@ -586,9 +619,11 @@ def test_daily_run_overview_clones_amd_card(nightly_html: str) -> None:
         "Tests Passed",
         "Pass Rate",
         "Duration",
+        "Run",
     ]
     assert 'id="daily-rows"' in html
-    assert 'id="window-range"' in html
+    assert 'id="window-range"' not in html
+    # Pending daily-report icon slot is rendered by the JS date cell; the static header keeps AMD's 9 columns.
 
 
 def test_pass_rate_trend_card_clones_amd_controls(nightly_html: str) -> None:
@@ -608,15 +643,25 @@ def test_test_results_card_clones_amd_controls_and_job_table(nightly_html: str) 
     assert 'id="test-results"' in html
     assert "Test Results" in html
     assert 'id="selected-jobs-label"' in html
-    assert 'id="run-actions"' in html
-    assert 'id="run-select"' in html
-    assert 'id="hardware-filter"' in html
-    assert 'id="only-failed"' in html
+    # AMD's Daily report slot is present as a pending (disabled) control; NPU has no CI Monitor report.
+    assert 'id="runReportLink"' in html
+    assert 'id="runReportLabel"' in html
+    assert "Daily report (pending)" in html
+    assert "CI Monitor daily report is not collected for NPU yet" in html
     assert 'id="jobs-placeholder"' in html
     assert 'id="jobs-content"' in html
-    assert 'id="run-meta"' in html
-    assert 'id="jobs-note"' in html
     assert 'id="job-rows"' in html
+    # The NPU-only Test Results toolbar/meta is gone: AMD's table has only these columns and a row click.
+    for removed in (
+        'id="run-actions"',
+        'id="run-select"',
+        'id="hardware-filter"',
+        'id="only-failed"',
+        'id="run-meta"',
+        'id="jobs-note"',
+        'id="job-filters"',
+    ):
+        assert removed not in html, f"non-AMD Test Results hook still present: {removed}"
     table = re.search(r'<table\b[^>]*class="table table-sm table-hover table-wrap mb-0 results-table"[^>]*>', html)
     assert table is not None
     results_thead = re.search(
@@ -628,8 +673,11 @@ def test_test_results_card_clones_amd_controls_and_job_table(nightly_html: str) 
         " ".join(re.sub(r"<[^>]+>", " ", cell).split())
         for cell in re.findall(r"<th\b[^>]*>([\s\S]*?)</th>", results_thead.group(1))
     ]
-    assert headers == ["Job Name", "Status", "Duration", "Tests", "Files", "Log"]
+    assert headers == ["Job Name", "Status", "Duration", "Log", "Cause PR", "In-flight fix"]
     assert "Click a row in Daily Run Overview to see job details" in html
+    assert 'style="width: 68px;"' in html and 'style="width: 64px;"' in html and 'style="width: 34px;"' in html
+    assert "Pending — CI Monitor cause PR analysis" in html
+    assert "Pending — CI Monitor in-flight fix analysis" in html
 
 
 def test_job_status_matrix_clones_amd_card_and_controls(nightly_html: str) -> None:
@@ -682,16 +730,101 @@ def test_nightly_page_is_npu_only_and_drops_old_custom_sections(nightly_html: st
         'id="explanation-lines"',
         'id="overview-kpis"',
         'id="run-summary"',
+        'id="run-actions"',
+        'id="run-select"',
+        'id="hardware-filter"',
+        'id="only-failed"',
+        'id="run-meta"',
+        'id="jobs-note"',
+        'id="window-range"',
         'id="daily-table"',
-        'id="matrix-table"',
     ):
-        if old_id == 'id="matrix-table"':
-            assert old_id in html
-        else:
-            assert old_id not in html, f"old custom hook still present: {old_id}"
+        assert old_id not in html, f"old custom hook still present: {old_id}"
+    assert 'id="matrix-table"' in html
     assert "nvidia" not in lowered
     assert re.search(r"\bNV\b", html) is None
     assert "How to read this page" not in html
+
+
+def test_amd_only_report_modules_are_pending_placeholders(nightly_html: str) -> None:
+    html = nightly_html
+    # AMD's order: overview/trend + Test Results row, Cause & Fix PRs, CI Monitor Daily Report,
+    # Job Status Matrix, CI Failures by PR Author.
+    order = [
+        html.index('id="nightly-top"'),
+        html.index('id="prCard"'),
+        html.index('id="reportCard"'),
+        html.index('id="matrix-card"'),
+        html.index('id="boardCard"'),
+    ]
+    assert order == sorted(order), "AMD module order must be top row, Cause & Fix, Daily Report, Matrix, PR Author board"
+
+    assert '<i class="bi bi-git"></i> Cause &amp; Fix PRs' in html
+    assert '<i class="bi bi-journal-text"></i> CI Monitor Daily Report' in html
+    assert '<i class="bi bi-people"></i> CI Failures by PR Author' in html
+    assert "PRs linked to CI failures" in html
+    assert "Fixes for CI failures" in html
+    assert "No CI Monitor report is collected for NPU yet" in html
+    assert "No CI Monitor daily report is collected for NPU yet" in html
+    assert "No CI Monitor report is collected for NPU yet — pending." in html
+    assert "no PR data is fabricated" in html
+    assert "no narrative, clusters or run analysis are fabricated" in html
+
+    # Empty count slots (no invented PR/cluster numbers).
+    for slot in ("prCount", "reportStatus", "boardCausesCount", "boardFixesCount"):
+        assert re.search(rf'id="{slot}"></span>', html), f"{slot} should start empty"
+    # Pending slots say pending, not a number.
+    for slot in ("prUpdated", "reportSnapshot", "boardRange"):
+        assert re.search(rf'id="{slot}"[^>]*>pending</', html), f"{slot} should read pending"
+    # Report-date selectors are disabled with a pending option; no fake dates/options.
+    for select_id in ("prDate", "reportDate"):
+        select_tag = re.search(rf'<select\b[^>]*\bid="{select_id}"[^>]*>', html).group(0)
+        assert "disabled" in select_tag, select_id
+        assert html[html.index(select_tag):html.index(select_tag) + 260].count('<option value="">pending</option>') == 1, select_id
+    for select_id in ("prGroup", "prImage"):
+        select_tag = re.search(rf'<select\b[^>]*\bid="{select_id}"[^>]*>', html).group(0)
+        assert "disabled" in select_tag, select_id
+    # Copy-as-image for the PR card is disabled until report data exists (like AMD).
+    pr_shot = re.search(r'<button\b[^>]*\bid="prShot"[^>]*>', html).group(0)
+    assert "disabled" in pr_shot
+    # AMD hides the optional carry-over / bot-comment toggles until a report loads.
+    for toggle_id in ("prUnlinked", "prBotComments"):
+        toggle = re.search(rf'<button\b[^>]*\bid="{toggle_id}"[^>]*>', html).group(0)
+        assert "d-none" in toggle, toggle_id
+
+    # No fabricated PR / issue links or numbers in the pending bodies.
+    pr_body = re.search(r'id="prBody">([\s\S]*?)</div>', html).group(1)
+    report_body = re.search(r'id="reportBody">([\s\S]*?)</div>', html).group(1)
+    board_causes = re.search(r'id="boardCauses">([\s\S]*?)</div>', html).group(1)
+    for body in (pr_body, report_body, board_causes):
+        assert not re.search(r"PR\s*#\d+|issue\s*#\d+|#\d+", body), body
+    # AMD's PR legend / state badges are kept (adapted copy: no amd-bot, no AMD-contributor clause).
+    for marker in ("pr-badge cause", "pr-badge fix", "pr-badge fix-candidate", "pr-badge bot-comment", "pr-state merged", "pr-state open", "pr-state draft"):
+        assert marker in html, f"PR legend missing {marker}"
+    assert "amd-bot" not in html.lower()
+    assert "(AMD)" not in html
+    assert "all comments" not in html.lower()
+
+
+def test_nightly_page_has_copy_as_image_and_amd_controls_marked_no_capture(nightly_html: str) -> None:
+    html = nightly_html
+    assert 'id="nightly-shot"' in html
+    assert '<i class="bi bi-image"></i>' in html
+    assert "Copy as image" in html
+    assert 'id="cache-status"' in html
+    # AMD tags the copy button, selects and show/hide toggles so screenshots leave them out.
+    shot = re.search(r'<button\b[^>]*\bid="nightly-shot"[^>]*>', html).group(0)
+    assert "data-no-capture" in shot
+    for target_id in ("line-select", "trend-toggle", "prDate", "prGroup", "prImage", "prShot", "prUnlinked", "prBotComments"):
+        tag = re.search(rf'<(?:select|button)\b[^>]*\bid="{target_id}"[^>]*>', html).group(0)
+        assert "data-no-capture" in tag, f"{target_id} should be data-no-capture"
+    assert html.count("data-no-capture") >= 10
+    # html2canvas is loaded lazily from the local vendor path by the controller, not from a script tag/CDN.
+    assert "html2canvas" not in html
+    nightly_js = (WEB_DIR / "static" / "js" / "nightly.js").read_text(encoding="utf-8")
+    assert "/static/vendor/html2canvas/html2canvas.min.js" in nightly_js
+    assert "copied" not in nightly_js.lower() or "Copied image" in nightly_js
+    assert "cdn.jsdelivr" not in nightly_js.lower()
 
 
 # --- assets and stylesheets --------------------------------------------------
@@ -805,6 +938,18 @@ def test_nightly_stylesheet_covers_cloned_components_and_responsive_rules() -> N
         ".matrix-slot-coverage",
         ".warning-alert",
         ".warning-alert .warning-list",
+        ".pr-badge",
+        ".pr-badge.cause",
+        ".pr-badge.fix-candidate",
+        ".pr-state",
+        ".pr-state.merged",
+        ".pr-legend",
+        ".report-body",
+        ".report-date-badge",
+        ".matrix-total-row",
+        ".job-name__tests",
+        ".job-name__meta .job-files__hint",
+        ".job-files__hint",
     ):
         assert selector in css, f"Nightly stylesheet missing {selector}"
     assert re.search(r"@media\s*\(min-width:\s*992px\)", css)
@@ -898,6 +1043,24 @@ def test_bootstrap_icons_vendor_is_1_11_0_mit_with_local_fonts() -> None:
     license_text = VENDOR_ICONS_LICENSE.read_text(encoding="utf-8")
     assert "The MIT License (MIT)" in license_text
     assert "Bootstrap Authors" in license_text
+
+
+def test_html2canvas_vendor_is_local_mit_and_versioned() -> None:
+    vendor = VENDOR_DIR / "html2canvas"
+    js_path = vendor / "html2canvas.min.js"
+    js = js_path.read_bytes()
+    assert not js.startswith(b"\xef\xbb\xbf")
+    assert len(js) > 100_000
+    header = js[:300].decode("utf-8")
+    assert "html2canvas 1.4.1" in header
+    assert "MIT License" in header
+    assert "sourceMappingURL" not in js.decode("utf-8")
+    license_text = (vendor / "LICENSE").read_text(encoding="utf-8")
+    assert "Permission is hereby granted, free of charge" in license_text
+    assert "Niklas von Hertzen" in license_text
+    version = (vendor / "VERSION").read_text(encoding="utf-8")
+    assert "html2canvas@1.4.1" in version
+    assert "local" in version.lower()
 
 
 def test_chart_js_vendor_is_versioned_mit_and_non_empty() -> None:

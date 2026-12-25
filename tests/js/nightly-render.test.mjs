@@ -12,7 +12,6 @@ import assert from "node:assert/strict";
 import {
   applyFilters,
   conclusionBadge,
-  describeFilters,
   escapeHtml,
   formatConclusion,
   formatDateShort,
@@ -21,14 +20,16 @@ import {
   formatElapsed,
   formatHardware,
   formatPercent,
+  formatTimestamp,
   formatWeekday,
+  getActiveTimeZone,
   githubMenuLinks,
   hasAnyRuns,
-  jobFiltersNote,
   jobsBadge,
   lineOrder,
   lineRuns,
   lineSelectOptions,
+  matrixPassTotals,
   medianDurations,
   overviewRows,
   passRateColor,
@@ -42,15 +43,15 @@ import {
   renderMatrixRows,
   renderMatrixSlotCoverage,
   renderRunKpis,
-  renderRunMeta,
   renderWarnings,
   runDurationMinutes,
   runKpiData,
+  runMetaTitle,
   runMetrics,
   runPass,
-  runSelectOptions,
   runsForSelection,
   safeUrl,
+  setActiveTimeZone,
   shortLineLabel,
   slowFactor,
   summarizeJobs,
@@ -1035,11 +1036,35 @@ test("formatting helpers handle values and missing data", () => {
   assert.equal(formatConclusion(null), "—");
 });
 
-test("formatDateTime renders Asia/Shanghai wall time", () => {
+test("formatDateTime renders compact wall time in the active zone", () => {
   assert.equal(formatDateTime("2026-12-23T16:05:00Z"), "2026-12-24 00:05");
   assert.equal(formatDateTime("2026-12-23T15:59:00Z"), "2026-12-23 23:59");
+  assert.equal(formatDateTime("2026-12-23T16:05:00Z", "UTC"), "2026-12-23 16:05");
   assert.equal(formatDateTime("not-a-date"), "—");
   assert.equal(formatDateTime(null), "—");
+});
+
+test("formatTimestamp names the zone the way AMD does on every clock", () => {
+  setActiveTimeZone("Asia/Shanghai");
+  assert.equal(getActiveTimeZone(), "Asia/Shanghai");
+  // AMD's Last Updated / warning style: YYYY/MM/DD <zone short> HH:MM:SS.
+  assert.equal(formatTimestamp("2026-12-24T09:09:09Z"), "2026/12/24 GMT+8 17:09:09");
+  assert.equal(formatTimestamp("2026-12-24T09:09:09Z", "UTC"), "2026/12/24 UTC 09:09:09");
+  assert.equal(formatTimestamp("not-a-date"), "—");
+  assert.equal(formatTimestamp(null), "—");
+
+  setActiveTimeZone("UTC");
+  assert.equal(getActiveTimeZone(), "UTC");
+  assert.equal(formatTimestamp("2026-12-24T09:09:09Z"), "2026/12/24 UTC 09:09:09");
+  assert.equal(formatDateTime("2026-12-24T09:09:09Z"), "2026-12-24 09:09");
+
+  setActiveTimeZone("America/Los_Angeles");
+  assert.equal(formatTimestamp("2026-12-24T09:09:09Z"), "2026/12/24 PST 01:09:09");
+
+  setActiveTimeZone("local");
+  assert.equal(getActiveTimeZone(), "local");
+  setActiveTimeZone("Asia/Shanghai");
+  assert.equal(getActiveTimeZone(), "Asia/Shanghai");
 });
 
 test("conclusionBadge renders AMD-style pastel statuses for every conclusion", () => {
@@ -1317,18 +1342,22 @@ test("overviewRows lists one row per run plus scheduled/missed placeholders in d
 
   const prRow = rows.find((row) => row.kind === "run" && row.run.run_id === PR_CANCELLED);
   assert.equal(prRow.missed, 1);
-  assert.match(prRow.missedDetails, /2026-12-22 04:00/);
+  // AMD-style absolute time: slot times now carry their zone name.
+  assert.match(prRow.missedDetails, /2026\/12\/22 GMT\+8 04:00:00/);
+  assert.equal(prRow.workflowUrl, WORKFLOW_URLS.npu_nightly_pr);
   assert.equal(prRow.block.slot_coverage.missed, 1);
 
   const imagePlaceholder = rows.find((row) => row.kind === "placeholder" && row.reason === "scheduled");
   assert.equal(imagePlaceholder.lineId, "npu_image");
   assert.equal(imagePlaceholder.pending, 1);
   assert.equal(imagePlaceholder.pendingSlotAt.scheduled_at, "2026-12-24T14:00:00Z");
+  assert.equal(imagePlaceholder.workflowUrl, WORKFLOW_URLS.npu_image);
 
   const missedPlaceholder = rows.find((row) => row.kind === "placeholder" && row.reason === "missed");
   assert.equal(missedPlaceholder.lineId, "npu_nightly");
   assert.equal(missedPlaceholder.missed, 1);
-  assert.match(missedPlaceholder.missedDetails, /2026-12-20 00:00/);
+  assert.match(missedPlaceholder.missedDetails, /2026\/12\/20 GMT\+8 00:00:00/);
+  assert.equal(missedPlaceholder.workflowUrl, WORKFLOW_URLS.npu_nightly);
 
   assert.deepEqual(
     overviewRows(status, { selectedLine: "npu_nightly_pr" }).map((row) => row.lineId),
@@ -1341,7 +1370,7 @@ test("overviewRows lists one row per run plus scheduled/missed placeholders in d
   assert.deepEqual(overviewRows(status, { selectedLine: "line_missing" }), []);
 });
 
-test("renderDailyOverviewRows renders AMD columns, rowspan dates, run links and selection", () => {
+test("renderDailyOverviewRows renders AMD's nine columns, rowspan dates, Run column and selection", () => {
   const status = makeStatus();
   const html = renderDailyOverviewRows(status, {
     selectedRunId: PR_FAIL,
@@ -1353,6 +1382,10 @@ test("renderDailyOverviewRows renders AMD columns, rowspan dates, run links and 
   assert.match(dateCells[0], /datetime="2026-12-24"/);
   assert.match(dateCells[0], /12\/24/);
   assert.match(dateCells[0], /Thu/);
+  // AMD's date cell carries the daily-report icon slot; NPU has no report -> pending icon.
+  assert.match(dateCells[0], /report-date-badge is-pending/);
+  assert.match(dateCells[0], /CI Monitor daily report pending/);
+  assert.match(dateCells[0], /bi-journal-text/);
   assert.match(dateCells[1], /rowspan="3"/);
   assert.equal((html.match(/<tr class="run-row/g) || []).length, 10);
   assert.equal((html.match(/data-run-id="/g) || []).length, 8);
@@ -1361,20 +1394,24 @@ test("renderDailyOverviewRows renders AMD columns, rowspan dates, run links and 
   assert.match(failRow, /class="run-row" data-run-id/);
   assert.doesNotMatch(failRow, / selected/);
   assert.match(failRow, /Nightly Test \(NPU\)/);
-  assert.match(failRow, /#2500/);
-  assert.match(failRow, /actions\/runs\/51104596975/);
   assert.match(failRow, /data-line-id="npu_nightly"/);
   assert.match(failRow, /data-date="2026-12-24"/);
   assert.match(failRow, /data-valid="true"/);
   assert.match(failRow, /tabindex="0"/);
+  // The Run column is AMD's ninth column: status icon + #run_number link.
+  assert.match(failRow, /<td class="text-center run-cell"><span class="run-status"[^>]*>[\s\S]*?#2500<\/a><\/span><\/td>/);
+  assert.match(failRow, /actions\/runs\/51104596975/);
   assert.match(failRow, /title="Open run on GitHub"/);
+  assert.match(failRow, /bi-x-circle-fill text-danger/);
   assert.match(failRow, /<span class="text-success">4<\/span><span class="text-muted">\/6<\/span>/);
   assert.match(failRow, /<span class="text-danger fw-bold">1<\/span>/);
   assert.match(failRow, /<span class="text-muted">1<\/span>/);
   assert.match(failRow, /59<\/span><span class="text-muted">\/60/);
   assert.match(failRow, /<strong class="text-danger">0\.0%<\/strong>/);
   assert.match(failRow, /7h 1m/);
-  assert.match(failRow, /bi-x-circle-fill text-danger/);
+  // Run link lives in the Run cell, not the Workflow cell.
+  const failWorkflowCell = failRow.match(/<td class="overview-workflow">([\s\S]*?)<\/td>/)[1];
+  assert.doesNotMatch(failWorkflowCell, /#2500|run-link|bi-x-circle/);
 
   const prFailRow = overviewRowHtml(html, PR_FAIL);
   assert.match(prFailRow, /class="run-row selected"/);
@@ -1400,16 +1437,18 @@ test("renderDailyOverviewRows renders AMD columns, rowspan dates, run links and 
   const cancelledRow = overviewRowHtml(html, PR_CANCELLED);
   assert.match(cancelledRow, /#40/);
   assert.match(cancelledRow, /Missed slots: 1/);
-  assert.match(cancelledRow, /2026-12-22 04:00/);
+  assert.match(cancelledRow, /2026\/12\/22 GMT\+8 04:00:00/);
   assert.match(cancelledRow, /<span class="text-muted">—<\/span>/);
   assert.match(cancelledRow, /2m/);
   assert.match(cancelledRow, />1<\/span><span class="text-muted">\/3/);
   assert.match(cancelledRow, />2<\/span>/);
+  assert.match(cancelledRow, /bi-slash-circle text-warning/);
 
   const invalidRow = overviewRowHtml(html, INVALID_RUN);
   assert.match(invalidRow, /run-row--invalid/);
   assert.match(invalidRow, /#2480/);
   assert.match(invalidRow, /data-valid="false"/);
+  assert.match(invalidRow, /bi-skip-forward-fill text-secondary/);
   assert.doesNotMatch(invalidRow, /text-success|text-danger|text-warning/);
   assert.match(invalidRow, />—</);
 
@@ -1426,14 +1465,17 @@ test("renderDailyOverviewRows renders AMD columns, rowspan dates, run links and 
   assert.match(scheduledRow, /data-date="2026-12-24"/);
   assert.match(scheduledRow, /Image build/);
   assert.match(scheduledRow, /status-badge scheduled">Scheduled/);
-  assert.match(scheduledRow, /next slot 2026-12-24 22:00 Asia\/Shanghai/);
+  assert.match(scheduledRow, /next slot 2026\/12\/24 GMT\+8 22:00:00/);
+  assert.match(scheduledRow, /<a class="run-link" href="https:\/\/github\.com\/sgl-project\/sglang\/actions\/workflows\/release-docker-npu-nightly\.yml"[^>]*>[\s\S]*?<small>runs<\/small><\/a>/);
   assert.doesNotMatch(scheduledRow, /data-run-id=/);
   assert.equal((scheduledRow.match(/<td class="text-center"><span class="text-muted">—<\/span><\/td>/g) || []).length, 6);
 
   const missedRow = html.match(/<tr class="run-row run-row--placeholder"[^>]*data-placeholder="missed"[\s\S]*?<\/tr>/)[0];
   assert.match(missedRow, /Nightly Test \(NPU\)/);
   assert.match(missedRow, /Missed slots: 1/);
-  assert.match(missedRow, /2026-12-20 00:00/);
+  assert.match(missedRow, /2026\/12\/20 GMT\+8 00:00:00/);
+  assert.doesNotMatch(missedRow, />runs</);
+  assert.match(missedRow, /<td class="text-center run-cell"><span class="text-muted">—<\/span><\/td>/);
   assert.equal((missedRow.match(/<td class="text-center"><span class="text-muted">—<\/span><\/td>/g) || []).length, 6);
 });
 
@@ -1451,11 +1493,14 @@ test("renderDailyOverviewRows applies the line filter, missing-job dashes and es
   assert.equal((imageHtml.match(/data-run-id="/g) || []).length, 1);
   assert.match(imageHtml, /data-placeholder="scheduled"/);
   assert.match(imageHtml, /Image build/);
+  assert.match(imageHtml, />runs</);
   assert.doesNotMatch(imageHtml, /Tests Passed<\/th>|59\/60/);
 
   const missingHtml = renderDailyOverviewRows(status, { selectedLine: "line_missing" });
   assert.match(missingHtml, /No scheduled runs for the selected line in this window yet\./);
+  assert.match(missingHtml, /colspan="9"/);
   assert.match(renderDailyOverviewRows({ health: { daily: [] } }), /No scheduled runs found\./);
+  assert.match(renderDailyOverviewRows({ health: { daily: [] } }), /colspan="9"/);
   assert.match(renderDailyOverviewRows(null), /No scheduled runs found\./);
 
   const evilStatus = makeStatus();
@@ -1645,7 +1690,7 @@ test("renderRunKpis renders six AMD-style cards with tone classes and tooltips",
 
 /* --- Test Results job table -------------------------------------------------- */
 
-test("renderJobRows sorts worst-first and keeps files, tests, logs and hints", () => {
+test("renderJobRows mirrors AMD's columns and folds NPU tests/files into Job Name", () => {
   const html = renderJobRows(makeFailDetail());
   const ids = [...html.matchAll(/data-job-id="(\d+)"/g)].map((match) => match[1]);
   assert.deepEqual(ids, ["2003", "2006", "2005", "2004", "2002", "2001"]);
@@ -1654,15 +1699,15 @@ test("renderJobRows sorts worst-first and keeps files, tests, logs and hints", (
   assert.match(failRow, /class="job-row job-row-fail"/);
   assert.match(failRow, /data-hardware="a3"/);
   assert.match(failRow, /data-state="fail"/);
+  // AMD's six columns; NPU tests/files data sits in the Job Name cell.
+  assert.equal((failRow.match(/<td\b/g) || []).length, 6);
   assert.match(failRow, /nightly-test-1-npu-a3 \/ nightly-test-1-npu-a3 \(1\)/);
   assert.match(failRow, /meta-badge--hw">A3/);
   assert.match(failRow, /badge status-badge fail/);
   assert.match(failRow, /1h 43m/);
-  assert.match(failRow, /29<\/span><span class="text-muted">\/30/);
-  assert.match(failRow, /Test Summary: 29\/30 tests passed/);
+  assert.match(failRow, /29\/30 tests · 2 failed files · 2 test files/);
   assert.match(failRow, /<details class="job-files__details job-files__details--failed">/);
   assert.doesNotMatch(failRow, /<details[^>]* open/);
-  assert.match(failRow, /2 failed files · 2 test files/);
   assert.match(failRow, /test\/registered\/npu\/test_fail\.py/);
   assert.match(failRow, /exit code 137/);
   assert.match(failRow, /test\/registered\/npu\/test_timeout\.py/);
@@ -1672,18 +1717,25 @@ test("renderJobRows sorts worst-first and keeps files, tests, logs and hints", (
   assert.match(failRow, /actions\/runs\/51104596975\/job\/2003/);
   assert.match(failRow, /rel="noopener"/);
   assert.match(failRow, /bi-box-arrow-up-right/);
+  // Failed non-gate job: CI Monitor Cause PR / In-flight fix slots are pending.
+  assert.match(failRow, /title="Pending — CI Monitor cause PR analysis is not collected for NPU yet">—<\/span>/);
+  assert.match(failRow, /title="Pending — CI Monitor in-flight fix analysis is not collected for NPU yet">—<\/span>/);
 
   const cancelledRow = jobRowHtml(html, 2006);
   assert.match(cancelledRow, /class="badge status-badge cancelled"/);
   assert.match(cancelledRow, />Cancelled<\/span>/);
   assert.match(cancelledRow, /data-state="cancel"/);
   assert.match(cancelledRow, /log unavailable/);
+  // Cause PR / In-flight fix stay empty for non-failed rows (as in AMD).
+  assert.doesNotMatch(cancelledRow, /Pending — CI Monitor/);
+  assert.match(cancelledRow, /<td><\/td>\s*<td><\/td>\s*<\/tr>/);
 
   const unparsedRow = jobRowHtml(html, 2005);
   assert.match(unparsedRow, /class="badge status-badge pass"/);
   assert.match(unparsedRow, />Pass<\/span>/);
   assert.match(unparsedRow, /log fetched; no Test Summary\/TIMINGS/);
   assert.match(unparsedRow, /data-state="pass"/);
+  assert.match(unparsedRow, /<td><\/td>\s*<td><\/td>\s*<\/tr>/);
 
   const multiRow = jobRowHtml(html, 2004);
   assert.match(multiRow, /multi-node-poc-accuracy-odd-day/);
@@ -1691,15 +1743,13 @@ test("renderJobRows sorts worst-first and keeps files, tests, logs and hints", (
   assert.match(multiRow, /meta-badge--kind">multi-node/);
   assert.match(multiRow, /meta-badge--conditional[^>]*>Conditional/);
   assert.match(multiRow, /Case: deepseek_v4_flash_w8a8/);
-  assert.match(multiRow, />—<\/span>/);
   assert.match(multiRow, /log unavailable/);
   assert.match(multiRow, /data-hardware="a5"/);
   // No html_url: the Log column shows a dash, not a dead link.
-  assert.match(multiRow, /<td class="text-center"><span class="text-muted">—<\/span><\/td>\s*<\/tr>/);
+  assert.match(multiRow, /<td class="text-center"><span class="text-muted">—<\/span><\/td>/);
 
   const passRow = jobRowHtml(html, 2002);
-  assert.match(passRow, /2 test files/);
-  assert.match(passRow, /30<\/span><span class="text-muted">\/30/);
+  assert.match(passRow, /30\/30 tests · 2 test files/);
   assert.match(passRow, /test\/registered\/npu\/test_ok_a\.py/);
   assert.match(passRow, /passed/);
   assert.match(passRow, />1h 38m</);
@@ -1707,39 +1757,49 @@ test("renderJobRows sorts worst-first and keeps files, tests, logs and hints", (
   const gateRow = jobRowHtml(html, 2001);
   assert.match(gateRow, /meta-badge--kind">gate/);
   assert.match(gateRow, /log unavailable/);
-  assert.match(gateRow, />—<\/span>/);
   assert.ok(!gateRow.includes("meta-badge--hw"));
-
-  assert.match(html, /class="text-success">30<\/span>/);
+  // This gate job passed: no Cause PR / In-flight fix cell, like AMD's passed rows.
+  assert.match(gateRow, /<td><\/td>\s*<td><\/td>\s*<\/tr>/);
 });
 
-test("renderJobRows applies hardware / only-failed filters with clear empty states", () => {
-  const detail = makeFailDetail();
-  const a3 = renderJobRows(detail, { hardware: "a3" });
-  assert.deepEqual(
-    [...a3.matchAll(/data-job-id="(\d+)"/g)].map((match) => match[1]),
-    ["2003", "2006", "2005", "2002"],
-  );
-  const failed = renderJobRows(detail, { onlyFailed: true });
-  assert.deepEqual(
-    [...failed.matchAll(/data-job-id="(\d+)"/g)].map((match) => match[1]),
-    ["2003", "2006"],
-  );
-  const both = renderJobRows(detail, { hardware: "a3", onlyFailed: true });
-  assert.deepEqual(
-    [...both.matchAll(/data-job-id="(\d+)"/g)].map((match) => match[1]),
-    ["2003", "2006"],
-  );
-  assert.match(renderJobRows(detail, { hardware: "a5" }), /data-job-id="2004"/);
-  assert.match(
-    renderJobRows(detail, { hardware: "950" }),
-    /No jobs match the current filters \(6 jobs in this run\)\./,
-  );
+test("a failed gate-ish job shows AMD's gate cell and an empty In-flight fix", () => {
+  const html = renderJobRows({
+    run_id: 1,
+    jobs: [
+      makeJob({
+        id: 50,
+        name: "pr-test-npu / pr-test-npu-finish",
+        suite: "pr-test-npu-finish",
+        kind: "gate",
+        hardware: null,
+        conclusion: "failure",
+      }),
+      makeJob({
+        id: 51,
+        name: "pr-test-npu / extra-a-test-npu",
+        suite: "extra-a-test-npu",
+        kind: "test",
+        hardware: "a3",
+        conclusion: "failure",
+      }),
+    ],
+  });
+  const gateRow = jobRowHtml(html, 50);
+  assert.match(gateRow, /<td><span class="text-muted small" title="Fails when a job it waits on failed; the CI monitor does not analyse it">gate<\/span><\/td>\s*<td><\/td>/);
+  const testRow = jobRowHtml(html, 51);
+  assert.match(testRow, /Pending — CI Monitor cause PR analysis is not collected for NPU yet">—<\/span><\/td>/);
+  assert.match(testRow, /Pending — CI Monitor in-flight fix analysis is not collected for NPU yet">—<\/span><\/td>/);
+});
+
+test("renderJobRows returns an empty-state row for a run without jobs", () => {
   assert.match(
     renderJobRows({ run_id: 1, jobs: [] }),
     /No jobs were recorded for this run\./,
   );
   assert.match(renderJobRows(null), /No jobs were recorded for this run\./);
+  const emptyRow = renderJobRows(null);
+  assert.match(emptyRow, /colspan="6"/);
+  assert.match(emptyRow, /class="table-empty-row"/);
 });
 
 test("renderJobRows handles build jobs, running/queued jobs and escaping", () => {
@@ -1748,13 +1808,15 @@ test("renderJobRows handles build jobs, running/queued jobs and escaping", () =>
   assert.match(buildRow, /meta-badge--kind">build/);
   assert.match(buildRow, /meta-badge--hw">A3/);
   assert.match(buildRow, /20m/);
+  // Build/merge jobs have no tests/files details and no test counts.
   assert.doesNotMatch(buildRow, /<details/);
   assert.doesNotMatch(buildRow, /log unavailable/);
-  assert.match(buildRow, /<span class="text-muted">—<\/span>/);
+  assert.doesNotMatch(buildRow, /tests/);
+  assert.match(buildRow, /actions\/runs\/51104597000\/job\/4001/);
   const mergeRow = jobRowHtml(build, 4002);
   assert.match(mergeRow, /meta-badge--kind">merge/);
   assert.match(mergeRow, /merge multi-arch manifest/);
-  assert.match(mergeRow, /<td class="text-center"><span class="text-muted">—<\/span><\/td>\s*<\/tr>/);
+  assert.match(mergeRow, /<td class="text-center"><span class="text-muted">—<\/span><\/td>/);
 
   const running = renderJobRows(makeRunningDetail());
   const inProgress = jobRowHtml(running, 3005);
@@ -1765,11 +1827,26 @@ test("renderJobRows handles build jobs, running/queued jobs and escaping", () =>
   const queued = jobRowHtml(running, 3006);
   assert.match(queued, /class="badge status-badge queued"/);
   assert.match(queued, />Queued<\/span>/);
-  // Running/queued rows sort after cancelled but before plain successes? They are 2nd/3rd here.
   assert.deepEqual(
     [...running.matchAll(/data-job-id="(\d+)"/g)].map((match) => match[1]),
     ["3005", "3006", "3004"],
   );
+
+  // A job with parsed tests but no file details still shows its test count.
+  const countsOnly = renderJobRows({
+    run_id: 1,
+    jobs: [
+      makeJob({
+        id: 10,
+        tests_passed: 5,
+        tests_total: 5,
+        log_available: true,
+        log_parsed: true,
+        tests: [],
+      }),
+    ],
+  });
+  assert.match(countsOnly, /job-name__tests"><span class="text-success">5<\/span><span class="text-muted">\/5<\/span> tests/);
 
   const evil = renderJobRows({
     run_id: 1,
@@ -1788,21 +1865,65 @@ test("renderJobRows handles build jobs, running/queued jobs and escaping", () =>
   assert.ok(!evil.includes("javascript:"));
 });
 
-test("jobFiltersNote and describeFilters describe the active filters", () => {
-  assert.equal(describeFilters({}), "");
-  assert.equal(describeFilters({ hardware: "a3" }), "Hardware: A3");
-  assert.equal(
-    describeFilters({ hardware: "a5", onlyFailed: true }),
-    "Hardware: A5 · only failed / abnormal",
-  );
-  assert.equal(jobFiltersNote(6, 2, {}), "");
-  assert.equal(
-    jobFiltersNote(6, 2, { hardware: "a3", onlyFailed: true }),
-    "Showing 2 of 6 jobs · Hardware: A3 · only failed / abnormal",
-  );
+/* --- matrix Pass / Total, jobs badge and run-meta title ---------------------- */
+
+test("matrixPassTotals computes AMD's Pass / Total per date from visible lines and hardware", () => {
+  const status = makeStatus();
+  const all = matrixPassTotals(status, {});
+  assert.deepEqual(all["2026-12-24"], { passed: 6, total: 8, known: true });
+  assert.deepEqual(all["2026-12-23"], { passed: 5, total: 5, known: true });
+  assert.deepEqual(all["2026-12-22"], { passed: 1, total: 1, known: true });
+  // Dates without any known pass/fail jobs are unknown (`—`), never a fake 0/0.
+  for (const date of ["2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18"]) {
+    assert.deepEqual(all[date], { passed: 0, total: 0, known: false }, date);
+  }
+  assert.equal(all["2026-12-24"].total, 8);
+
+  const a3 = matrixPassTotals(status, { hardware: "a3" });
+  assert.deepEqual(a3["2026-12-24"], { passed: 4, total: 5, known: true });
+  assert.deepEqual(a3["2026-12-23"], { passed: 4, total: 4, known: true });
+  assert.deepEqual(a3["2026-12-22"], { passed: 1, total: 1, known: true });
+  assert.deepEqual(a3["2026-12-21"], { passed: 0, total: 0, known: false });
+
+  const pr = matrixPassTotals(status, { line: "npu_nightly_pr" });
+  assert.deepEqual(pr["2026-12-24"], { passed: 2, total: 3, known: true });
+  assert.deepEqual(pr["2026-12-23"], { passed: 1, total: 1, known: true });
+  const image = matrixPassTotals(status, { line: "npu_image" });
+  assert.deepEqual(image["2026-12-23"], { passed: 2, total: 2, known: true });
+  assert.deepEqual(image["2026-12-24"], { passed: 0, total: 0, known: false });
+
+  // Legacy runs with no embedded jobs fall back to block counts without hardware.
+  const legacy = makeStatus();
+  const run = legacy.health.daily.find((entry) => entry.date === "2026-12-23").workflows.npu_nightly.runs[0];
+  run.jobs = [];
+  const fallback = matrixPassTotals(legacy, { line: "npu_nightly" });
+  assert.equal(fallback["2026-12-23"].known, false);
 });
 
-test("jobsBadge and renderRunMeta report selected-run facts", () => {
+test("renderMatrixRows appends AMD's Pass / Total footer row", () => {
+  const status = makeStatus();
+  const html = renderMatrixRows(makeMatrix(), {
+    lineOrder: LINE_ORDER,
+    lineLabels: Object.fromEntries(LINE_ORDER.map((id) => [id, WORKFLOW_LABELS[id]])),
+    passTotals: matrixPassTotals(status, {}),
+  });
+  assert.match(html, /<tr class="matrix-total-row"><td class="matrix-task" style="background: #f8f9fa;">Pass \/ Total<\/td>/);
+  const footer = html.match(/<tr class="matrix-total-row">[\s\S]*?<\/tr>/)[0];
+  const cells = [...footer.matchAll(/<td class="text-center([^"]*)">([^<]+)<\/td>/g)].map((match) => [match[1].trim(), match[2]]);
+  assert.deepEqual(cells, [
+    ["text-danger", "6/8"],
+    ["text-success", "5/5"],
+    ["text-success", "1/1"],
+    ["text-muted", "—"],
+    ["text-muted", "—"],
+    ["text-muted", "—"],
+    ["text-muted", "—"],
+  ]);
+  // Without passTotals the footer is omitted (default renderer stays reusable).
+  assert.doesNotMatch(renderMatrix(makeMatrix(), {}), /matrix-total-row/);
+});
+
+test("jobsBadge and runMetaTitle report selected-run facts", () => {
   const status = makeStatus();
   const failRun = lineRuns(status, "npu_nightly").find((run) => run.run_id === FAIL_RUN);
   const detail = makeFailDetail();
@@ -1823,19 +1944,25 @@ test("jobsBadge and renderRunMeta report selected-run facts", () => {
   assert.equal(jobsBadge(makeRun(1, 1, { jobs: [], status: "in_progress", conclusion: null }), null), "running");
   assert.equal(jobsBadge(makeRun(1, 1, { jobs: [] }), null), "—");
 
-  const meta = renderRunMeta(failRun, detail, { now: NOW_RUNNING });
-  assert.match(meta, /Run 51104596975/);
-  assert.match(meta, /Created 2026-12-24 00:05 Asia\/Shanghai/);
-  assert.match(meta, /Head c23de43/);
-  assert.match(meta, /Attempt 2/);
-  assert.match(meta, /Duration 7h 1m/);
-  assert.equal(renderRunMeta(null, null), "");
-  const evilMeta = renderRunMeta(
+  // Plain-text tooltip (no HTML): run id, created with named zone, head, attempt, duration.
+  const meta = runMetaTitle(failRun, detail, { now: NOW_RUNNING });
+  assert.equal(
+    meta,
+    "Run 51104596975 · Created 2026/12/24 GMT+8 00:05:00 · Head c23de43 · Attempt 2 · Duration 7h 1m",
+  );
+  assert.equal(runMetaTitle(null, null), "");
+  setActiveTimeZone("UTC");
+  const utcMeta = runMetaTitle(failRun, detail, { now: NOW_RUNNING });
+  assert.match(utcMeta, /Created 2026\/12\/23 UTC 16:05:00/);
+  setActiveTimeZone("Asia/Shanghai");
+  const evilMeta = runMetaTitle(
     { run_id: "<b>", head_sha: "<i>", created_at: "2026-12-24T00:00:00Z", jobs: [] },
     null,
   );
-  assert.ok(!evilMeta.includes("<b>"));
-  assert.ok(!evilMeta.includes("<i>"));
+  // Plain text is safe in a title attribute (set via the DOM, never innerHTML).
+  assert.ok(!evilMeta.includes("<span"));
+  assert.ok(!evilMeta.includes("<div"));
+  assert.match(evilMeta, /Run <b>/);
 });
 
 /* --- matrix ------------------------------------------------------------------ */
@@ -2014,13 +2141,13 @@ test("renderMatrixSlotCoverage surfaces met, missed (with local times) and pendi
   assert.match(html, /Nightly Test \(NPU\)/);
   assert.match(html, /Slots met: 5\/7/);
   assert.match(html, /Missed slots: 1/);
-  assert.match(html, /\(2026-12-20 00:00\)/);
+  assert.match(html, /\(2026\/12\/20 GMT\+8 00:00:00\)/);
   assert.match(html, /1 slot pending/);
-  assert.match(html, /next: 2026-12-24 22:00/);
+  assert.match(html, /next: 2026\/12\/24 GMT\+8 22:00:00/);
   assert.match(html, /Nightly PR Test \(NPU\)/);
   assert.match(html, /Slots met: 12\/14/);
   assert.match(html, /Missed slots: 2/);
-  assert.match(html, /\(2026-12-11 04:00, 2026-12-12 04:00\)/);
+  assert.match(html, /\(2026\/12\/11 GMT\+8 04:00:00, 2026\/12\/12 GMT\+8 04:00:00\)/);
   assert.match(html, /Release Docker Images Nightly \(NPU\)/);
   assert.match(html, /Slots met: 6\/7/);
 
@@ -2129,43 +2256,6 @@ test("trend colours follow AMD's line palette and pass-rate bands", () => {
 
 /* --- run selector and links -------------------------------------------------- */
 
-test("runSelectOptions groups runs by line, newest first, with status and invalid notes", () => {
-  const status = makeStatus();
-  const all = runSelectOptions(status, {});
-  const groups = [...all.matchAll(/<optgroup label="([^"]+)">/g)].map((match) => match[1]);
-  assert.deepEqual(groups, [
-    "Nightly Test (NPU)",
-    "Nightly PR Test (NPU)",
-    "Release Docker Images Nightly (NPU)",
-  ]);
-  const values = [...all.matchAll(/<option value="(\d+)"/g)].map((match) => match[1]);
-  assert.deepEqual(values, [
-    "51104596975",
-    "51104596976",
-    "51104596990",
-    "51104597001",
-    "51104597002",
-    "51104597003",
-    "51104597004",
-    "51104597000",
-  ]);
-  assert.match(all, /2026-12-24 16:05 · #44 · Failure/);
-  assert.match(all, /#40 · Cancelled/);
-  assert.match(all, /#2480 · Skipped · no valid jobs/);
-  assert.match(all, /#42 · Running/);
-  assert.match(all, /#1495 · Success/);
-
-  const pr = runSelectOptions(status, { selectedLine: "npu_nightly_pr" });
-  assert.equal([...pr.matchAll(/<option value="/g)].length, 4);
-  assert.match(pr, /label="Nightly PR Test \(NPU\)"/);
-  assert.doesNotMatch(pr, /Nightly Test \(NPU\)|Release Docker Images/);
-
-  assert.equal(
-    runSelectOptions({ workflows: {}, health: { summary: {}, daily: [] } }, {}),
-    '<option value="">No runs in window</option>',
-  );
-});
-
 test("githubMenuLinks and workflowActionLinks expose NPU GitHub links only", () => {
   const status = makeStatus();
   const links = githubMenuLinks(status);
@@ -2201,7 +2291,7 @@ test("githubMenuLinks and workflowActionLinks expose NPU GitHub links only", () 
 
 test("renderWarnings renders one collapsed Bootstrap warning alert and escapes content", () => {
   const status = makeStatus();
-  const html = renderWarnings(status.warnings, { degraded: true, timezone: "Asia/Shanghai" });
+  const html = renderWarnings(status.warnings, { degraded: true });
   assert.match(html, /^<details class="alert alert-warning warning-alert py-2 px-3 mb-3" role="alert" data-degraded="true">/);
   assert.doesNotMatch(html, /<details[^>]*\bopen\b/);
   assert.equal((html.match(/<details/g) || []).length, 1);
@@ -2212,7 +2302,7 @@ test("renderWarnings renders one collapsed Bootstrap warning alert and escapes c
   assert.match(html, /LOG_FETCH_FAILED/);
   assert.match(html, /LOG_FETCH_CAPPED/);
   assert.match(html, /Source: npu_nightly/);
-  assert.match(html, /2026-12-25 08:00 Asia\/Shanghai/);
+  assert.match(html, /2026\/12\/25 GMT\+8 08:00:00/);
   assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
   assert.ok(!html.includes("<script>"));
   assert.equal((html.match(/class="warning-item"/g) || []).length, 2);

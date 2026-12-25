@@ -10,11 +10,15 @@
  *     selected snapshot file);
  *   - line filter (All NPU lines + 3 lines) shared by the Daily Run Overview,
  *     the trend and the Job Status Matrix (matrix buttons are synced);
- *   - run selection: row click, run select, and auto-selection of the first
- *     run row (newest date, line order) for the active line filter;
- *   - Hardware and Only failed filters, shared by Test Results and the matrix
- *     ("Show passing jobs" is the inverse of Only failed);
+ *   - run selection: overview row click, and auto-selection of the first run
+ *     row (newest date, line order) for the active line filter;
+ *   - matrix Hardware / Show passing jobs filters (AMD's Image / Show-passing
+ *     controls equivalents); NPU's tests/files data lives in the Job Name cell;
  *   - Pass Rate / Duration trend toggle and Hide trend (localStorage);
+ *   - AMD's page-local time zone select (Local / Beijing / Pacific / UTC) and
+ *     "Copy as image" (local html2canvas), plus the pending AMD-only report
+ *     modules (Cause & Fix PRs / CI Monitor Daily Report / CI Failures by PR
+ *     Author) which stay empty placeholders because NPU does not collect them;
  *   - loading, error (including a missing run detail file), empty, degraded /
  *     warning, and static-snapshot states;
  *   - local Chart.js trend for test lines only (image build excluded).
@@ -28,14 +32,13 @@
 import {
   applyFilters,
   escapeHtml,
-  formatDateTime,
   formatDuration,
   githubMenuLinks,
   hasAnyRuns,
-  jobFiltersNote,
   jobsBadge,
   lineOrder,
   lineSelectOptions,
+  matrixPassTotals,
   medianDurations,
   passRateColor,
   pickDefaultRun,
@@ -46,11 +49,11 @@ import {
   renderMatrixRows,
   renderMatrixSlotCoverage,
   renderRunKpis,
-  renderRunMeta,
   renderWarnings,
-  runSelectOptions,
+  runMetaTitle,
   runsForSelection,
   safeUrl,
+  setActiveTimeZone,
   shortLineLabel,
   slowFactor,
   trendColorFor,
@@ -61,7 +64,6 @@ import {
 const config = (typeof window !== "undefined" && window.APP_CONFIG) || {};
 const WINDOW_OPTIONS = normalizeWindowOptions(config.window_options);
 const DEFAULT_WINDOW = pickDefaultWindow(config.default_window_days, WINDOW_OPTIONS);
-const DISPLAY_TIMEZONE = "Asia/Shanghai";
 const TREND_HIDDEN_KEY = "nightly_trend_hidden";
 
 const state = {
@@ -77,11 +79,13 @@ const state = {
   trendMetric: "pass_rate",
   trendHidden: false,
   medians: {},
+  generatedAt: "",
   statusRequest: 0,
   runRequest: 0,
 };
 
 let trendChart = null;
+let html2canvasLoad = null;
 
 function normalizeWindowOptions(raw) {
   const list = Array.isArray(raw)
@@ -209,19 +213,61 @@ function syncTrendMetricButtons() {
 }
 
 function syncFilterControls() {
-  const hardware = el("hardware-filter");
-  if (hardware) hardware.value = state.hardware;
   const matrixHardware = el("matrix-hardware-filter");
   if (matrixHardware) matrixHardware.value = state.hardware;
-  const onlyFailed = el("only-failed");
-  if (onlyFailed) onlyFailed.checked = state.onlyFailed;
   const showPassing = el("show-passing-jobs");
   if (showPassing) showPassing.checked = !state.onlyFailed;
 }
 
-function updateHeader(doc) {
+/* --- time zone hooks (the shared shell owns #timeZoneSelect + Last Updated) -- */
+
+/**
+ * The shell (base.html + app.js) provides AMD's time zone select, the
+ * `display_time_zone` localStorage key, `displayTimeZoneId()` and
+ * `onTimeZoneChange()`. The pure render helpers keep their own compact
+ * formatters; point them at the shell's chosen zone and redraw every timestamp
+ * in place when it changes (AMD re-renders rather than reloading).
+ */
+function setupTimeZone() {
+  const readZone = () => {
+    if (typeof window.displayTimeZoneId === "function") {
+      const id = window.displayTimeZoneId();
+      return id === undefined ? undefined : id;
+    }
+    if (window.AppShell && typeof window.AppShell.getDisplayTimeZone === "function") {
+      const choice = window.AppShell.getDisplayTimeZone();
+      return {
+        beijing: "Asia/Shanghai",
+        pt: "America/Los_Angeles",
+        utc: "UTC",
+      }[choice];
+    }
+    return undefined;
+  };
+  setActiveTimeZone(readZone());
+  if (typeof window.onTimeZoneChange === "function") {
+    window.onTimeZoneChange(() => {
+      setActiveTimeZone(readZone());
+      if (state.status) renderStatus(state.status, { refetchRun: false });
+    });
+  }
+}
+
+function setStamp(value) {
   if (window.AppShell && typeof window.AppShell.setUpdatedAt === "function") {
-    window.AppShell.setUpdatedAt(doc.generated_at || "");
+    window.AppShell.setUpdatedAt(value || "");
+  } else if (typeof window.setPageLastUpdated === "function" && value) {
+    window.setPageLastUpdated(value);
+  }
+}
+
+function updateHeader(doc) {
+  state.generatedAt = doc.generated_at || "";
+  setStamp(state.generatedAt);
+  const cache = el("cache-status");
+  if (cache) {
+    cache.innerHTML = '<i class="bi bi-database"></i> static snapshot';
+    cache.title = "Static snapshot: refresh reloads the latest published NPU snapshot";
   }
   const links = githubMenuLinks(doc);
   if (window.AppShell && typeof window.AppShell.setGithubLinks === "function") {
@@ -241,20 +287,6 @@ function updateHeader(doc) {
       anchor.hidden = true;
       anchor.setAttribute("aria-disabled", "true");
       anchor.setAttribute("tabindex", "-1");
-    }
-  }
-  const daily =
-    doc.health && Array.isArray(doc.health.daily) ? doc.health.daily.filter(Boolean) : [];
-  const rangeNode = el("window-range");
-  if (rangeNode) {
-    const dates = daily.map((entry) => entry && entry.date).filter(Boolean).sort();
-    if (dates.length > 0) {
-      const timezone = doc.timezone || DISPLAY_TIMEZONE;
-      rangeNode.textContent = `Window: ${doc.days || state.days} days \u00b7 ${dates[0]} \u2192 ${dates[dates.length - 1]} (${timezone})`;
-      rangeNode.hidden = false;
-    } else {
-      rangeNode.textContent = "";
-      rangeNode.hidden = true;
     }
   }
   const rangeLabel = el("range-label");
@@ -333,28 +365,11 @@ function renderKpiSection() {
   );
 }
 
-function renderRunActions() {
-  const anchor = el("run-actions");
-  if (!anchor) return;
-  const run = selectedRun();
-  const url = safeUrl(run && run.html_url);
-  if (url) {
-    anchor.href = url;
-    anchor.hidden = false;
-    anchor.title = `Open run ${run.run_id} on GitHub (opens in a new tab)`;
-  } else {
-    anchor.removeAttribute("href");
-    anchor.hidden = true;
-    anchor.removeAttribute("title");
-  }
-}
-
 function renderTestResults() {
   const run = selectedRun();
   const placeholder = el("jobs-placeholder");
   const content = el("jobs-content");
   const label = el("selected-jobs-label");
-  renderRunActions();
 
   if (!run) {
     let message = "Click a row in Daily Run Overview to see job details";
@@ -372,7 +387,10 @@ function renderTestResults() {
       placeholder.innerHTML = `<i class="bi bi-arrow-left-circle" style="font-size: 2rem;"></i><p class="mt-2 mb-0">${escapeHtml(message)}</p>`;
     }
     if (content) content.classList.add("d-none");
-    if (label) label.textContent = "Select a run";
+    if (label) {
+      label.textContent = "Select a run";
+      label.removeAttribute("title");
+    }
     return;
   }
 
@@ -382,6 +400,9 @@ function renderTestResults() {
       block,
       isBuild: isBuildLine(run.lineId),
     });
+    // AMD has no run-meta line; keep the run's created/head/attempt facts in
+    // the badge tooltip instead of dropping them.
+    label.title = runMetaTitle(run, state.runDetail, { now: Date.now() });
   }
 
   if (state.runError) {
@@ -409,18 +430,7 @@ function renderTestResults() {
   const detail = state.runDetail;
   if (placeholder) placeholder.classList.add("d-none");
   if (content) content.classList.remove("d-none");
-  const allJobs = Array.isArray(detail.jobs) ? detail.jobs.filter(Boolean) : [];
-  const filters = { hardware: state.hardware, onlyFailed: state.onlyFailed };
-  const shown = applyFilters(allJobs, filters).length;
-  const note = jobFiltersNote(allJobs.length, shown, filters);
-  const noteNode = el("jobs-note");
-  if (noteNode) {
-    noteNode.textContent = note;
-    noteNode.hidden = !note;
-  }
-  const metaNode = el("run-meta");
-  if (metaNode) metaNode.innerHTML = renderRunMeta(run, detail, { now: Date.now() });
-  setHtml("job-rows", renderJobRows(detail, filters));
+  setHtml("job-rows", renderJobRows(detail));
 }
 
 function renderMatrixSection() {
@@ -443,7 +453,7 @@ function renderMatrixSection() {
   if (state.selectedLine && !allRows.some((row) => row.line_id === state.selectedLine)) {
     emptyMessage = "No job rows for the selected line in this window yet.";
   } else if (allRows.length > 0 && shownRows.length === 0) {
-    emptyMessage = "No job rows match the current line / hardware / only-failed filters.";
+    emptyMessage = "No job rows match the current line / hardware / Show passing jobs filters.";
   }
   const bodyNode = el("matrix-body");
   if (bodyNode) {
@@ -453,6 +463,12 @@ function renderMatrixSection() {
       lineLabels: lineLabelsMap(doc),
       repo: repoOf(doc),
       emptyMessage,
+      // AMD's Pass / Total footer: visible lines + Hardware, all jobs, no
+      // Show-passing filter, exactly like AMD's footer.
+      passTotals: matrixPassTotals(doc, {
+        line: state.selectedLine,
+        hardware: state.hardware,
+      }),
     });
   }
   const coverageNode = el("matrix-slot-coverage");
@@ -681,28 +697,10 @@ function changeTrendMetric(metric) {
 
 /* --- status loading --------------------------------------------------------- */
 
-function populateRunSelect() {
-  const doc = state.status;
-  const select = el("run-select");
-  if (!select || !doc) return;
-  const runs = runsForSelection(doc, state.selectedLine);
-  if (runs.length === 0) {
-    select.disabled = true;
-    select.innerHTML = '<option value="">No runs in window</option>';
-    return;
-  }
-  select.disabled = false;
-  select.innerHTML = runSelectOptions(doc, { selectedLine: state.selectedLine });
-  select.value = state.selectedRunId || "";
-}
-
 function renderWarningsSection(doc) {
   const warnings = Array.isArray(doc.warnings) ? doc.warnings : [];
   const degraded = Boolean(doc.degraded || warnings.length > 0);
-  const html = renderWarnings(warnings, {
-    degraded,
-    timezone: doc.timezone || DISPLAY_TIMEZONE,
-  });
+  const html = renderWarnings(warnings, { degraded });
   const node = el("warnings");
   if (node) {
     node.innerHTML = html;
@@ -732,10 +730,11 @@ function showStatusLoading(days) {
   }
   const dashboard = el("dashboard");
   if (dashboard) dashboard.classList.add("d-none");
-  const range = el("window-range");
-  if (range) {
-    range.hidden = true;
-    range.textContent = "";
+  state.generatedAt = "";
+  const cache = el("cache-status");
+  if (cache) {
+    cache.innerHTML = "";
+    cache.removeAttribute("title");
   }
   const rangeLabel = el("range-label");
   if (rangeLabel) rangeLabel.textContent = String(days);
@@ -775,8 +774,15 @@ function showStatusError(days, message) {
   state.runError = message;
   state.loadingRunId = "";
   state.medians = {};
+  state.generatedAt = "";
   syncWindowButtons(days);
   destroyTrendChart();
+  setStamp("");
+  const cache = el("cache-status");
+  if (cache) {
+    cache.innerHTML = "";
+    cache.removeAttribute("title");
+  }
   const loading = el("main-loading");
   if (loading) loading.classList.add("d-none");
   const dashboard = el("dashboard");
@@ -890,7 +896,6 @@ function renderStatus(doc, options = {}) {
   renderDailySection();
   renderKpiSection();
   renderMatrixSection();
-  populateRunSelect();
   renderTestResults();
   renderTrend();
   hideStatusLoading();
@@ -983,8 +988,6 @@ function selectRun(runId) {
   state.runDetail = null;
   state.runError = "";
   state.loadingRunId = "";
-  const select = el("run-select");
-  if (select && select.value !== value) select.value = value;
   renderKpiSection();
   renderDailySection();
   renderTestResults();
@@ -1018,7 +1021,6 @@ function selectLine(lineId) {
   renderDailySection();
   renderKpiSection();
   renderMatrixSection();
-  populateRunSelect();
   renderTestResults();
   renderTrend();
   if (changed && targetRunId) loadRun(targetRunId);
@@ -1028,14 +1030,154 @@ function setHardware(value) {
   state.hardware = value || "";
   syncFilterControls();
   renderMatrixSection();
-  renderTestResults();
 }
 
 function setOnlyFailed(value) {
   state.onlyFailed = Boolean(value);
   syncFilterControls();
   renderMatrixSection();
-  renderTestResults();
+}
+
+/* --- Copy as image (AMD's copyScreenshot, html2canvas served locally) -------- */
+
+function loadHtml2canvas() {
+  if (window.html2canvas) return Promise.resolve(window.html2canvas);
+  if (!html2canvasLoad) {
+    html2canvasLoad = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      // Local copy (vendor/html2canvas@1.4.1); AMD lazily loads the same
+      // library from a CDN, but this dashboard makes no external requests.
+      script.src = apiUrl("/static/vendor/html2canvas/html2canvas.min.js");
+      script.onload = () => resolve(window.html2canvas);
+      script.onerror = () => {
+        html2canvasLoad = null;
+        reject(new Error("could not load html2canvas"));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return html2canvasLoad;
+}
+
+function downloadBlob(blob, fileName) {
+  const anchor = document.createElement("a");
+  anchor.href = URL.createObjectURL(blob);
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(anchor.href);
+    anchor.remove();
+  }, 1000);
+}
+
+// `region` is one element, or [first, last] for everything from the top of
+// `first` to the bottom of `last`. `ready` lets a caller wait for data.
+// Anything tagged data-no-capture (the button itself, selects, toggles) is
+// left out of the picture. Mirrors AMD's copyScreenshot helper.
+function copyScreenshot(button, region, name, ready) {
+  if (!button) return;
+  const [first, last] = Array.isArray(region) ? region : [region, region];
+  if (!first || !last) return;
+  const opts = {
+    backgroundColor: "#ffffff",
+    scale: Math.min(2, window.devicePixelRatio || 1),
+    // A closed <details> shows only its <summary>; html2canvas draws the rest
+    // of it anyway, over whatever follows.
+    ignoreElements: (node) =>
+      (node.hasAttribute && node.hasAttribute("data-no-capture")) ||
+      (node.parentElement &&
+        node.parentElement.tagName === "DETAILS" &&
+        !node.parentElement.open &&
+        node.tagName !== "SUMMARY"),
+    windowWidth: document.documentElement.scrollWidth,
+  };
+  let target = first;
+  if (last !== first) {
+    // Their common parent, cropped to the span between them. The crop is
+    // measured on the copy html2canvas renders, not at the click: anything
+    // that finishes loading in between (the library itself on the first
+    // click) grows the page, and a crop measured earlier cut off its bottom.
+    while (!target.contains(last)) target = target.parentElement;
+    opts.onclone = (doc, clonedTarget) => {
+      const clonedFirst = doc.querySelector("[data-shot-first]");
+      const clonedLast = doc.querySelector("[data-shot-last]");
+      if (!clonedFirst) return;
+      const top = clonedFirst.getBoundingClientRect().top;
+      opts.y = top - clonedTarget.getBoundingClientRect().top;
+      opts.height =
+        (clonedLast && clonedLast.getClientRects().length ? clonedLast : clonedFirst).getBoundingClientRect().bottom -
+        top;
+    };
+  }
+
+  const label = button.querySelector("span") || button;
+  const idle = label.textContent;
+  button.disabled = true;
+  label.textContent = "Rendering…";
+
+  const png = Promise.all([loadHtml2canvas(), ready])
+    .then(([h2c]) => {
+      // The clone is taken when html2canvas starts, so the markers only need
+      // to outlive that call.
+      first.setAttribute("data-shot-first", "");
+      last.setAttribute("data-shot-last", "");
+      const shot = h2c(target, opts);
+      first.removeAttribute("data-shot-first");
+      last.removeAttribute("data-shot-last");
+      return shot;
+    })
+    .then(
+      (canvas) =>
+        new Promise((resolve, reject) =>
+          canvas.toBlob(
+            (blob) => (blob ? resolve(blob) : reject(new Error("empty image"))),
+            "image/png",
+          ),
+        ),
+    );
+  const download = () =>
+    png.then((blob) => {
+      downloadBlob(blob, `${name}.png`);
+      return "Downloaded PNG";
+    });
+  let done;
+  try {
+    // The clipboard write starts now, inside the click, with the image still
+    // rendering: a browser that only lets a page write the clipboard straight
+    // after a click would refuse a write made later.
+    if (!(window.isSecureContext && navigator.clipboard && window.ClipboardItem)) throw 0;
+    done = navigator.clipboard
+      .write([new ClipboardItem({ "image/png": png })])
+      .then(() => "Copied image", download);
+  } catch (error) {
+    done = download();
+  }
+  done
+    .then((text) => text, () => "Image failed")
+    .then((text) => {
+      label.textContent = text;
+      button.disabled = false;
+      setTimeout(() => {
+        label.textContent = idle;
+      }, 2500);
+    });
+}
+
+function copyOverviewImage() {
+  const first = el("nightly-header");
+  const last = el("nightly-top");
+  if (!first || !last) return;
+  const day = new Date().toISOString().slice(0, 10);
+  copyScreenshot(el("nightly-shot"), [first, last], `nightly-ci-${day}`, Promise.resolve());
+}
+
+function copyPrImage() {
+  // AMD enables this button only when a CI Monitor report has loaded; NPU does
+  // not collect the report yet, so the button stays disabled (no fake data).
+  const card = el("prCard");
+  if (!card) return;
+  copyScreenshot(el("prShot"), card, "nightly-ci-cause-fix-prs", Promise.resolve());
 }
 
 /* --- events and boot -------------------------------------------------------- */
@@ -1049,6 +1191,14 @@ function handleDocumentClick(event) {
   }
   if (target.closest("[data-retry-run]")) {
     if (state.selectedRunId) loadRun(state.selectedRunId);
+    return;
+  }
+  if (target.closest("#nightly-shot")) {
+    copyOverviewImage();
+    return;
+  }
+  if (target.closest("#prShot")) {
+    copyPrImage();
     return;
   }
   if (target.closest("#refresh-button")) {
@@ -1104,28 +1254,10 @@ function bindEvents() {
       selectLine(event.target.value);
     });
   }
-  const runSelect = el("run-select");
-  if (runSelect) {
-    runSelect.addEventListener("change", (event) => {
-      selectRun(event.target.value);
-    });
-  }
-  const hardware = el("hardware-filter");
-  if (hardware) {
-    hardware.addEventListener("change", (event) => {
-      setHardware(event.target.value);
-    });
-  }
   const matrixHardware = el("matrix-hardware-filter");
   if (matrixHardware) {
     matrixHardware.addEventListener("change", (event) => {
       setHardware(event.target.value);
-    });
-  }
-  const onlyFailed = el("only-failed");
-  if (onlyFailed) {
-    onlyFailed.addEventListener("change", (event) => {
-      setOnlyFailed(event.target.checked);
     });
   }
   const showPassing = el("show-passing-jobs");
@@ -1139,6 +1271,7 @@ function bindEvents() {
 }
 
 function init() {
+  setupTimeZone();
   let hidden = false;
   try {
     hidden = localStorage.getItem(TREND_HIDDEN_KEY) === "1";

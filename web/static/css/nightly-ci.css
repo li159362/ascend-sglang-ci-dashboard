@@ -711,11 +711,6 @@
   }
 }
 
-/* Run selector fits beside the compact Hardware / Only failed controls. */
-#run-select {
-  max-width: 340px;
-}
-
 .matrix-row__meta-text {
   margin-right: 0.2rem;
 }
@@ -723,7 +718,105 @@
 .matrix-row__meta > * {
   margin-right: 0.15rem;
 }
+/* --- AMD CI Monitor report / Cause & Fix modules -------------------------- */
+/* Copied from the AMD Nightly CI page's <style> block. NPU does not collect the
+   CI Monitor report yet, so these cards render AMD's shell with pending bodies;
+   the classes stay so real report data can be dropped in later. */
+.report-body { font-size: 0.85rem; max-height: 65vh; overflow-y: auto; }
+.report-body code { font-size: 0.95em; color: #6f42c1; background: #f6f4fb; padding: 0 2px; }
+.report-cluster { border: 1px solid #dee2e6; border-left-width: 4px; border-radius: 4px; margin-bottom: 6px; }
+.report-cluster > summary { cursor: pointer; padding: 6px 10px; list-style-position: inside; }
+.report-cluster > summary:hover { background-color: rgba(var(--bs-primary-rgb), 0.04); }
+.report-cluster > div { padding: 2px 10px 8px 26px; }
+.report-cluster.fix-none { border-left-color: #dc3545; }
+.report-cluster.fix-in_flight { border-left-color: #ffc107; }
+.report-cluster.fix-merged { border-left-color: #198754; }
+.report-cluster.fix- { border-left-color: #adb5bd; }
+.pr-badge { text-decoration: none; font-weight: 600; border: 1px solid transparent; }
+.pr-badge:hover { text-decoration: underline; }
+.pr-badge.cause { background: #f8d7da; color: #842029; border-color: #f1aeb5; }
+.pr-badge.fix { background: #d1e7dd; color: #0f5132; border-color: #a3cfbb; }
+.pr-badge.fix-candidate { background: #fff3cd; color: #664d03; border-color: #ffe69c; }
+.pr-badge.bot-comment { background: #e7f1ff; color: #084298; border-color: #b6d4fe; }
+.amd-author { color: #b02a37; font-weight: 600; }
+/* Where a fix PR stands on GitHub, next to its badge. */
+.pr-state { font-size: 0.68rem; font-weight: 600; padding: 0 4px; border-radius: 3px; border: 1px solid; white-space: nowrap; }
+.pr-state.draft { color: #6c757d; border-color: #ced4da; background: #f8f9fa; }
+.pr-state.open { color: #0a58ca; border-color: #9ec5fe; background: #f0f6ff; }
+.pr-state.merged { color: #6f42c1; border-color: #c5b3e6; background: #f5f0fc; }
+.pr-state.closed { color: #b02a37; border-color: #f1aeb5; background: #fdf1f2; }
+.pr-state.ready { color: #146c43; border-color: #a3cfbb; background: #eef8f2; }
+.pr-state.approved { color: #0f5132; border-color: #75b798; background: #d1e7dd; }
+.pr-legend { font-size: 0.75rem; }
+/* Follow-up on a merged fix: did the next run go green? */
+.pr-followup { font-size: 0.72rem; margin-top: 2px; }
+.pr-followup.verified { color: #0f5132; }
+.pr-followup.awaiting { color: #6c757d; }
+.pr-followup.failing { color: #b02a37; font-weight: 600; }
+.pr-followup.unconfirmed { color: #997404; }
+tr.pr-fixed-head th { background: #e8f3ee !important; }
+/* Long prose in a row is cut to a line or two so a row costs the height
+   of its jobs, not of its write-up; the full text is in the tooltip. */
+.pr-clamp-1, .pr-clamp-2 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.pr-clamp-1 { -webkit-line-clamp: 1; }
+.pr-clamp-2 { -webkit-line-clamp: 2; }
+.pr-job { line-height: 1.35; }
+.pr-job .image-badge { text-decoration: none; }
+.pr-test:not([open]) .pr-test-more { display: none; }
+.pr-jobs-more > summary { cursor: pointer; }
+.pr-jobs-more[open] > summary { display: none; }
+.report-detail { margin-bottom: 3px; }
+.report-table { font-size: 0.78rem; }
+.report-table td, .report-table th { vertical-align: top; }
+/* The PR card holds to the card's width. Test ids have no spaces to wrap
+   at, so at full length they widened their column until the PR columns
+   slid off the page; here every column is fixed and a test or error is
+   cut to one line, opening in place to the full text on a click. */
+.pr-table { table-layout: fixed; width: 100%; }
+.pr-table td { overflow-wrap: anywhere; }
+.pr-test > summary { display: block; cursor: pointer; }
+.pr-test > summary::-webkit-details-marker { display: none; }
+.pr-test > summary > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-test[open] > summary > div { white-space: normal; }
+.pr-test:not([open]) .pr-test-dir { display: none; }
+.pr-test .bi-chevron-right { display: inline-block; font-size: 0.7em; transition: transform 0.15s; }
+.pr-test[open] .bi-chevron-right { transform: rotate(90deg); }
+.report-date-badge { text-decoration: none; }
 
-#run-meta span {
-  white-space: nowrap;
+/* --- Header parity additions ---------------------------------------------- */
+#cache-status { font-size: 0.8rem; }
+#cache-status i { margin-right: 0.2rem; }
+#nightly-shot span { white-space: nowrap; }
+
+/* --- Daily Run Overview: AMD's Run column + pending report icon ----------- */
+.overview-table .run-cell { white-space: nowrap; }
+.overview-table .run-cell a { text-decoration: none; }
+.overview-table .run-cell a:hover { text-decoration: underline; }
+.overview-table .run-cell .run-status { margin-left: 0; }
+.overview-table .overview-date .report-date-badge { margin-left: 0.15rem; font-size: 0.85em; }
+.report-date-badge.is-pending { color: var(--bs-secondary-color); opacity: 0.8; }
+
+/* --- Test Results: NPU tests/files fold into the Job Name cell ------------ */
+.job-name .job-files { margin-top: 0.15rem; }
+.job-name .job-files__details > summary { font-size: 0.72rem; }
+.job-name .job-files__hint { display: inline-block; margin-top: 0.1rem; }
+
+/* --- Matrix: AMD's Pass / Total footer row -------------------------------- */
+#matrix-body tr.matrix-total-row > td { background: #f8f9fa; font-weight: 700; }
+#matrix-body tr.matrix-total-row > td.matrix-task { background: #f8f9fa !important; z-index: 2; }
+
+/* --- Pending AMD-only report modules -------------------------------------- */
+#prCard .pr-legend,
+#boardCard .pr-legend { line-height: 1.5; }
+#prCard .card-body > .text-muted,
+#reportCard .card-body > .text-muted,
+#boardCard .card-body .text-muted { font-size: 0.85rem; }
+
+.job-name__tests {
+  font-size: 0.7rem;
+}
+
+.job-name__meta .job-files__hint {
+  display: inline;
+  margin-top: 0;
 }
