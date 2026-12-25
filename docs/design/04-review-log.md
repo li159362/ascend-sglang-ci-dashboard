@@ -327,3 +327,10 @@ echeck_days=30 天并合并/重新 normalize；缺失/损坏/更早历史回退�
 - 自动化：pytest **992 passed, 4 skipped**；Node **68 passed**；页面 smoke Coverage 164/164、Nightly 60/60、NPU PRs 128/0、Day-0 90/90 + fixture 33/33；1440/500 无溢出/无控制台错误（成功加载）。
 - 上线：Pages `https://li159362.github.io/ascend-sglang-ci-dashboard/`；首次 seed 成功；Cloudflare Worker cron `*/20`；warm runs ~3m11s–3m13s（06:40/07:00/07:20 UTC 2026-12-25 连续成功）。
 - P2/未覆盖：Coverage card 4 仍为 Disabled Tests（NQ-15；AMD 为 All Registrations）、NPU Excluded/Gap/Tier pending；NPU PRs 其他 repo/真实 sections（P-04/P-05）、co-author/reviewer/merger/updated_at 未采集；Day-0 模型/CI/checkpoint（P-01..P-03）；Nightly AI 报告数据；共享壳 8 个 NPU tab；visitor 占位；其他 AMD 页面（Summary/Benchmarks/Docker Images/Runner Health 等）不在本轮四页范围。
+
+### 5.1 Day-0 P-02 / P-09 补记（2026-12-25，`9f878e0`）
+
+- P-02：用户答复先接 `nightly-test-npu.yml`、`nightly-pr-test-npu.yml`、`pr-test-npu.yml`；`full-test-npu` 按 NQ-04 手动单独/不计。`workflows_pending=false`；Day0 pending 移除 workflows；CI 仍 pending 于 P-01。
+- P-09：新增 required recipe cells 待确认项（原表 Day-0 B4）；当前 required cells 临时取匹配 recipe 的全部静态 A3/A5 cells（14 recipes/40 NPU cells，36 verified/4 unverified；6 个动态/无静态 cells recipe 和 A2 不计）；`summary.required_cells` 保持 null；`pending=[model_list, required_cells, checkpoint_source]`。
+- 工作簿 `待业务确认` 增加 P-09（P-01~P-09 共 9 项；P-02 已答）；`workflows_pending=false` 后页面显示 P-01/P-09/P-03 三项 pending。
+- 测试：pytest **996 passed, 4 skipped**；Node 68；Day0 smoke 104/104，P-09-resolved 33/33，P-09-pending 22/22。

@@ -24,7 +24,7 @@
 > 新 session 请先读 `README.md`（安装/采集/构建/预览/测试命令 + UI 说明）、本文件 §3.1（当前状态、真机结果、限制与下一步）以及
 > `docs/design/04-review-log.md` 的 §3 验收记录（6 线路历史证据，已加注含 §3.9 更正）。`NEXT_SESSION_PROMPT.md` 是调研阶段的启动提示，仅作历史参考。
 
-当前阶段：**四页框架 v1 已搭建（分支 `feat/nightly-ci`）：Nightly CI 完整实现并 1:1 克隆 AMD；Coverage、NPU PRs 已接真实数据并完成页面；Day-0 为 pending 页面 + cookbook recipe 解析器；剩余 8 项业务待确认（`待业务确认` sheet）以 pending/空态呈现。**
+当前阶段：**四页框架 v1 已搭建（分支 `feat/nightly-ci`）：Nightly CI 完整实现并 1:1 克隆 AMD；Coverage、NPU PRs 已接真实数据并完成页面；Day-0 为 pending 页面 + cookbook recipe 解析器；业务确认表现有 9 项（P-01~P-09；P-02 流水线已答复；P-01/P-03/P-04~P-09 待确认），以 pending/空态呈现。**
 
 ## 2. 项目范围
 
@@ -201,6 +201,12 @@ http://127.0.0.1:8899/sglang-ci/
 
 
 
+
+**Day-0 P-02 / P-09（2026-12-25）**
+- P-02 已答复：Day0 先对接 `nightly-test-npu.yml`、`nightly-pr-test-npu.yml`、`pr-test-npu.yml`；full-test-npu 手动单独/不计（NQ-04）。`config/day0_models.yml` 已设 `workflows_pending:false`；Day0 pending 不再包含 workflows。
+- 新增 **P-09 Required recipe cells**（原表 Day-0 B4）：模型有多个 recipe 方案时，哪些 recipe/cell 必须覆盖？当前实现暂按匹配 recipe 的全部静态 A3/A5 cells（14 recipes/40 NPU cells，36 verified/4 unverified；6 个动态/无静态 cells recipe 和 A2 不计）作为 required，**属临时口径**；API `pending=[model_list, required_cells, checkpoint_source]`，`summary.required_cells` 全 null；已写进 `待业务确认` P-09 并提交 `9f878e0`。
+- 测试：pytest **996 passed, 4 skipped**；Node 68；Day0 smoke 104/104（真实 pending/error/copy）、P-09-resolved fixture 33/33、P-09-pending fixture 22/22。
+
 **内部资料仅本地（2026-12-25）**
 - 用户要求 `昇腾SGLang-CI看板*`（含需业务确认事项.xlsx、调研报告、样例/功能清单）与 `AMD-Day0-昇腾缺口-流程图.png` 只保留本地、不提交远程。
 - 已加 `.gitignore`（`昇腾SGLang-CI看板*`、`AMD-Day0-*`）；`git rm --cached` 并从所有历史提交中重写（filter-branch --index-filter），force-push `main` 与 `feat/nightly-ci`；本地文件保留并另备份于 `C:/Users/lxb/.dsh/tmp/internal-docs-backup`。
@@ -226,7 +232,7 @@ http://127.0.0.1:8899/sglang-ci/
 2. ~~按 `AGENTS.md` 的 UI/功能标准完成 Nightly CI 页面 AMD 克隆~~ **已完成（2026-12-24）**；剩余后置项：Copy as image、时区切换、
    趋势 hover 链接、AI 报告区（上游未采集）、run 搜索/状态筛选、非空 `base_path` 浏览器冒烟。
 3. 决定生产部署/定时刷新/专用 token 方案，并验证非空 `base_path` 托管。
-4. 等待 `待业务确认` sheet 的 P-01~P-08 业务答案：模型名单到位后 Day-0 出数据；其他仓库/PR sections 到位后补 NPU PRs；Excluded/NPU tier 到位后补 Coverage gap/tiers；之后按同一配置化入口快速补齐。
+4. 等待 `待业务确认` sheet 的 P-01/P-03/P-04~P-09 业务答案（P-02 已答）：模型名单和 P-09 required cells 到位后 Day-0 出数据；其他仓库/PR sections 到位后补 NPU PRs；Excluded/NPU tier 到位后补 Coverage gap/tiers；之后按同一配置化入口快速补齐。
 5. 可选改进：矩阵 `pending` cell 状态、`source.commit` 如未来需要可按 run 汇总、exporter 清理旧 run 文件；矩阵 slot coverage 已暴露
    线路级 missed/pending。
 
@@ -242,12 +248,12 @@ http://127.0.0.1:8899/sglang-ci/
 - 测试：`pytest -q` → **945 passed, 4 skipped**（页面实现提交时；CLI 新增 6 项后见最新）；Node 两套 → **73 passed**。页面冒烟：Coverage 111/111、NPU PRs 123/123、Day-0 pending 77/77 + fixture 22/22；截图与报告在 `.superpowers/sdd/2026-12-24-nightly-ci/`（`coverage-*.png`、`npu-prs-*.png`、`day0-*.png`、`*-report.md`）。
 
 **仍待业务（页面已按 pending/空态处理；见 `待业务确认` sheet）**
-- P-01 Day-0 模型名单；P-02 Day-0 对接 workflows；P-03 Day-0 checkpoint 固定清单/来源；P-04 NPU PRs 其他仓库；P-05 PR sections 规则；P-06 Coverage NPU-Excluded 清单/工具；P-07 Coverage NPU tier 映射；P-08 规则 owner（可后补）。
+- P-01 Day-0 模型名单；P-02 Day-0 对接 workflows（**已答复：Nightly Test / Nightly PR Test / PR Test；full-test-npu 手动单独/不计**）；P-03 Day-0 checkpoint 固定清单/来源；P-04 NPU PRs 其他仓库；P-05 PR sections 规则；P-06 Coverage NPU-Excluded 清单/工具；P-07 Coverage NPU tier 映射；P-08 规则 owner（可后补）；P-09 Day-0 required recipe cells 选择（多个 recipe 时哪些 cell 必须覆盖）。
 
 **已知限制 / 下一步**
 - Coverage 按文件路径匹配导致 headline 0.05%（1/2,030）仅代表文件交集，不是整体 NPU 覆盖率；NPU-Excluded 未扣、NPU tiers pending；cold 历史回填约 268 s，首次会批量拉 ~18k blob；`recently-added.json` 为带 `changes` 的 envelope。
 - NPU PRs 仅主仓 `label:npu`；其他仓库/PR sections 待 P-04/P-05；首次全量回填约 37 min（366 个 upstream 日查询），之后历史 upstream 永久缓存、merged 只回看 30 天，warm run 约 65 s；`--no-upstream` 可更快；真实 PR 标题/labels 中原有的 NVIDIA/AMD/ROCm 文本按 label 规则原样保留。
-- Day-0 等 P-01/P-02/P-03；当前无法算模型状态/CI/checkpoint；recipe parser 仅 readiness 统计。
+- Day-0 等 P-01/P-09/P-03；P-02 已接三条 workflow；当前无法算最终模型状态/required-cell coverage/checkpoint。required cells 暂按匹配 recipe 的全部静态 A3/A5 cells（40 个，36 verified，4 unverified；6 个动态/无静态 cells recipe 和 A2 不计）。
 - Nightly 仍为 3 NPU 线路、bounded 14 天日志快照（11 parsed、1 fetch failed）；完整 14 天全量日志回填、部署/定时/专用 token 后置。
 - 未做：AI/报告区、Summary/Benchmarks/Docker Images/Runner Health、Copy/CSV、时区切换、run 搜索/状态筛选等（见 README）。
 

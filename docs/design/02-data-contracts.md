@@ -438,7 +438,7 @@ JobRecord = {
 ```
 
 - `status` 映射与判定规则：沿用 AMD 的状态名但必须由配置/规则明确（Q-B27）；在确定前只用 `unknown`/`pending`，不要用 `none` 掩盖。建议默认定义见 Q-B27；统计窗口（建议 14 天）、纳入 workflow、`full-test` 是否计入均由 Q-B13/Q-B27 确认。
-- `required_cells` 的键维度与 `coverage_matrix` 轴需按 Q-B12 确认（可能是 `hw + variant + quant + nodes/strategy`，或 hw×quant 两维）；确认后更新本契约（v0.2）。
+- `required_cells` 的键维度与 `coverage_matrix` 轴已按 NQ-05/06 定为 recipe cell 维度（hw/variant/quant/strategy/nodes 等）；**多个 recipe 时哪些 cell 必须覆盖仍待 P-09 确认**。当前实现临时取匹配 recipe 的全部静态 A3/A5 cells（40 个，36 verified/4 unverified；动态/无静态 cells recipe 和 A2 不计），P-09 确认前 `required_cells` 覆盖不得视为最终口径。
 - `required_cells`、`checkpoints`、`deployment`、`prs` 均为可选模块；未确认/未接入时 `pending`/`null`，页面显示「待确认/未接入」。
 - `image.source` 必须标注：`recipe`（来自 recipe `dockerImages`）、`ci_default`（workflow 默认镜像，仅作参考）、`unknown`；不得把 CI 默认镜像写成 recipe 镜像。
 
@@ -624,7 +624,7 @@ bucket: "month"
 ### 8.3 Day-0（`api/day0/status.json`）
 
 - **required cells = cookbook recipe 的 cells**（NQ-05/06）：从 recipe 静态提取 `supportedHardware`、`cells`（hw/variant/quant/strategy/verified）、`dockerImages`、`checkpoints`；CI 映射走 `job → suite → 模型`；映射不到 `unknown`；不另要业务 required cells 清单。
-- **模型名单、对接 workflow、checkpoint 固定清单/来源** 仍待业务（原表 4 项 / P-01~P-03）。未就绪时 `available = false`、`models = []`、`pending = ["model_list","workflows","checkpoint_source"]`；页面显示空态/待确认，不自动塞入 recipe 模型。
+- **模型名单、required recipe cells、checkpoint 固定清单/来源** 仍待业务（P-01/P-09/P-03）。P-02 workflow 已答复（`nightly-test-npu`、`nightly-pr-test-npu`、`pr-test-npu`；`full-test-npu` 手动单独/不计）。未就绪时 `available = false`、`models = []`、`pending = ["model_list","required_cells","checkpoint_source"]`；页面显示空态/待确认，不自动塞入 recipe 模型。
 - **状态口径 v1（NQ-04 按建议）**：14 天窗口；nightly + nightly-pr + pr-test 计入；`full-test` 手动单独标注/不计；`shared_only` 仅共享/通用测试覆盖；其他状态按 spec 建议。CI 映射未就绪时状态为 `pending`/`unknown`。
 - **资产**：不做 NPU Model Inventory 卡点；checkpoint 只展示链接（HF 等），不验证下载/可用性；runner 权重缓存不展示；recipe 缺 A3/A5 镜像不阻断（NQ-07 A），显示 `recipe 未声明`；`image.source = recipe|unknown`，不用 CI 默认镜像冒充 recipe 镜像。
 - `pending` 数组与页面顶部 pending 提示必须列出当前未接入模块；规则/数据缺省用 pending/空态，不显示 0 或假结论。
