@@ -46,6 +46,7 @@ def base_config(
     *,
     required_cells_pending: bool | None = None,
     checkpoint_source_pending: bool = False,
+    models_provisional: bool = False,
     window_days: int = 14,
     recipe_commit: str | None = FIXTURE_COMMIT,
     **overrides: Any,
@@ -62,6 +63,7 @@ def base_config(
         "timezone": "Asia/Shanghai",
         "models": models or [],
         "required_cells_pending": (not (models or [])) if required_cells_pending is None else required_cells_pending,
+        "models_provisional": models_provisional,
         "status": {
             "window_days": window_days,
             "include_workflows": [
@@ -79,8 +81,8 @@ def base_config(
             "recipe_root": "docs/src/snippets/configs",
             "recipe_commit": recipe_commit,
         },
-        "checkpoint_policy": {"source_pending": checkpoint_source_pending},
-        "image_policy": {"source": "recipe", "ci_default_as_recipe": False},
+        "checkpoint_policy": {"source_pending": checkpoint_source_pending, "links_only": True, "verify_available": False},
+        "image_policy": {"source": "recipe", "ci_default_as_recipe": False, "missing_label": "recipe 未声明"},
     }
     config.update(overrides)
     return config
@@ -114,10 +116,12 @@ def ci_job(
     run_id: int = 5001,
     html_url: str | None = None,
     name: str | None = None,
+    case: str | None = None,
 ) -> dict[str, Any]:
     return {
         "workflow": workflow,
         "suite": suite,
+        "case": case,
         "hardware": hardware,
         "status": status,
         "conclusion": conclusion,

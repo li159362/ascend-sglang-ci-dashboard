@@ -15,13 +15,47 @@ from collector.day0.config import (
 from tests.unit.day0.support import REAL_CONFIG_PATH, base_config, model
 
 
-def test_shipped_config_is_pending_and_empty():
+def test_shipped_config_is_provisional_and_pending():
     config = load_config(REAL_CONFIG_PATH)
     assert config.version == 1
     assert config.timezone == "Asia/Shanghai"
-    assert config.models == ()
-    assert config.model_list_pending is True
-    # P-02 answered: workflows are confirmed; P-09 required cells are pending.
+    # P-10 provisional list of the 13 models with dedicated CI tests in the 3 workflows.
+    assert len(config.models) == 13
+    assert config.models_provisional is True
+    assert config.model_list_pending is True  # final P-01 still pending
+    assert [m["name"] for m in config.models] == [
+        "DeepSeek-V4 Flash",
+        "DeepSeek-V4 Pro",
+        "DeepSeek-V4.1 Flash",
+        "GLM-5.3",
+        "GLM-5.3 Flash",
+        "GLM-5 Top64 pruned",
+        "GLM-5.2",
+        "Kimi-K3",
+        "Qwen3.6-27B",
+        "Qwen3.6-35B-A3B",
+        "Qwen3.5-397B",
+        "Qwen3-8B",
+        "MoonshotAI Moonlight-16B-A3B",
+    ]
+    assert [m["family"] for m in config.models] == [
+        "DeepSeek",
+        "DeepSeek",
+        "DeepSeek",
+        "GLM",
+        "GLM",
+        "GLM",
+        "GLM",
+        "Kimi",
+        "Qwen",
+        "Qwen",
+        "Qwen",
+        "Qwen",
+        "MoonshotAI",
+    ]
+    assert len({m["key"] for m in config.models}) == 13
+    # P-02 answered: workflows are confirmed; P-09/P-03 remain pending; P-10 is
+    # recorded in copy/rules but P-01/P-09/P-03 remain the API pending keys.
     assert config.workflows_pending is False
     assert config.required_cells_pending is True
     assert config.checkpoint_source_pending is True
@@ -60,9 +94,16 @@ def test_shipped_config_is_pending_and_empty():
     assert all(item["description"].strip() for item in details)
     assert all(item["current_handling"].strip() for item in details)
     assert all(item["status"] == "pending" for item in details)
-    # P-02 no longer appears as a pending input.
     assert "workflows" not in [item["key"] for item in details]
     assert "P-02" not in [item["id"] for item in details]
+    # P-10 is a provisional/workbook pending item, not a separate API key.
+    assert "P-10" not in [item["id"] for item in details]
+    p01 = details[0]
+    assert "provisional" in p01["description"].lower()
+    assert "P-10" in p01["description"]
+    assert "Provisional list of 13 models" in p01["current_handling"]
+    assert "P-10" in p01["current_handling"]
+    assert "models_provisional: false" in p01["resolution"]
 
     p09 = details[1]
     assert p09["priority"] == "P0"
@@ -76,9 +117,113 @@ def test_shipped_config_is_pending_and_empty():
     assert "A2 are excluded" in p09["current_handling"]
     assert "required_cells_pending: false" in p09["resolution"]
 
+    by_key = {m["key"]: m for m in config.models}
+    expected_recipes = {
+        "deepseek-v4-flash": ["docs/src/snippets/configs/deepseek-ai/deepseek-v4.jsx"],
+        "deepseek-v4-pro": ["docs/src/snippets/configs/deepseek-ai/deepseek-v4.jsx"],
+        "deepseek-v4.1-flash": ["docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx"],
+        "glm-5.3": ["docs/src/snippets/configs/zai-org/glm-5.3.jsx"],
+        "glm-5.3-flash": ["docs/src/snippets/configs/zai-org/glm-5.3-flash.jsx"],
+        "glm-5.2": ["docs/src/snippets/configs/zai-org/glm-5.2.jsx"],
+        "kimi-k3": ["docs/src/snippets/configs/moonshotai/kimi-k3.jsx"],
+    }
+    for key, recipe_paths in expected_recipes.items():
+        assert by_key[key]["recipes"] == recipe_paths
+    # No exact recipe exists for these six: leave recipes unset (do not guess).
+    for key in (
+        "glm-5-top64-pruned",
+        "qwen3.6-27b",
+        "qwen3.6-35b-a3b",
+        "qwen3.5-397b",
+        "qwen3-8b",
+        "moonshotai-moonlight-16b-a3b",
+    ):
+        assert not by_key[key].get("recipes")
+    assert sum(1 for m in config.models if m.get("recipes")) == 7
+
+    # Multi-node cases are mapped by exact suite + case; direct suites as given.
+    multi_node_cases = {
+        (m["key"], entry["suite"], entry["case"])
+        for m in config.models
+        for entry in ((m.get("ci") or {}).get("suites") or [])
+        if isinstance(entry, dict) and entry.get("case")
+    }
+    assert multi_node_cases == {
+        ("deepseek-v4-flash", "multi-node-poc", "deepseek_v4_flash_w8a8_1p1d_16p_in128k_out1k_prefix90_20ms"),
+        ("deepseek-v4-flash", "multi-node-poc", "deepseek_v4_flash_0731_w8a8_1p1d_16p_gpqa"),
+        ("deepseek-v4-pro", "multi-node-poc", "deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa"),
+        ("deepseek-v4.1-flash", "multi-node-poc-hicache", "test_npu_deepseek_v4_1_flash_1017_w4a8_1p1d_16p_mooncake"),
+        ("glm-5.3", "multi-node-poc", "glm_5_3_w8a8_1p1d_32p_in128k_out1k_prefix90_20ms"),
+        ("glm-5.3", "multi-node-poc-accuracy-odd-day", "glm_5_3_w8a8_1p1d_32p_dcp_gpqa"),
+        ("glm-5.3", "multi-node-poc-accuracy-even-day", "glm_5_3_w8a8_1p1d_32p_pcp_gpqa"),
+        ("glm-5.3", "multi-node-poc-hicache", "test_npu_glm_5_3_1p1d_16p_dcp_mooncake_dummy"),
+        ("glm-5.3-flash", "multi-node-poc", "glm_5_3_flash_w8a8_1p1d_16p_in128k_out1k_prefix100_20ms"),
+        ("glm-5.3-flash", "multi-node-poc", "glm_5_3_flash_w8a8_1p1d_16p_gpqa"),
+        ("glm-5.3-flash", "multi-node-poc-hicache", "test_npu_glm_5_3_flash_w8a8_1p1d_16p_mooncake"),
+        ("kimi-k3", "multi-node-mix-poc", "kimi_k3_w4a8_32p_gpqa"),
+        ("kimi-k3", "multi-node-mix-poc", "kimi_k3_w4a8_32p_mix_in128k_out1_prefill"),
+        ("kimi-k3", "multi-node-mix-poc", "kimi_k3_w4a8_32p_mix_in128k_out1k_decode_prefix"),
+        ("kimi-k3", "multi-node-poc-hicache", "test_npu_kimi_k3_1p1d_mooncake_dummy"),
+        ("qwen3.5-397b", "multi-node-poc-hicache", "test_npu_qwen3_5_397b_w4a8_1p1d_16p_mooncake"),
+    }
+    # Direct suites are present where requested; manual full-* suites are never mapped.
+    direct_suites = {
+        m["key"]: [entry for entry in ((m.get("ci") or {}).get("suites") or []) if isinstance(entry, str)]
+        for m in config.models
+    }
+    assert direct_suites["deepseek-v4-flash"] == ["nightly-acc-test-4-npu-a5", "extra-c-acc-test-16-npu-a3"]
+    assert direct_suites["deepseek-v4.1-flash"] == ["extra-a-test-npu"]
+    assert direct_suites["glm-5-top64-pruned"] == ["nightly-acc-test-16-npu-a3", "extra-c-acc-test-16-npu-a3"]
+    assert direct_suites["glm-5.2"] == ["nightly-test-2-npu-a3", "extra-b-test-2-npu-a3"]
+    assert direct_suites["qwen3.6-27b"] == [
+        "nightly-perf-test-2-npu-a3",
+        "nightly-perf-test-4-npu-a3",
+        "nightly-acc-test-2-npu-a3",
+        "extra-c-perf-test-2-npu-a3",
+    ]
+    assert direct_suites["qwen3.6-35b-a3b"] == [
+        "nightly-perf-test-2-npu-a3",
+        "nightly-acc-test-2-npu-a3",
+        "extra-c-perf-test-2-npu-a3",
+    ]
+    assert direct_suites["qwen3.5-397b"] == ["nightly-perf-test-16-npu-a3", "extra-c-perf-test-16-npu-a3"]
+    assert direct_suites["qwen3-8b"] == ["nightly-test-8-npu-a3", "extra-b-test-8-npu-a3"]
+    assert direct_suites["moonshotai-moonlight-16b-a3b"] == ["nightly-acc-test-2-npu-a3", "extra-c-acc-test-2-npu-a3"]
+    all_suites = [
+        entry if isinstance(entry, str) else entry["suite"]
+        for m in config.models
+        for entry in ((m.get("ci") or {}).get("suites") or [])
+    ]
+    assert not any(suite.startswith("full-") for suite in all_suites)
+
     assert config.workflow_groups["nightly-test-npu.yml"] == "nightly"
     assert config.workflow_groups["pr-test-npu.yml"] == "pr"
     assert config.workflow_aliases["npu_nightly"] == "nightly-test-npu.yml"
+
+
+def test_models_provisional_keeps_model_list_pending_while_rows_exist():
+    raw = base_config(
+        [model("demo", "Demo", "Demo", ci={"suites": ["suite-a"]})],
+        models_provisional=True,
+        required_cells_pending=True,
+        checkpoint_source_pending=False,
+    )
+    config = parse_config_dict(raw)
+    assert len(config.models) == 1
+    assert config.models_provisional is True
+    assert config.model_list_pending is True
+    assert config.pending_keys() == ("model_list", "required_cells")
+    assert [item["id"] for item in config.pending_details()] == ["P-01", "P-09"]
+    # Without the provisional flag a configured list resolves P-01.
+    resolved = parse_config_dict(
+        base_config(
+            [model("demo", "Demo", "Demo")],
+            required_cells_pending=False,
+            checkpoint_source_pending=False,
+        )
+    )
+    assert resolved.model_list_pending is False
+    assert resolved.pending_keys() == ()
 
 
 def test_pending_keys_are_derived_from_state_not_stale_yaml_entries():
@@ -217,6 +362,7 @@ def test_models_schema_accepts_explicit_recipes_and_ci_mapping():
         ),
         ({"version": 1, "status": {"workflows_pending": "yes"}}, "workflows_pending"),
         ({"version": 1, "required_cells_pending": "yes"}, "required_cells_pending"),
+        ({"version": 1, "models_provisional": "yes"}, "models_provisional"),
         ({"version": 1, "pending": [{"id": "P-01"}]}, "pending[0].key"),
         (
             {

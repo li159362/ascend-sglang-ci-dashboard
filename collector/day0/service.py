@@ -1,15 +1,18 @@
 """Day-0 collection service: parse recipes, apply status rules, publish status.
 
 The page is pending-driven: P-02 (workflows) is answered (the three confirmed
-NPU workflows; manual ``full-test-npu.yml`` stays separate), while the model
-list (P-01), the required-recipe-cell rules (P-09) and the checkpoint
-list/source (P-03) are still awaiting business answers. The shipped config
-therefore has ``models: []`` and ``required_cells_pending: true``, and the
-published ``api/day0/status.json`` has ``available: false`` and
-``pending: ["model_list", "required_cells", "checkpoint_source"]``. The recipe
-parser still runs against the local sglang cache and reports readiness
-statistics (parsed files, NPU cells, images, limitations); those statistics are
-never added to ``models`` and are not presented as model coverage.
+NPU workflows; manual ``full-test-npu.yml`` stays separate), while the final
+model list (P-01), the required-recipe-cell rules (P-09) and the checkpoint
+list/source (P-03) are still awaiting business answers. From 2026-12-25 the
+shipped config shows the P-10 **provisional** model list (13 models with
+dedicated tests in the three workflows; ``models_provisional: true``) with
+``required_cells_pending: true``. The published ``api/day0/status.json`` can
+therefore have ``available: true`` with rows while ``pending`` remains
+``["model_list", "required_cells", "checkpoint_source"]`` and
+``models_provisional: true``. The recipe parser still runs against the local
+sglang cache and reports readiness statistics (parsed files, NPU cells, images,
+limitations); those statistics are never added to ``models`` and are not
+presented as model coverage.
 
 When business provides a model list, the same collector computes model records
 using these rules (NQ-04 / NQ-05/06 / NQ-07 / NQ-08/09):
@@ -24,10 +27,11 @@ using these rules (NQ-04 / NQ-05/06 / NQ-07 / NQ-08/09):
   shared/generic coverage with no model-dedicated job. A model with no CI
   mapping is ``untested``; a mapped model with no CI data source is ``none``; a
   mapped model with no job in the window is ``not_scheduled``. CI mapping is
-  ``job -> suite -> model`` via the model's ``ci.suites`` /
-  ``ci.shared_suites``; unmapped jobs never count. CI status is no longer
-  pending for P-02; it is pending/unavailable only while the model list (P-01)
-  or CI data is missing.
+  ``job -> suite -> case -> model`` via the model's ``ci.suites`` /
+  ``ci.shared_suites``; multi-node jobs share a suite and are matched by exact
+  ``case`` (``{suite, case}`` mappings), unmapped jobs/cases never count. CI
+  status is no longer pending for P-02; it is pending/unavailable only while
+  there is no model list (P-01 empty) or CI data is missing.
 * **CI pass rate** uses the newest job per mapped suite in the window. Only
   model-dedicated suites decide pass rate; shared suites count as coverage
   only. A model passes only when it has at least one dedicated result and every
@@ -377,6 +381,8 @@ def _filter_ci_jobs(
     Returns ``(included_jobs, manual_jobs_count)``. Only the configured
     ``include_workflows`` count; manual workflows stay separate
     (``manual_policy: separate_not_counted``) and unknown workflows are ignored.
+    Each normalized job preserves ``case`` and ``partition`` so multi-node
+    matrix jobs in the same suite can be matched exactly.
     """
     include = set(config.include_workflows)
     manual = set(config.manual_workflows)
@@ -412,6 +418,12 @@ def _filter_ci_jobs(
                 "run_id": run_id if isinstance(run_id, int) else None,
                 "hardware": raw.get("hardware")
                 if isinstance(raw.get("hardware"), str)
+                else None,
+                "case": raw.get("case").strip()
+                if isinstance(raw.get("case"), str) and raw.get("case").strip()
+                else None,
+                "partition": raw.get("partition")
+                if isinstance(raw.get("partition"), int)
                 else None,
                 "status": raw.get("status"),
                 "conclusion": raw.get("conclusion"),
@@ -687,7 +699,7 @@ def _mapping_entries(model: Mapping[str, Any]) -> list[dict[str, Any]]:
                     for dim, value in match.items():
                         if isinstance(value, (str, int, float, bool)) and value is not None:
                             dims[str(dim)] = value
-                for dim in ("hw", "variant", "quant", "strategy", "nodes"):
+                for dim in ("hw", "variant", "quant", "strategy", "nodes", "case"):
                     if dim in raw and isinstance(raw[dim], (str, int, float, bool)):
                         dims[dim] = raw[dim]
             else:
@@ -704,6 +716,12 @@ def _entry_matches_job(entry: Mapping[str, Any], job: Mapping[str, Any]) -> bool
                 return False
         elif job.get("hardware") != hw:
             return False
+    # Multi-node jobs share a suite and are distinguished by the exact case
+    # (Nightly normalizes the matrix name into ``case``). A mapping that carries
+    # a case only matches that case; a bare suite string matches any case.
+    case = entry.get("dims", {}).get("case")
+    if case is not None and job.get("case") != case:
+        return False
     return True
 
 
@@ -753,6 +771,8 @@ def _public_job(job: Mapping[str, Any], entry: Mapping[str, Any]) -> dict[str, A
         "status": job["verdict"],
         "verdict": job["verdict"],
         "hardware": job.get("hardware"),
+        "case": job.get("case"),
+        "partition": job.get("partition"),
         "group": job.get("group"),
         "scope": entry.get("scope"),
         "html_url": job.get("html_url"),
@@ -1351,9 +1371,13 @@ def _recipe_parser_block(
             "Readiness only: parsed recipe files/cells are not model coverage and "
             "are never added to the model list. "
             + (
-                "The model list is pending (P-01)."
-                if config.model_list_pending
-                else "The model list comes from config/day0_models.yml."
+                "The model list is provisional (P-01 final / P-10 pending); the final list still needs business confirmation."
+                if config.models and config.models_provisional
+                else (
+                    "The model list is pending (P-01)."
+                    if config.model_list_pending
+                    else "The model list comes from config/day0_models.yml."
+                )
             )
             + (
                 " Required-cell rules are pending (P-09); all static A3/A5 cells are provisional"
@@ -1380,11 +1404,12 @@ def _modules_block(
         }
 
     model_pending = config.model_list_pending
+    has_models = bool(config.models)
     required_pending = config.required_cells_pending
     signals_status = (
         "pending"
-        if model_pending
-        else ("partial" if required_pending else "ready")
+        if not has_models
+        else ("partial" if (required_pending or model_pending or not ci_available) else "ready")
     )
     required_state = {
         "status": "pending" if required_pending else "ready",
@@ -1392,9 +1417,11 @@ def _modules_block(
     }
     return {
         "models": state("pending" if model_pending else "ready", "model_list" if model_pending else None),
+        # Provisional models still compute CI from the confirmed workflows; CI is
+        # only pending while there is no model list at all (P-01).
         "ci": state(
-            "pending" if model_pending else ("ready" if ci_available else "unavailable"),
-            "model_list" if model_pending else None,
+            "pending" if not has_models else ("ready" if ci_available else "unavailable"),
+            "model_list" if not has_models else None,
         ),
         "recipes": {
             "status": recipe_status,
@@ -1675,6 +1702,7 @@ def collect_day0(
         if record["family"] not in families:
             families.append(record["family"])
 
+    models_provisional = bool(resolved_config.models) and resolved_config.models_provisional
     pending = list(resolved_config.pending_keys())
     pending_details = resolved_config.pending_details()
     sources = _source_block(
@@ -1702,6 +1730,16 @@ def collect_day0(
             "excludes": ["a2", "dynamic_no_static_cells"],
             "pending_id": "P-09",
         },
+        "model_list": {
+            "pending": resolved_config.model_list_pending,
+            "provisional": models_provisional,
+            "pending_ids": (
+                ["P-01", "P-10"]
+                if models_provisional
+                else (["P-01"] if resolved_config.model_list_pending else [])
+            ),
+            "provisional_pending_id": "P-10",
+        },
         "image": dict(resolved_config.image_policy),
         "checkpoint": dict(resolved_config.checkpoint_policy),
     }
@@ -1718,6 +1756,7 @@ def collect_day0(
         "degraded": bool(degraded),
         "warnings": warnings,
         "available": available,
+        "models_provisional": models_provisional,
         "families": families,
         "statuses": list(STATUS_ENUM),
         "models": records,

@@ -3,9 +3,10 @@
 Builds the static site into a temporary directory, runs the Day-0 collector
 against the three committed real recipe fixtures, serves the tree with
 ``python -m http.server`` on an ephemeral loopback port, and checks the AMD-
-shaped page (header/actions, Signals, summary cards, Models table skeleton and
-pending row, footnote), local assets (including the vendored html2canvas) and
-the published JSON. No external network is used.
+shaped page (header/actions, Signals, summary cards, Models table, footnote),
+local assets (including the vendored html2canvas) and the published JSON for the
+shipped P-10 provisional model list (rows render while P-01/P-09/P-03 stay
+pending; multi-node cases are matched by exact case). No external network is used.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from tests.unit.day0.support import (
     NOW,
     REAL_CONFIG_PATH,
     REPO_ROOT,
+    ci_job,
     write_fixture_data,
 )
 
@@ -61,6 +63,38 @@ def _find_port(process: subprocess.Popen[str]) -> str:
     return match.group(1)
 
 
+def _fixture_jobs() -> list[dict]:
+    """Deterministic CI observations for the provisional rows (incl. multi-node cases)."""
+    return [
+        # DeepSeek-V4 Flash: dedicated nightly A5 failure.
+        ci_job("nightly-acc-test-4-npu-a5", hardware="a5", job_id=1, conclusion="failure"),
+        # DeepSeek-V4.1 Flash: extra-* comes from nightly-pr-test-npu (no hardware).
+        ci_job(
+            "extra-a-test-npu",
+            workflow="nightly-pr-test-npu.yml",
+            hardware=None,
+            job_id=2,
+            conclusion="success",
+        ),
+        # DeepSeek-V4 Pro: multi-node case; exact case matching required.
+        ci_job(
+            "multi-node-poc",
+            case="deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa",
+            hardware=None,
+            job_id=3,
+            conclusion="success",
+        ),
+        # GLM-5.3 Flash: same suite, different case; must not match the Pro case.
+        ci_job(
+            "multi-node-poc",
+            case="glm_5_3_flash_w8a8_1p1d_16p_gpqa",
+            hardware=None,
+            job_id=4,
+            conclusion="success",
+        ),
+    ]
+
+
 def _build_day0_site(base: Path, *, base_path: str = "") -> tuple[Path, Path]:
     data_dir = write_fixture_data(base)
     site_dir = base / "site"
@@ -74,7 +108,7 @@ def _build_day0_site(base: Path, *, base_path: str = "") -> tuple[Path, Path]:
         recipe_root="docs/src/snippets/configs",
         recipe_commit=FIXTURE_COMMIT,
     )
-    collect_day0(None, day0_config, site_dir, data_dir, NOW)
+    collect_day0(None, day0_config, site_dir, data_dir, NOW, ci_jobs=_fixture_jobs())
     return site_dir, data_dir
 
 
@@ -133,7 +167,8 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
     assert 'id="day0-header"' in html
     assert "Day-0 Models" in html
     assert "bi-rocket-takeoff" in html
-    assert "Ascend NPU coverage for the confirmed Day-0 model list" in html
+    assert "Ascend NPU coverage for the Day-0 model list" in html
+    assert "confirmed Day-0 model list" not in html
     assert 'id="day0-image"' in html
     assert "CI image filter (not available)" in html
     assert 'id="day0-shot"' in html
@@ -160,6 +195,9 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
         'id="day0-rows"',
         'id="day0-footnote"',
         'id="day0-parser-note"',
+        'id="day0-required-cells-note"',
+        'id="day0-provisional-note"',
+        'id="day0-ci-scope-note"',
         'id="day0-legend"',
     ):
         assert marker in html
@@ -174,6 +212,15 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
     assert "Required-cell rules are provisional (P-09)" in html
     assert "P-09" in html
     assert "P-02" not in html  # P-02 answered: no longer a pending/page input
+    # P-10 provisional list copy (rows render, final P-01 still pending).
+    assert "Provisional model list (P-01 final + P-10 pending)" in html
+    assert "P-10" in html
+    assert "the 13 models with dedicated tests in the 3 Day-0 workflows are shown temporarily" in html
+    assert "the final model list still needs business confirmation" in html
+    # CI scope note: extra-* from nightly-pr, pr-test-npu per-PR not in snapshot.
+    assert "extra-*" in html and "pr-test-npu" in html
+    assert "per-PR run data is not in the Nightly snapshot" in html
+    assert "multi-node cases are matched by exact suite + case" in html
 
     # Models table mirrors AMD columns (NPU mapping) + chevron.
     for header in (
@@ -207,7 +254,11 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
         "36 verified / 4 unverified",
         "dynamic/no-static-cell A3/A5 recipes (6)",
         "runModes=python",
-        "Required-cell coverage stays pending until P-09 is answered",
+        "required-cell coverage stays pending/null",
+        "P-01/P-10 remain pending",
+        "job → suite → case → model",
+        "multi-node jobs match by exact case",
+        "Provisional model list (P-01 final + P-10 pending)",
         "recipe 未声明",
         "non-blocking (NQ-07 A)",
         "never a CI default image",
@@ -252,6 +303,14 @@ def test_day0_assets_are_local_and_reference_status_endpoint(served_day0):
     assert "Pending required-cell rules (P-09)" in js
     assert "CI image filter (not available)" in js
     assert "Pending workflows (P-02)" not in js
+    assert "Provisional model list (P-01 final + P-10 pending)" in js
+    assert "Provisional list &middot; P-01 final &amp; P-10 pending" in js
+    assert "jobLabel" in js
+    assert "job.case" in js
+    assert "models_provisional" in js
+    assert "day0-provisional-note" in js
+    assert "P-10" in js
+    assert "Recipe parser readiness (not model coverage)" in js
     # The only fetch target is the same-origin Day-0 status JSON.
     assert re.findall(r"fetch\(([^;]+)\);", js) == [
         'apiUrl("/api/day0/status.json"), { cache: "no-store" }'
@@ -275,7 +334,7 @@ def test_day0_assets_are_local_and_reference_status_endpoint(served_day0):
     assert b"Permission is hereby granted" in body
 
 
-def test_day0_status_json_is_pending_contract_and_matches_service_output(served_day0):
+def test_day0_status_json_is_provisional_contract_and_matches_service_output(served_day0):
     base = served_day0["base_url"]
     status, headers, body = http_get(f"{base}/api/day0/status.json")
     assert status == 200
@@ -290,15 +349,38 @@ def test_day0_status_json_is_pending_contract_and_matches_service_output(served_
     assert document["schema_version"] == "0.1"
     assert document["generated_at"] == "2026-12-24T13:30:00Z"
     assert document["source"]["commit"] == FIXTURE_COMMIT
-    assert document["available"] is False
-    assert document["models"] == []
-    assert document["families"] == []
-    assert document["signals"] == []
+    # P-10 provisional rows render, but P-01 final, P-09 and P-03 stay pending.
+    assert document["available"] is True
+    assert document["models_provisional"] is True
+    assert len(document["models"]) == 13
+    assert [model["name"] for model in document["models"]] == [
+        "DeepSeek-V4 Flash",
+        "DeepSeek-V4 Pro",
+        "DeepSeek-V4.1 Flash",
+        "GLM-5.3",
+        "GLM-5.3 Flash",
+        "GLM-5 Top64 pruned",
+        "GLM-5.2",
+        "Kimi-K3",
+        "Qwen3.6-27B",
+        "Qwen3.6-35B-A3B",
+        "Qwen3.5-397B",
+        "Qwen3-8B",
+        "MoonshotAI Moonlight-16B-A3B",
+    ]
+    assert document["families"] == ["DeepSeek", "GLM", "Kimi", "Qwen", "MoonshotAI"]
     assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
     assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-09", "P-03"]
     assert [item["key"] for item in document["pending_details"]] == document["pending"]
     assert all(item["description"].strip() for item in document["pending_details"])
     assert all(item["current_handling"].strip() for item in document["pending_details"])
+    assert "P-10" not in [item["id"] for item in document["pending_details"]]
+    p01 = document["pending_details"][0]
+    assert "provisional" in p01["description"].lower()
+    assert "P-10" in p01["description"]
+    assert "Provisional list of 13 models" in p01["current_handling"]
+    assert "P-10" in p01["current_handling"]
+    assert "models_provisional: false" in p01["resolution"]
     p09 = document["pending_details"][1]
     assert p09["label"] == "Required recipe cells"
     assert "multiple recipe options" in p09["description"]
@@ -315,9 +397,16 @@ def test_day0_status_json_is_pending_contract_and_matches_service_output(served_
     assert document["warnings"] == []
 
     summary = document["summary"]
-    assert summary["models"] is None
-    assert summary["by_status"] is None
-    assert summary["ci"] == {"jobs_passing": None, "jobs_rated": None, "pass_rate": None}
+    assert summary["models"] == 13
+    assert summary["by_status"]["passing"] == 3
+    assert summary["by_status"]["failing"] == 1
+    assert summary["by_status"]["not_scheduled"] == 9
+    assert summary["with_ci"] == 4
+    assert summary["with_recipe"] == 1  # only deepseek-v4_1.jsx exists in fixtures
+    assert summary["with_checkpoint"] is None
+    assert summary["deployable"] is None
+    assert summary["ci"] == {"jobs_passing": 3, "jobs_rated": 4, "pass_rate": 75.0}
+    # P-09 pending: no final required-cell coverage/total, never a fake 0.
     assert summary["required_cells"] == {
         "covered": None,
         "missing": None,
@@ -339,21 +428,24 @@ def test_day0_status_json_is_pending_contract_and_matches_service_output(served_
     assert parser["recipes_with_checkpoint_candidates"] == 3
     assert parser["checkpoint_candidates"] == 15
     assert "never added to the model list" in parser["note"]
+    assert "The model list is provisional (P-01 final / P-10 pending)" in parser["note"]
+    assert "Required-cell rules are pending (P-09)" in parser["note"]
 
     # Recipe-parser stats never leak into model rows or summary coverage.
     assert document["sources"]["recipes_parsed"] == 3
     assert document["sources"]["recipe_commit"] == FIXTURE_COMMIT
-    # P-02 answered: workflows confirmed; no CI load/warning while P-01 is pending.
     assert document["sources"]["ci_source"] == "nightly-ci"
     assert document["sources"]["ci_source_pending"] is False
-    assert document["sources"]["ci_data_loaded"] is False
+    assert document["sources"]["ci_data_loaded"] is True
     assert document["sources"]["required_cells_pending"] is True
     assert document["sources"]["prs_source"] == "pending"
-    assert document["modules"]["models"] == {"status": "pending", "pending": ["P-01"]}
-    assert document["modules"]["ci"] == {"status": "pending", "pending": ["P-01"]}
-    assert document["modules"]["recipes"] == {"status": "ready", "pending": ["P-09"]}
-    assert document["modules"]["required_cells"] == {"status": "pending", "pending": ["P-09"]}
-    assert document["modules"]["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
+    modules = document["modules"]
+    assert modules["models"] == {"status": "pending", "pending": ["P-01"]}
+    assert modules["ci"] == {"status": "ready", "pending": []}
+    assert modules["recipes"] == {"status": "ready", "pending": ["P-09"]}
+    assert modules["required_cells"] == {"status": "pending", "pending": ["P-09"]}
+    assert modules["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
+    assert modules["signals"]["status"] == "partial"
     assert document["rules"]["status"]["window_days"] == 14
     assert document["rules"]["status"]["workflows_pending"] is False
     assert document["rules"]["status"]["mapping"] == "configured"
@@ -363,7 +455,41 @@ def test_day0_status_json_is_pending_contract_and_matches_service_output(served_
         "excludes": ["a2", "dynamic_no_static_cells"],
         "pending_id": "P-09",
     }
+    assert document["rules"]["model_list"] == {
+        "pending": True,
+        "provisional": True,
+        "pending_ids": ["P-01", "P-10"],
+        "provisional_pending_id": "P-10",
+    }
     assert document["rules"]["image"]["missing_label"] == "recipe 未声明"
+
+    by_key = {model["key"]: model for model in document["models"]}
+    assert by_key["deepseek-v4-flash"]["status"] == "failing"
+    assert by_key["deepseek-v4.1-flash"]["status"] == "passing"
+    assert by_key["deepseek-v4-pro"]["status"] == "passing"
+    assert by_key["glm-5.3-flash"]["status"] == "passing"
+    assert by_key["kimi-k3"]["status"] == "not_scheduled"
+    # Exact multi-node case matching: the Pro case and the GLM-5.3 Flash case are
+    # separate jobs in the same suite and are not cross-counted.
+    pro_jobs = by_key["deepseek-v4-pro"]["ci"]["jobs"]
+    assert [(job["suite"], job["case"], job["verdict"]) for job in pro_jobs] == [
+        ("multi-node-poc", "deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa", "passing")
+    ]
+    assert pro_jobs[0]["hardware"] is None
+    flash_jobs = by_key["glm-5.3-flash"]["ci"]["jobs"]
+    assert [(job["case"], job["verdict"]) for job in flash_jobs] == [
+        ("glm_5_3_flash_w8a8_1p1d_16p_gpqa", "passing")
+    ]
+    # All required cells stay pending under P-09; recipes are matched only where
+    # the fixture source exists, otherwise recipe-missing is shown honestly.
+    assert all(
+        cell["status"] == "pending"
+        for model in document["models"]
+        for cell in model["recipe"]["required_cells"]
+    )
+    assert by_key["deepseek-v4.1-flash"]["recipe"]["required_cells"]
+    assert by_key["glm-5.3"]["recipe"]["status"] == "missing"
+    assert by_key["qwen3-8b"]["recipe"]["status"] == "missing"
 
 
 def test_day0_route_redirects_and_404_still_work(served_day0):

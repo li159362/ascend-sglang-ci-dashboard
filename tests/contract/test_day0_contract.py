@@ -23,6 +23,7 @@ from tests.unit.day0.support import (
     base_config,
     ci_job,
     model,
+    pending_config,
     write_fixture_data,
 )
 
@@ -52,6 +53,7 @@ def _assert_envelope(document: dict[str, Any]) -> None:
     assert isinstance(source["commit"], str)
     assert source["collected_by"] == "collector-cli"
     assert isinstance(document["degraded"], bool)
+    assert isinstance(document["models_provisional"], bool)
     assert isinstance(document["warnings"], list)
     for warning in document["warnings"]:
         assert {"code", "message", "source", "at"} <= set(warning)
@@ -72,12 +74,9 @@ def _collect(
 
 
 def test_pending_status_contract(tmp_path: Path):
-    config = replace(
-        load_config(REAL_CONFIG_PATH),
-        recipe_cache_dir="cache/sglang",
-        recipe_root="docs/src/snippets/configs",
-        recipe_commit=FIXTURE_COMMIT,
-    )
+    # Empty model list pending contract (the shipped config now shows the P-10
+    # provisional list; this covers the honest all-pending state separately).
+    config = pending_config()
     document, site = _collect(tmp_path, config)
 
     published = site / "api" / "day0" / "status.json"
@@ -87,6 +86,7 @@ def test_pending_status_contract(tmp_path: Path):
 
     # Pending state: model list is empty and never populated from recipes.
     assert document["available"] is False
+    assert document["models_provisional"] is False
     assert document["models"] == []
     assert document["families"] == []
     assert document["signals"] == []
@@ -144,6 +144,139 @@ def test_pending_status_contract(tmp_path: Path):
     assert modules["signals"]["status"] == "pending"
     assert "workflows" not in [item["key"] for item in document["pending_details"]]
     assert "P-02" not in [item["id"] for item in document["pending_details"]]
+    assert document["rules"]["model_list"] == {
+        "pending": True,
+        "provisional": False,
+        "pending_ids": ["P-01"],
+        "provisional_pending_id": "P-10",
+    }
+    assert document["rules"]["required_cells"]["pending"] is True
+
+
+def test_provisional_model_list_contract(tmp_path: Path):
+    """Shipped P-10 provisional list: rows render but P-01/P-09/P-03 stay pending."""
+    config = replace(
+        load_config(REAL_CONFIG_PATH),
+        recipe_cache_dir="cache/sglang",
+        recipe_root="docs/src/snippets/configs",
+        recipe_commit=FIXTURE_COMMIT,
+    )
+    jobs = [
+        # Direct nightly A5 failure for DeepSeek-V4 Flash.
+        ci_job("nightly-acc-test-4-npu-a5", hardware="a5", job_id=1, conclusion="failure"),
+        # extra-* comes from nightly-pr-test-npu; extra-a-test-npu has no hardware.
+        ci_job(
+            "extra-a-test-npu",
+            workflow="nightly-pr-test-npu.yml",
+            hardware=None,
+            job_id=2,
+            conclusion="success",
+        ),
+        # Two multi-node cases in the same suite: exact case matching is required.
+        ci_job(
+            "multi-node-poc",
+            case="deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa",
+            hardware=None,
+            job_id=3,
+            conclusion="success",
+        ),
+        ci_job(
+            "multi-node-poc",
+            case="glm_5_3_flash_w8a8_1p1d_16p_gpqa",
+            hardware=None,
+            job_id=4,
+            conclusion="success",
+        ),
+    ]
+    document, site = _collect(tmp_path, config, jobs=jobs)
+    assert json.loads((site / "api" / "day0" / "status.json").read_text(encoding="utf-8")) == document
+    _assert_envelope(document)
+    assert document["available"] is True
+    assert document["models_provisional"] is True
+    assert len(document["models"]) == 13
+    assert [m["name"] for m in document["models"]] == [
+        "DeepSeek-V4 Flash",
+        "DeepSeek-V4 Pro",
+        "DeepSeek-V4.1 Flash",
+        "GLM-5.3",
+        "GLM-5.3 Flash",
+        "GLM-5 Top64 pruned",
+        "GLM-5.2",
+        "Kimi-K3",
+        "Qwen3.6-27B",
+        "Qwen3.6-35B-A3B",
+        "Qwen3.5-397B",
+        "Qwen3-8B",
+        "MoonshotAI Moonlight-16B-A3B",
+    ]
+    # Final P-01/P-09/P-03 remain pending; P-10 is recorded as provisional metadata
+    # only (no separate API pending key) and P-02 is answered.
+    assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-09", "P-03"]
+    assert [item["key"] for item in document["pending_details"]] == document["pending"]
+    assert "P-10" not in [item["id"] for item in document["pending_details"]]
+    p01 = document["pending_details"][0]
+    assert "provisional" in p01["description"].lower()
+    assert "P-10" in p01["description"]
+    assert "Provisional list of 13 models" in p01["current_handling"]
+    p09 = document["pending_details"][1]
+    assert "14 recipes / 40 NPU cells" in p09["current_handling"]
+    assert document["rules"]["model_list"] == {
+        "pending": True,
+        "provisional": True,
+        "pending_ids": ["P-01", "P-10"],
+        "provisional_pending_id": "P-10",
+    }
+    assert document["rules"]["required_cells"]["pending"] is True
+
+    # CI is computed despite provisional P-01/P-09; required-cell summary stays null.
+    summary = document["summary"]
+    assert summary["models"] == 13
+    assert summary["by_status"]["passing"] == 3
+    assert summary["by_status"]["failing"] == 1
+    assert summary["by_status"]["not_scheduled"] == 9
+    assert summary["with_ci"] == 4
+    assert summary["with_recipe"] == 1  # only deepseek-v4_1.jsx exists in fixtures
+    assert summary["with_checkpoint"] is None
+    assert summary["deployable"] is None
+    assert summary["ci"] == {"jobs_passing": 3, "jobs_rated": 4, "pass_rate": 75.0}
+    assert summary["required_cells"] == {"covered": None, "missing": None, "total": None}
+
+    modules = document["modules"]
+    assert modules["models"] == {"status": "pending", "pending": ["P-01"]}
+    assert modules["ci"] == {"status": "ready", "pending": []}
+    assert modules["recipes"] == {"status": "ready", "pending": ["P-09"]}
+    assert modules["required_cells"] == {"status": "pending", "pending": ["P-09"]}
+    assert modules["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
+    assert modules["signals"]["status"] == "partial"
+    assert document["sources"]["ci_data_loaded"] is True
+    assert document["sources"]["required_cells_pending"] is True
+    assert document["degraded"] is False
+    assert document["warnings"] == []
+
+    by_key = {record["key"]: record for record in document["models"]}
+    assert by_key["deepseek-v4-flash"]["status"] == "failing"
+    assert by_key["deepseek-v4-pro"]["status"] == "passing"
+    assert by_key["glm-5.3-flash"]["status"] == "passing"
+    assert by_key["kimi-k3"]["status"] == "not_scheduled"
+    # Multi-node job case is preserved and only the exact mapped case is counted.
+    pro_jobs = by_key["deepseek-v4-pro"]["ci"]["jobs"]
+    assert [(job["suite"], job["case"], job["verdict"]) for job in pro_jobs] == [
+        ("multi-node-poc", "deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa", "passing")
+    ]
+    assert pro_jobs[0]["hardware"] is None
+    flash_jobs = by_key["glm-5.3-flash"]["ci"]["jobs"]
+    assert [(job["case"], job["verdict"]) for job in flash_jobs] == [
+        ("glm_5_3_flash_w8a8_1p1d_16p_gpqa", "passing")
+    ]
+    # Every recipe cell stays pending (P-09); no final required-cell total is claimed.
+    for record in document["models"]:
+        assert all(cell["status"] == "pending" for cell in record["recipe"]["required_cells"])
+        assert record["ci"]["required_cells_pending"] is True
+    assert by_key["deepseek-v4.1-flash"]["recipe"]["required_cells"]  # fixture recipe
+    assert by_key["glm-5.3"]["recipe"]["status"] == "missing"
+    assert "The model list is provisional (P-01 final / P-10 pending)" in document["recipe_parser"]["note"]
+    assert "Required-cell rules are pending (P-09)" in document["recipe_parser"]["note"]
 
 
 def test_required_cells_pending_contract_with_model_list_and_ci(tmp_path: Path):

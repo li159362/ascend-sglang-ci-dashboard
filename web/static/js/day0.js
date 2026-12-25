@@ -6,10 +6,13 @@
  * expandable details) and the methodology footnote.
  *
  * NPU data only. The API contract is unchanged: `available: false` with
- * `models: []`, P-01 (model list) / P-09 (required recipe cells) / P-03
+ * With `models: []`, P-01 (model list) / P-09 (required recipe cells) / P-03
  * (checkpoints) pending renders the AMD table skeleton with an honest pending
- * row (no invented model rows, no fake 0s). P-02 workflows are confirmed;
- * CI status is not pending for P-02. AMD-only slots we
+ * row. With the P-10 provisional list (`models_provisional: true`) rows render
+ * and CI is computed while P-01 final/P-10, P-09 and P-03 remain pending (no
+ * fake 0s, no final required-cell coverage). Multi-node jobs are labelled with
+ * their exact case; P-02 workflows are confirmed and CI is not pending for it.
+ * AMD-only slots we
  * do not collect (NPU PRs, registered NPU tests, CI-monitor cause/fix, Hugging
  * Face org link, CI image filter) stay present as empty/pending placeholders.
  * Recipe-parser readiness and pending business inputs are surfaced as Signals
@@ -466,8 +469,15 @@ function renderSignals(doc) {
   const signals = Array.isArray(doc.signals) ? doc.signals : [];
   const pending = pendingItems(doc);
   const parserText = parserNoteText(doc);
+  const provisional = doc.models_provisional === true;
   const lines = [];
 
+  if (provisional) {
+    const modelCount = Array.isArray(doc.models) ? doc.models.length : 0;
+    lines.push(
+      `<div class="alert alert-warning py-1 px-2 mb-1"><i class="bi bi-hourglass-split"></i> <strong>Provisional model list (P-01 final + P-10 pending)</strong> — "${escapeHtml(String(modelCount))} models with dedicated tests in the 3 Day-0 workflows are shown temporarily; the final list still needs business confirmation. Required-cell rules remain provisional (P-09)."</div>`
+    );
+  }
   for (const warning of warnings) {
     lines.push(
       `<div class="alert alert-warning py-1 px-2 mb-1"><i class="bi bi-exclamation-triangle-fill"></i> <strong>${escapeHtml(warning.code || "WARNING")}</strong>: ${escapeHtml(warning.message || "")}</div>`
@@ -518,7 +528,7 @@ function renderSignals(doc) {
 
   const warningCount = warnings.length + signals.filter((signal) => signal && (signal.severity === "warning" || signal.severity === "error")).length;
   const pendingCount = pending.length;
-  const noteCount = (parserText ? 1 : 0) + signals.filter((signal) => signal && signal.severity === "info").length;
+  const noteCount = (parserText ? 1 : 0) + signals.filter((signal) => signal && signal.severity === "info").length + (provisional ? 1 : 0);
   const counts = [
     warningCount ? `${warningCount} warning${warningCount === 1 ? "" : "s"}` : "",
     pendingCount ? `${pendingCount} pending input${pendingCount === 1 ? "" : "s"}` : "",
@@ -552,16 +562,21 @@ function renderSummary(doc) {
 
   let modelsValue = "&mdash;";
   let modelsDetail = "Pending model list (P-01)";
+  const provisional = doc.models_provisional === true;
   if (intOrNull(s.models) != null) {
     modelsValue = escapeHtml(String(s.models));
-    modelsDetail = families.length
-      ? families.map((family) => `${escapeHtml(family)} ${escapeHtml(String(models.filter((m) => m && m.family === family).length))}`).join(" &middot; ")
-      : "no families configured";
+    if (provisional) {
+      modelsDetail = "Provisional list &middot; P-01 final &amp; P-10 pending";
+    } else {
+      modelsDetail = families.length
+        ? families.map((family) => `${escapeHtml(family)} ${escapeHtml(String(models.filter((m) => m && m.family === family).length))}`).join(" &middot; ")
+        : "no families configured";
+    }
   }
 
-  const modelsPending = modules.models ? modules.models.status === "pending" : intOrNull(s.models) === null;
+  const modelsEmpty = intOrNull(s.models) === null;
   let ciValue = "&mdash;";
-  let ciDetail = modelsPending
+  let ciDetail = modelsEmpty
     ? "Pending model list (P-01)"
     : (modules.ci && modules.ci.status === "unavailable" ? "CI data source unavailable" : "CI results pending");
   let ciCls = "";
@@ -599,7 +614,7 @@ function renderSummary(doc) {
   const reqPending = requiredCellsPending(doc);
   if (reqPending) {
     // P-09 pending: never claim required-cell coverage/total, even if models/CI exist.
-    cellsDetail = modelsPending
+    cellsDetail = modelsEmpty
       ? "Pending model list (P-01) &amp; required-cell rules (P-09)"
       : "Pending required-cell rules (P-09)";
   } else if (intOrNull(rc.covered) != null && intOrNull(rc.total) != null) {
@@ -787,6 +802,11 @@ function statusCell(m) {
   return `<span class="badge bg-light text-dark border" title="${escapeHtml(detail || "Pass rate unavailable")}"><i class="bi bi-dash-circle"></i> No model CI jobs</span><div class="small text-muted mt-1">${escapeHtml(detail || "Pass rate unavailable")}</div>`;
 }
 
+function jobLabel(job) {
+  const suite = job.suite || "job";
+  return job.case ? `${suite} · ${job.case}` : suite;
+}
+
 function ciCell(m) {
   const recipe = m.recipe || {};
   const cells = Array.isArray(recipe.required_cells) ? recipe.required_cells : [];
@@ -796,7 +816,7 @@ function ciCell(m) {
   if (ci.required_cells_pending === true || requiredCellsPending(state.data)) {
     const count = cells.length
       ? `<div class="small text-muted">${escapeHtml(String(cells.length))} static A3/A5 cell${cells.length === 1 ? "" : "s"} provisional (readiness only)</div>`
-      : "";
+      : (recipe.status === "missing" ? '<div class="small text-muted">No recipe matched (recipe missing)</div>' : "");
     return `<div class="small fw-bold text-muted">Required-cell coverage pending (P-09)</div>${count}`;
   }
   if (field === "pending" || mapping === "pending") {
@@ -827,8 +847,8 @@ function ciCell(m) {
   if (modelJobs.length <= JOBS_INLINE) {
     for (const job of modelJobs) {
       const meta = JOB_VERDICT[job.verdict] || JOB_VERDICT.no_result;
-      const suite = job.suite || "job";
-      parts.push(`<div class="d-flex justify-content-between gap-2"><span class="text-truncate" title="${escapeHtml(`${suite} (${meta.label})`)}"><span class="${meta.cls}">●</span> <span class="${meta.cls}">${escapeHtml(suite)}</span></span><span class="text-nowrap small text-muted">${escapeHtml(String(job.hardware || "").toUpperCase())}</span></div>`);
+      const label = jobLabel(job);
+      parts.push(`<div class="d-flex justify-content-between gap-2"><span class="text-truncate" title="${escapeHtml(`${label} (${meta.label})`)}"><span class="${meta.cls}">●</span> <span class="${meta.cls}">${escapeHtml(label)}</span></span><span class="text-nowrap small text-muted">${escapeHtml(String(job.hardware || "").toUpperCase())}</span></div>`);
     }
   } else if (modelJobs.length) {
     const count = (verdict) => modelJobs.filter((job) => job.verdict === verdict).length;
@@ -839,7 +859,7 @@ function ciCell(m) {
     parts.push(`<div class="small">${escapeHtml(String(modelJobs.length))} model jobs: ${tally}</div>`);
   }
   if (sharedJobs.length) {
-    parts.push(`<div class="small text-muted" title="${escapeHtml(sharedJobs.map((job) => job.suite).join(", "))}">${escapeHtml(String(sharedJobs.length))} shared suite job${sharedJobs.length === 1 ? "" : "s"}</div>`);
+    parts.push(`<div class="small text-muted" title="${escapeHtml(sharedJobs.map((job) => jobLabel(job)).join(", "))}">${escapeHtml(String(sharedJobs.length))} shared suite job${sharedJobs.length === 1 ? "" : "s"}</div>`);
   }
   parts.push('<div class="small text-muted">NPU tests: not collected</div>');
   return parts.join("");
@@ -968,8 +988,12 @@ function ciJobsTable(m) {
           ? '<td class="small text-muted" title="CI monitor report not collected for NPU">not collected</td><td class="small text-muted" title="CI monitor report not collected for NPU">not collected</td>'
           : "<td></td><td></td>")
         : "";
+      const caseCell = job.case
+        ? `<code class="small" title="${escapeHtml(job.case)}">${escapeHtml(job.case)}</code>`
+        : '<span class="text-muted">—</span>';
       return `<tr>
         <td>${jobCell}<div class="small text-muted">${escapeHtml(job.workflow || "")}${job.scope === "shared" ? " &middot; shared" : ""}</div></td>
+        <td>${caseCell}</td>
         <td>${escapeHtml(String(job.hardware || "—").toUpperCase())}</td>
         <td>${verdictHtml(job.verdict || job.status || "no_result")}</td>
         <td class="small">${escapeHtml(job.scope === "shared" ? "coverage only" : "model CI")}</td>
@@ -982,7 +1006,7 @@ function ciJobsTable(m) {
   const prNote = failing
     ? '<div class="small text-muted">Cause/Fix PRs would come from the CI monitor report for the failing run, as on the Nightly CI page; NPU does not collect CI monitor reports yet, so this slot is an empty placeholder.</div>'
     : "";
-  return `<div class="table-responsive"><table class="table table-sm mb-0 day0-detail-table"><thead class="table-light"><tr><th>Job</th><th>NPU</th><th>Result</th><th>Scope</th><th>Completed</th>${prHead}</tr></thead><tbody>${rows}</tbody></table></div>${prNote}`;
+  return `<div class="table-responsive"><table class="table table-sm mb-0 day0-detail-table"><thead class="table-light"><tr><th>Job</th><th>Case</th><th>NPU</th><th>Result</th><th>Scope</th><th>Completed</th>${prHead}</tr></thead><tbody>${rows}</tbody></table></div>${prNote}`;
 }
 
 function recipeImageDetailHtml(m) {
@@ -1087,6 +1111,15 @@ function recipeUrl(file) {
 function renderFootnote(doc) {
   const note = el("day0-parser-note");
   if (note) note.textContent = parserFootnoteText(doc);
+  const provisional = doc.models_provisional === true;
+  const provisionalNote = el("day0-provisional-note");
+  if (provisionalNote) {
+    provisionalNote.hidden = !provisional;
+    if (provisional) {
+      const count = Array.isArray(doc.models) ? doc.models.length : 0;
+      provisionalNote.textContent = `Provisional model list (P-01 final + P-10 pending): the ${count} models with dedicated tests in the 3 Day-0 workflows are shown temporarily; the final model list still needs business confirmation. Required-cell rules remain provisional (P-09).`;
+    }
+  }
   const requiredNote = el("day0-required-cells-note");
   if (requiredNote) {
     const req = pendingItems(doc).find((item) => item.key === "required_cells");

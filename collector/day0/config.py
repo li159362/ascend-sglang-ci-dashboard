@@ -5,10 +5,13 @@
 confirmed NPU pipelines (``nightly-test-npu.yml``, ``nightly-pr-test-npu.yml``,
 ``pr-test-npu.yml``; manual ``full-test-npu.yml`` stays separate/not counted).
 The model list (P-01), the required-recipe-cell rules (P-09) and the checkpoint
-list/source (P-03) are still pending, so the shipped config keeps
-``models: []`` and ``required_cells_pending: true``. The ``models`` schema is
-implemented and tested so the page can be populated as soon as business answers
-arrive (see the comments in the YAML file).
+list/source (P-03) are still pending. From 2026-12-25 the shipped config shows a
+**provisional** model list (``models_provisional: true``, 13 models with
+dedicated tests in the three Day-0 workflows; workbook P-10) so the page can
+render honest rows while P-01/P-10 remain pending. ``required_cells_pending``
+stays true, so required-cell coverage is still null/pending. The ``models``
+schema is implemented and tested so the page can be populated as soon as
+business answers arrive (see the comments in the YAML file).
 
 The loader validates structure and produces a :class:`Day0Config`; pending
 output (`pending` / `pending_details`) is derived from the state of the inputs
@@ -66,7 +69,7 @@ PENDING_DEFAULT_IDS: dict[str, str] = {
     "checkpoint_source": "P-03",
 }
 PENDING_DEFAULT_DESCRIPTIONS: dict[str, str] = {
-    "model_list": "Which models, families, variants and aliases should Day-0 show? No recipe model is added automatically.",
+    "model_list": "Which models, families, variants and aliases should Day-0 show? The current provisional list (if configured) is temporary; final P-01 and P-10 are pending. No recipe model is added automatically.",
     "required_cells": (
         "When a model has multiple recipe options, which recipe/cells must be covered? "
         "Do all static A3/A5 cells count as required? Do the 4 unverified cells count? "
@@ -75,7 +78,7 @@ PENDING_DEFAULT_DESCRIPTIONS: dict[str, str] = {
     "checkpoint_source": "Fixed checkpoint list/source; links only, with no download or availability verification.",
 }
 PENDING_DEFAULT_CURRENT_HANDLING: dict[str, str] = {
-    "model_list": "Empty model list; no recipe model is added automatically. The recipe parser runs for readiness statistics only.",
+    "model_list": "Model list is pending (P-01 final / P-10 provisional list). Any configured provisional list is shown for information only; no recipe model is added automatically. The recipe parser runs for readiness statistics only.",
     "required_cells": (
         "Provisional only: required cells are all static A3/A5 cells from all matched recipes "
         "(14 recipes / 40 NPU cells, 36 verified / 4 unverified). Dynamic / no-static-cell A3/A5 "
@@ -108,6 +111,10 @@ class Day0Config:
     # P-09 pending by default: required recipe cells are provisional until business
     # confirms which recipe/cells are required when a model has multiple options.
     required_cells_pending: bool = True
+    # P-10 provisional model list: models are shown as a temporary list while the
+    # final P-01 list stays pending. ``model_list_pending`` is true for either an
+    # empty or a provisional model list; ``available`` can still be true.
+    models_provisional: bool = False
     workflow_groups: dict[str, str] = field(
         default_factory=lambda: dict(DEFAULT_WORKFLOW_GROUPS)
     )
@@ -129,7 +136,8 @@ class Day0Config:
 
     @property
     def model_list_pending(self) -> bool:
-        return not self.models
+        """Final P-01 list is pending when the list is empty or provisional."""
+        return (not self.models) or self.models_provisional
 
     def pending_keys(self) -> tuple[str, ...]:
         """Return pending contract keys in stable contract order."""
@@ -335,6 +343,11 @@ def parse_config_dict(raw: Any, *, source: str = "<config>") -> Day0Config:
         source,
         "required_cells_pending",
     )
+    models_provisional = _bool(
+        root.get("models_provisional", False),
+        source,
+        "models_provisional",
+    )
     if "workflow_groups" in status_map:
         workflow_groups = _string_mapping(
             status_map["workflow_groups"], source, "status.workflow_groups"
@@ -410,6 +423,7 @@ def parse_config_dict(raw: Any, *, source: str = "<config>") -> Day0Config:
         shared_only_definition=shared_only_definition,
         workflows_pending=workflows_pending,
         required_cells_pending=required_cells_pending,
+        models_provisional=models_provisional,
         workflow_groups=workflow_groups,
         workflow_aliases=workflow_aliases,
         checkpoint_source_pending=checkpoint_source_pending,

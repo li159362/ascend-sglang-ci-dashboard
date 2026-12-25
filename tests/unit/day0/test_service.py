@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -72,12 +71,9 @@ def _model(document: dict[str, Any], key: str) -> dict[str, Any]:
 
 
 def test_pending_document_matches_contract_and_is_published_atomically(tmp_path: Path):
-    config = replace(
-        load_config(REAL_CONFIG_PATH),
-        recipe_cache_dir="cache/sglang",
-        recipe_root="docs/src/snippets/configs",
-        recipe_commit=FIXTURE_COMMIT,
-    )
+    # Empty model list (shipped config now carries the provisional P-10 list, so
+    # this covers the honest all-pending state separately).
+    config = pending_config()
     document, site, _data = _run(tmp_path, config)
 
     published_path = site / "api" / "day0" / "status.json"
@@ -96,6 +92,7 @@ def test_pending_document_matches_contract_and_is_published_atomically(tmp_path:
     assert document["degraded"] is False
     assert document["warnings"] == []
     assert document["available"] is False
+    assert document["models_provisional"] is False
     assert document["models"] == []
     assert document["families"] == []
     assert document["statuses"] == list(STATUS_ENUM)
@@ -198,6 +195,12 @@ def test_pending_document_matches_contract_and_is_published_atomically(tmp_path:
         "excludes": ["a2", "dynamic_no_static_cells"],
         "pending_id": "P-09",
     }
+    assert rules["model_list"] == {
+        "pending": True,
+        "provisional": False,
+        "pending_ids": ["P-01"],
+        "provisional_pending_id": "P-10",
+    }
     assert rules["image"]["ci_default_as_recipe"] is False
     assert rules["image"]["missing_label"] == "recipe 未声明"
     assert rules["checkpoint"]["links_only"] is True
@@ -207,18 +210,46 @@ def test_pending_document_matches_contract_and_is_published_atomically(tmp_path:
     not REAL_RECIPE_ROOT.is_dir(),
     reason="local sglang recipe cache is not present (data/cache/sglang)",
 )
-def test_real_run_parses_all_240_recipes_into_pending_status(tmp_path: Path):
+def test_real_run_provisional_models_recipe_readiness_and_missing_ci_source(tmp_path: Path):
+    """Shipped config: 13 provisional rows + real recipe readiness; no runs => honest CI warning."""
     config = load_config(REAL_CONFIG_PATH)
     site = tmp_path / "site"
     document = collect_day0(None, config, site, REAL_DATA_DIR, NOW)
     assert (site / "api" / "day0" / "status.json").is_file()
-    assert document["available"] is False
-    assert document["models"] == []
+    assert document["available"] is True
+    assert document["models_provisional"] is True
+    assert len(document["models"]) == 13
+    # P-01 final, P-09 required cells and P-03 checkpoints remain pending.
     assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
     assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-09", "P-03"]
-    assert document["degraded"] is False
-    assert document["warnings"] == []
-    assert document["source"]["commit"].startswith("85f2e2f")
+    assert document["rules"]["model_list"] == {
+        "pending": True,
+        "provisional": True,
+        "pending_ids": ["P-01", "P-10"],
+        "provisional_pending_id": "P-10",
+    }
+    # No Nightly run details in the temp site: CI source warning, statuses none
+    # (not pending for P-02), and no fake zeros.
+    assert document["degraded"] is True
+    assert [warning["code"] for warning in document["warnings"]] == ["CI_SOURCE_MISSING"]
+    assert {record["status"] for record in document["models"]} == {"none"}
+    summary = document["summary"]
+    assert summary["models"] == 13
+    assert summary["by_status"]["none"] == 13
+    assert summary["with_ci"] is None
+    assert summary["with_recipe"] == 7
+    assert summary["with_checkpoint"] is None
+    assert summary["ci"] == {"jobs_passing": None, "jobs_rated": None, "pass_rate": None}
+    assert summary["required_cells"] == {"covered": None, "missing": None, "total": None}
+    modules = document["modules"]
+    assert modules["models"] == {"status": "pending", "pending": ["P-01"]}
+    assert modules["ci"] == {"status": "unavailable", "pending": []}
+    assert modules["recipes"] == {"status": "ready", "pending": ["P-09"]}
+    assert modules["required_cells"] == {"status": "pending", "pending": ["P-09"]}
+    assert modules["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
+    assert modules["signals"]["status"] == "partial"
+
+    assert len(document["source"]["commit"]) >= 7
     parser = document["recipe_parser"]
     assert parser["status"] == "ready"
     assert parser["files_scanned"] == 240
@@ -239,9 +270,129 @@ def test_real_run_parses_all_240_recipes_into_pending_status(tmp_path: Path):
     assert parser["hf_links"] == 0
     assert document["sources"]["recipes_parsed"] == 240
     assert document["sources"]["recipe_commit"] == document["source"]["commit"]
-    assert document["summary"]["models"] is None
-    assert document["summary"]["ci"]["pass_rate"] is None
-    assert document["recipe_parser"]["note"].startswith("Readiness only")
+    assert "The model list is provisional (P-01 final / P-10 pending)" in parser["note"]
+    assert "Required-cell rules are pending (P-09)" in parser["note"]
+    # Seven models map an exact recipe; six have no exact recipe and honestly
+    # report recipe missing (no guessed recipe).
+    assert sum(1 for m in document["models"] if m["recipe"]["status"] == "matched") == 7
+    assert sum(1 for m in document["models"] if m["recipe"]["status"] == "missing") == 6
+    assert sum(1 for m in document["models"] if m["recipe"]["required_cells"]) == 7
+    assert all(cell["status"] == "pending" for m in document["models"] for cell in m["recipe"]["required_cells"])
+
+
+def test_provisional_models_render_rows_while_p01_p09_stay_pending(tmp_path: Path):
+    models = [
+        {
+            **DEEPSEEK_MODEL,
+            "ci": {"suites": ["ds-a3"]},
+        },
+        {
+            **GLM_MODEL,
+            "ci": {"suites": ["glm-a3"]},
+        },
+    ]
+    config = base_config(
+        models,
+        models_provisional=True,
+        required_cells_pending=True,
+        checkpoint_source_pending=True,
+    )
+    jobs = [
+        ci_job("ds-a3", hardware="a3", job_id=1, conclusion="success"),
+        ci_job("glm-a3", hardware="a3", job_id=2, conclusion="failure"),
+    ]
+    document, site, _ = _run(tmp_path, config, jobs=jobs)
+    assert document["available"] is True
+    assert document["models_provisional"] is True
+    assert len(document["models"]) == 2
+    assert document["pending"] == ["model_list", "required_cells", "checkpoint_source"]
+    assert [item["id"] for item in document["pending_details"]] == ["P-01", "P-09", "P-03"]
+    p01 = document["pending_details"][0]
+    assert "provisional" in p01["description"].lower()
+    assert "P-10" in p01["description"]
+    assert "provisional" in p01["current_handling"].lower()
+    deep = _model(document, "deepseek-v4.1")
+    glm = _model(document, "glm-5.1")
+    # CI status/rows are computed (P-02 and P-01-provisional do not make them pending).
+    assert deep["status"] == "passing"
+    assert deep["ci"]["required_cells_pending"] is True
+    assert {cell["status"] for cell in deep["recipe"]["required_cells"]} == {"pending"}
+    assert glm["status"] == "failing"
+    assert glm["status_detail"] == "1 of 1 model CI job failing (A3)"
+    summary = document["summary"]
+    assert summary["models"] == 2
+    assert summary["by_status"]["passing"] == 1
+    assert summary["by_status"]["failing"] == 1
+    assert summary["with_ci"] == 2
+    assert summary["with_recipe"] == 2
+    assert summary["ci"] == {"jobs_passing": 1, "jobs_rated": 2, "pass_rate": 50.0}
+    # P-09 pending: required-cell summary stays null even though rows/CI exist.
+    assert summary["required_cells"] == {"covered": None, "missing": None, "total": None}
+    modules = document["modules"]
+    assert modules["models"] == {"status": "pending", "pending": ["P-01"]}
+    assert modules["ci"] == {"status": "ready", "pending": []}
+    assert modules["recipes"] == {"status": "ready", "pending": ["P-09"]}
+    assert modules["required_cells"] == {"status": "pending", "pending": ["P-09"]}
+    assert modules["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
+    assert modules["signals"]["status"] == "partial"
+    assert document["rules"]["model_list"] == {
+        "pending": True,
+        "provisional": True,
+        "pending_ids": ["P-01", "P-10"],
+        "provisional_pending_id": "P-10",
+    }
+    assert "The model list is provisional (P-01 final / P-10 pending)" in document["recipe_parser"]["note"]
+    assert "Required-cell rules are pending (P-09)" in document["recipe_parser"]["note"]
+    # No coverage-gap signal while required cells are pending; failing CI still warns.
+    assert [signal["type"] for signal in deep["signals"]] == ["missing_image"]
+    assert {signal["type"] for signal in glm["signals"]} == {"ci_failing"}
+    assert _read_published(site) == document
+
+
+def test_multi_node_case_matching_is_exact_and_preserved(tmp_path: Path):
+    model_cfg = {
+        **DEEPSEEK_MODEL,
+        "ci": {
+            "suites": [
+                {"suite": "multi-node-poc", "case": "case-a"},
+                {"suite": "multi-node-poc", "case": "case-b"},
+                {"suite": "multi-node-poc-hicache", "match": {"case": "hicache-x"}},
+                "nightly-test-2-npu-a3",
+            ]
+        },
+    }
+    config = base_config([model_cfg], required_cells_pending=True)
+    jobs = [
+        ci_job("multi-node-poc", case="case-a", hardware=None, job_id=1, when="2026-12-20T10:00:00Z", conclusion="failure"),
+        ci_job("multi-node-poc", case="case-a", hardware=None, job_id=2, when="2026-12-22T10:00:00Z", conclusion="success"),
+        ci_job("multi-node-poc", case="case-b", hardware=None, job_id=3, when="2026-12-22T10:00:00Z", conclusion="failure"),
+        ci_job("multi-node-poc", case="case-c-unmapped", hardware=None, job_id=4, when="2026-12-23T10:00:00Z", conclusion="failure"),
+        ci_job("multi-node-poc", case=None, hardware=None, job_id=5, when="2026-12-23T10:00:00Z", conclusion="failure"),
+        ci_job("multi-node-poc-hicache", case="hicache-x", hardware=None, job_id=6, when="2026-12-22T10:00:00Z", conclusion="success"),
+        ci_job("nightly-test-2-npu-a3", hardware="a3", job_id=7, when="2026-12-22T10:00:00Z", conclusion="success"),
+    ]
+    document, _, _ = _run(tmp_path, config, jobs=jobs)
+    record = _model(document, "deepseek-v4.1")
+    # Only the three exact (suite, case) mappings match; unmapped/None cases are ignored.
+    assert [(job["suite"], job["case"], job["verdict"]) for job in record["ci"]["jobs"]] == [
+        ("multi-node-poc", "case-a", "passing"),
+        ("multi-node-poc", "case-b", "failing"),
+        ("multi-node-poc-hicache", "hicache-x", "passing"),
+        ("nightly-test-2-npu-a3", None, "passing"),
+    ]
+    assert record["status"] == "failing"
+    assert record["status_detail"] == "1 of 4 model CI jobs failing (A3)"
+    assert record["ci"]["jobs_passed"] == 3
+    assert record["ci"]["jobs_total"] == 4
+    assert record["ci"]["jobs_observed"] == 4
+    assert record["ci"]["jobs_failed"] == 1
+    assert record["ci"]["pass_rate"] == 75.0
+    # Case is preserved on the public job entries; multi-node jobs have no hardware.
+    assert record["ci"]["jobs"][0]["hardware"] is None
+    assert record["ci"]["jobs"][0]["case"] == "case-a"
+    failing_signals = [signal for signal in record["signals"] if signal["type"] == "ci_failing"]
+    assert len(failing_signals) == 1
+    assert failing_signals[0]["count"] == 1
 
 
 # ---------------------------------------------------------------------------
