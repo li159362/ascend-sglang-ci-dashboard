@@ -1,5 +1,6 @@
 # Ascend SGLang CI Dashboard · Handoff
 
+> 2026-12-25：为移除内部业务/调研资料，main 与 eat/nightly-ci 的历史已重写并 force-push；文档中提到的旧 commit SHA 均为重写前引用。
 > 最后更新：2026-12-24（Nightly CI 实现、验收与全分支评审修复完成；同日按用户新标准移除 NVIDIA 线路，NPU 3 线路快照已重采；同日按用户「1:1 照抄 AMD」标准完成 Nightly CI 页面 AMD 克隆并通过真实快照浏览器冒烟；当前状态见 §3.1）
 > 目的：切换 DSH 工作区后，新 session 不依赖旧聊天历史，也能按当前状态继续。
 
