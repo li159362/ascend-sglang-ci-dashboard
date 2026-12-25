@@ -21,6 +21,13 @@ version: 1
 timezone: Asia/Shanghai
 history_days: 365
 bucket: month
+# Incremental merged collection: a warm run reuses cached merged PRs and
+# re-fetches only the last `recheck_days` of cached coverage (to pick up new
+# merges and label changes) plus any newer days, then rewrites the cache.
+# A cold/missing/incomplete cache does a full backfill. Upstream historical
+# UTC days are cached permanently (the two most recent days are always
+# refetched); recheck_days does not affect upstream.
+recheck_days: 30
 
 repos:
   - repo: sgl-project/sglang

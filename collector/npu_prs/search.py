@@ -25,9 +25,16 @@ The same Search client also collects the upstream background line (NQ-11 A):
 one ``repo:... is:pr is:merged merged:YYYY-MM-DD`` search per UTC day, returning
 the merged PR items so :mod:`collector.npu_prs.aggregate` can re-bucket them by
 ``merged_at`` in Asia/Shanghai (the same day definition as the NPU series).
-UTC day responses are cached under ``data/cache/npu-prs/upstream-days`` with a
-TTL (default 12 h) so an interrupted year-long run can resume; the two most
-recent days are never cached because they are partial / still indexing.
+UTC day responses are cached under ``data/cache/npu-prs/upstream-days`` so an
+interrupted year-long run can resume; historical days are kept **without
+expiry** by default (``ttl_hours=None``; a numeric TTL is still supported for
+tests/operations), while the two most recent days are never cached because
+they are partial / still indexing and are refetched on every run.
+
+:class:`MergedCache` stores the raw merged Search items plus their coverage
+metadata (``data/cache/npu-prs/merged-cache.json``) so the service can run
+incrementally: only the recheck window is fetched on a warm run and older raw
+items are reused from the cache.
 """
 
 from __future__ import annotations
@@ -54,7 +61,12 @@ DEFAULT_MIN_INTERVAL = 2.1
 DEFAULT_MAX_RETRIES = 5
 DEFAULT_BACKOFF_BASE = 5.0
 DEFAULT_MAX_BACKOFF = 65.0
-DEFAULT_CACHE_TTL_HOURS = 12.0
+# Historical upstream days never expire by default; pass a numeric ttl_hours to
+# UpstreamDayCache for expiry (tests/operations). The two most recent days are
+# never cached regardless (cache_skip_days in the collector).
+DEFAULT_CACHE_TTL_HOURS: float | None = None
+MERGED_CACHE_VERSION = 1
+DEFAULT_RECHECK_DAYS = 30
 
 _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 _RATE_LIMIT_MARKERS = ("rate limit", "secondary rate", "abuse detection")
@@ -624,17 +636,27 @@ def collect_open_prs(
 
 
 class UpstreamDayCache:
-    """Tiny per-UTC-day cache for upstream merged items (resumable runs)."""
+    """Per-UTC-day cache for upstream merged items (resumable and permanent).
+
+    Historical UTC days are reused indefinitely by default
+    (``ttl_hours=None``): the ~366 daily searches are paid once and later runs
+    only refresh the two most recent days (which the collector never caches).
+    Passing a numeric ``ttl_hours`` restores expiry for tests/operations.
+    Corrupt/mismatched day files are ignored (cache miss); write failures are
+    swallowed so a cache problem never fails collection.
+    """
 
     def __init__(
         self,
         cache_dir: str | os.PathLike[str],
         *,
-        ttl_hours: float = DEFAULT_CACHE_TTL_HOURS,
+        ttl_hours: float | None = DEFAULT_CACHE_TTL_HOURS,
         clock: Callable[[], float] = time.time,
     ) -> None:
+        if ttl_hours is not None and ttl_hours < 0:
+            raise ValueError(f"ttl_hours must be non-negative or None; got {ttl_hours!r}")
         self._dir = Path(cache_dir)
-        self._ttl_seconds = float(ttl_hours) * 3600.0
+        self._ttl_seconds = None if ttl_hours is None else float(ttl_hours) * 3600.0
         self._clock = clock
 
     def _path(self, day: date) -> Path:
@@ -656,9 +678,10 @@ class UpstreamDayCache:
         except ValueError:
             return None
         # A sub-second negative age comes from microsecond rounding when the
-        # timestamp is serialized; treat it as fresh. Only a cache older than
-        # the TTL is stale.
-        if age > self._ttl_seconds:
+        # timestamp is serialized; treat it as fresh. With the default
+        # ttl_hours=None historical days never expire; only an explicit TTL
+        # can make a day stale.
+        if self._ttl_seconds is not None and age > self._ttl_seconds:
             return None
         items = raw.get("items")
         if not isinstance(items, list):
@@ -679,6 +702,128 @@ class UpstreamDayCache:
         except OSError:
             # A cache write failure must never fail collection.
             return
+
+
+@dataclass
+class MergedCacheData:
+    """Raw merged Search items plus the coverage they fully cover."""
+
+    repo: str
+    labels: tuple[str, ...]
+    covered_from: date
+    covered_to: date
+    covered_dates: set[date]
+    items: list[dict[str, Any]]
+    version: int = MERGED_CACHE_VERSION
+    updated_at: str | None = None
+
+
+@dataclass(frozen=True)
+class MergedCacheLoad:
+    """Result of reading ``merged-cache.json``: data (or None) plus a reason."""
+
+    data: MergedCacheData | None
+    reason: str  # "ok" | "missing" | "corrupt" | "version" | "incomplete"
+
+
+class MergedCache:
+    """File cache for incremental merged collection.
+
+    Stores the raw merged Search items for every covered local date together
+    with the coverage metadata (``repo``, ``labels``, ``covered_from``,
+    ``covered_to``, ``covered_dates``, ``items``, ``version``, ``complete``).
+    A cache is written only after a complete merged collection (no failed
+    buckets and every requested local date covered), so a failed run never
+    overwrites a good cache. :meth:`load` rejects missing, corrupt,
+    wrong-version and incomplete caches with a stable reason; the service then
+    falls back to a full backfill. Items are stored as returned by GitHub
+    Search (normalization keeps only the fields it needs); the file is written
+    compactly because it is an internal cache, not a published artifact.
+    """
+
+    def __init__(self, path: str | os.PathLike[str]) -> None:
+        self.path = Path(path)
+
+    def load(self) -> MergedCacheLoad:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return MergedCacheLoad(None, "missing")
+        except (OSError, ValueError):
+            return MergedCacheLoad(None, "corrupt")
+        if not isinstance(raw, dict):
+            return MergedCacheLoad(None, "corrupt")
+        if raw.get("version") != MERGED_CACHE_VERSION:
+            return MergedCacheLoad(None, "version")
+        if raw.get("complete") is not True:
+            return MergedCacheLoad(None, "incomplete")
+        repo = raw.get("repo")
+        labels = raw.get("labels")
+        if not isinstance(repo, str) or not repo.strip():
+            return MergedCacheLoad(None, "corrupt")
+        if (
+            not isinstance(labels, list)
+            or not labels
+            or not all(isinstance(label, str) and label.strip() for label in labels)
+        ):
+            return MergedCacheLoad(None, "corrupt")
+        try:
+            covered_from = date.fromisoformat(str(raw.get("covered_from")))
+            covered_to = date.fromisoformat(str(raw.get("covered_to")))
+        except ValueError:
+            return MergedCacheLoad(None, "corrupt")
+        if covered_to < covered_from:
+            return MergedCacheLoad(None, "incomplete")
+        raw_dates = raw.get("covered_dates")
+        items = raw.get("items")
+        if not isinstance(raw_dates, list) or not isinstance(items, list):
+            return MergedCacheLoad(None, "corrupt")
+        try:
+            covered_dates = {date.fromisoformat(str(day)) for day in raw_dates}
+        except ValueError:
+            return MergedCacheLoad(None, "corrupt")
+        expected = {
+            covered_from + timedelta(days=offset)
+            for offset in range((covered_to - covered_from).days + 1)
+        }
+        if covered_dates != expected:
+            # A cache that does not cover every day between its endpoints is
+            # not usable for incremental reuse; let the service backfill.
+            return MergedCacheLoad(None, "incomplete")
+        if not all(isinstance(item, dict) for item in items):
+            return MergedCacheLoad(None, "corrupt")
+        updated_at = raw.get("updated_at")
+        return MergedCacheLoad(
+            MergedCacheData(
+                repo=repo.strip(),
+                labels=tuple(label.strip() for label in labels),
+                covered_from=covered_from,
+                covered_to=covered_to,
+                covered_dates=covered_dates,
+                items=[dict(item) for item in items],
+                updated_at=updated_at if isinstance(updated_at, str) else None,
+            ),
+            "ok",
+        )
+
+    def write(self, data: MergedCacheData) -> bool:
+        """Atomically persist ``data``; return False (never raise) on OSError."""
+        payload = {
+            "version": MERGED_CACHE_VERSION,
+            "complete": True,
+            "repo": data.repo,
+            "labels": list(data.labels),
+            "covered_from": data.covered_from.isoformat(),
+            "covered_to": data.covered_to.isoformat(),
+            "covered_dates": [day.isoformat() for day in sorted(data.covered_dates)],
+            "updated_at": data.updated_at,
+            "items": data.items,
+        }
+        try:
+            _write_json_atomic(self.path, payload, compact=True)
+        except OSError:
+            return False
+        return True
 
 
 def collect_upstream_days(
@@ -777,8 +922,13 @@ def _compact_upstream_item(item: Mapping[str, Any]) -> dict[str, Any] | None:
     return compact
 
 
-def _write_json_atomic(path: Path, data: Any) -> None:
-    payload = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
+def _write_json_atomic(path: Path, data: Any, *, compact: bool = False) -> None:
+    if compact:
+        payload = json.dumps(
+            data, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        )
+    else:
+        payload = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temp_name = tempfile.mkstemp(
         dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
@@ -833,7 +983,12 @@ __all__ = [
     "DEFAULT_MAX_BACKOFF",
     "DEFAULT_MAX_RETRIES",
     "DEFAULT_MIN_INTERVAL",
+    "DEFAULT_RECHECK_DAYS",
+    "MERGED_CACHE_VERSION",
     "MergedBucketResult",
+    "MergedCache",
+    "MergedCacheData",
+    "MergedCacheLoad",
     "OpenFailure",
     "OpenResult",
     "SEARCH_PATH",

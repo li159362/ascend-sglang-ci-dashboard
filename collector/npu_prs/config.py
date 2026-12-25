@@ -12,7 +12,8 @@ v1 rules live in ``docs/design/02-data-contracts.md`` §8.2 and
 * sections stay ``pending`` with no rules: every PR is ``Uncategorized`` and
   ``sections_version`` is ``pending``;
 * merged history is 365 days (overridable per collection run), bucketed by
-  month;
+  month; ``recheck_days`` (default 30) is the incremental-collection recheck
+  window (optional in YAML, defaults to 30 when omitted);
 * upstream background collection is enabled for the same repository;
 * ``pending`` notes carry the repository-scope, section and
   ``run-ci-npu-extra`` messages shown on the page and in the JSON.
@@ -38,6 +39,7 @@ ALLOWED_UPSTREAM_METHODS: tuple[str, ...] = ("daily_search",)
 DEFAULT_HISTORY_DAYS = 365
 DEFAULT_TIMEZONE = "Asia/Shanghai"
 DEFAULT_BUCKET = "month"
+DEFAULT_RECHECK_DAYS = 30
 
 _TOP_LEVEL_FIELDS: tuple[str, ...] = (
     "version",
@@ -127,6 +129,7 @@ class NpuPrsConfig:
     upstream: UpstreamConfig
     authors: tuple[str, ...]
     pending: tuple[PendingNote, ...]
+    recheck_days: int = DEFAULT_RECHECK_DAYS
 
     @property
     def enabled_repos(self) -> tuple[RepoConfig, ...]:
@@ -180,6 +183,7 @@ def parse_config(raw: Any, *, where: str = "npu_prs config") -> NpuPrsConfig:
     upstream = _parse_upstream(root["upstream"], where, repos)
     authors = _parse_authors(root.get("authors"), where)
     pending = _parse_pending(root.get("pending"), where)
+    recheck_days = _parse_recheck_days(root.get("recheck_days"), where)
 
     return NpuPrsConfig(
         version=version,
@@ -192,6 +196,7 @@ def parse_config(raw: Any, *, where: str = "npu_prs config") -> NpuPrsConfig:
         upstream=upstream,
         authors=authors,
         pending=pending,
+        recheck_days=recheck_days,
     )
 
 
@@ -335,6 +340,17 @@ def _parse_authors(raw: Any, where: str) -> tuple[str, ...]:
             "authors must be empty: confirmed v1 inclusion is label:npu only"
         )
     return ()
+
+
+def _parse_recheck_days(raw: Any, where: str) -> int:
+    """Parse the optional incremental recheck window (default 30 local days)."""
+    if raw is None:
+        return DEFAULT_RECHECK_DAYS
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+        raise ValueError(
+            f"{where}: recheck_days must be a positive integer; got {raw!r}"
+        )
+    return raw
 
 
 def _parse_pending(raw: Any, where: str) -> tuple[PendingNote, ...]:

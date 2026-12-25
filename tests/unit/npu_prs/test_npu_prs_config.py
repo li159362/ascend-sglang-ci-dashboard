@@ -11,6 +11,7 @@ import yaml
 
 from collector.npu_prs.config import (
     DEFAULT_HISTORY_DAYS,
+    DEFAULT_RECHECK_DAYS,
     NpuPrsConfig,
     load_config,
     parse_config,
@@ -31,6 +32,8 @@ def test_repo_config_matches_confirmed_npu_prs_rules() -> None:
     assert config.timezone == "Asia/Shanghai"
     assert config.history_days == DEFAULT_HISTORY_DAYS == 365
     assert config.bucket == "month"
+    # Incremental merged collection rechecks the last 30 cached days.
+    assert config.recheck_days == DEFAULT_RECHECK_DAYS == 30
     assert [repo.repo for repo in config.repos] == ["sgl-project/sglang"]
     assert [(repo.repo, repo.label, repo.enabled) for repo in config.repos] == [
         ("sgl-project/sglang", "SGLang", True)
@@ -164,3 +167,23 @@ def test_extra_labels_are_recorded_in_criteria_not_run_ci_npu_extra() -> None:
     raw["inclusion"]["labels"] = ["npu", "ascend"]
     config = parse_config(raw)
     assert config.inclusion.criteria == ("label:npu", "label:ascend")
+
+def test_recheck_days_is_optional_and_defaults_to_30() -> None:
+    assert DEFAULT_RECHECK_DAYS == 30
+    raw = raw_config()
+    assert raw["recheck_days"] == 30
+    assert parse_config(raw).recheck_days == 30
+    # Older configs without the field still load with the default.
+    del raw["recheck_days"]
+    assert parse_config(raw).recheck_days == 30
+    raw["recheck_days"] = 7
+    assert parse_config(raw).recheck_days == 7
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, False, "30", 1.5, 30.0])
+def test_recheck_days_rejects_invalid_values(bad) -> None:
+    raw = raw_config()
+    raw["recheck_days"] = bad
+    with pytest.raises(ValueError, match="recheck_days"):
+        parse_config(raw)
+

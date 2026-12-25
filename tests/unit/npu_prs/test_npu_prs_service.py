@@ -44,7 +44,7 @@ def read(tmp_path: Path, name: str) -> dict[str, Any]:
 
 
 def test_collect_writes_three_files_from_real_shaped_search_items(tmp_path) -> None:
-    summary, fake, client = run_collect(tmp_path)
+    summary, fake, client = run_collect(tmp_path, use_cache=True)
 
     merged = read(tmp_path, "merged-trend.json")
     open_doc = read(tmp_path, "open.json")
@@ -199,6 +199,14 @@ def test_collect_writes_three_files_from_real_shaped_search_items(tmp_path) -> N
     assert summary["elapsed_seconds"] >= 0
     assert summary["search"]["requests"] == len(fake.calls)
     assert summary["search"]["retries"] == 0
+    # Cold run: full merged backfill, and the complete merged result is cached.
+    assert summary["merged_cache"]["mode"] == "full"
+    assert summary["merged_cache"]["cache_hit"] is False
+    assert summary["merged_cache"]["cache_written"] is True
+    merged_cache_file = tmp_path / "data" / "cache" / "npu-prs" / "merged-cache.json"
+    assert merged_cache_file.is_file()
+    assert summary["search"]["merged_cache_hit"] is False
+    assert summary["search"]["merged_cache_written"] is True
     assert len(summary["files"]) == 3
     assert [Path(path).name for path in summary["files"]] == [
         "merged-trend.json",
@@ -277,7 +285,10 @@ def test_failed_merged_bucket_is_a_gap_not_zero_and_other_files_continue(tmp_pat
         return None
 
     summary, fake, _ = run_collect(
-        tmp_path, fail=fail, client_kwargs={"max_retries": 1, "backoff_base": 1.0}
+        tmp_path,
+        fail=fail,
+        use_cache=True,
+        client_kwargs={"max_retries": 1, "backoff_base": 1.0},
     )
     merged = read(tmp_path, "merged-trend.json")
     open_doc = read(tmp_path, "open.json")
@@ -302,6 +313,12 @@ def test_failed_merged_bucket_is_a_gap_not_zero_and_other_files_continue(tmp_pat
     assert len(merged["warnings"]) == 1
     warning = merged["warnings"][0]
     assert warning["code"] == "NPU_PR_BUCKET_FAILED"
+    # An incomplete merged collection never writes/overwrites the merged cache.
+    assert summary["merged_cache"]["cache_written"] is False
+    assert summary["merged_cache"]["complete"] is False
+    assert not (
+        tmp_path / "data" / "cache" / "npu-prs" / "merged-cache.json"
+    ).exists()
     assert warning["source"] == "merged-trend"
     assert "2026-12-01..2026-12-24" in warning["message"]
     assert warning["at"] == merged["generated_at"]
@@ -326,6 +343,7 @@ def test_single_day_over_cap_is_reported_as_cap_warning(tmp_path) -> None:
         open_prs=[],
         history_days=1,
         include_upstream=False,
+        use_cache=True,
         client_kwargs={"min_interval": 0.0},
     )
     merged = read(tmp_path, "merged-trend.json")
@@ -343,6 +361,10 @@ def test_single_day_over_cap_is_reported_as_cap_warning(tmp_path) -> None:
     assert "1001" in merged["warnings"][0]["message"]
     assert merged["search_coverage"]["failed_buckets"][0]["kind"] == "cap"
     assert summary["degraded"] is True
+    assert summary["merged_cache"]["cache_written"] is False
+    assert not (
+        tmp_path / "data" / "cache" / "npu-prs" / "merged-cache.json"
+    ).exists()
 
 
 def test_month_bucket_above_cap_is_split_and_all_prs_kept(tmp_path) -> None:
@@ -446,6 +468,24 @@ def test_upstream_cache_resumes_across_runs(tmp_path) -> None:
     summary2, _, _ = run_collect(tmp_path, fake=fake2, use_cache=True)
     upstream = read(tmp_path, "upstream.json")
     assert summary2["search"]["cache_hits"] == 34
+    # The second run is incremental for merged too: only the last 30 cached
+    # days (Nov 25..Dec 24) are refetched, and old cached PRs are reused.
+    assert summary1["merged_cache"]["mode"] == "full"
+    assert summary1["merged_cache"]["cache_written"] is True
+    assert summary2["merged_cache"]["mode"] == "incremental"
+    assert summary2["merged_cache"]["cache_hit"] is True
+    assert summary2["merged_cache"]["cache_written"] is True
+    assert summary2["merged_cache"]["reused_items"] == 1
+    assert summary2["merged_cache"]["recheck_from"] == "2026-11-25"
+    assert summary2["merged_cache"]["recheck_to"] == "2026-12-24"
+    assert summary2["search"]["requests"] == 5 == len(fake2.calls)
+    merged_queries_second = [
+        q for q in fake2.queries() if "label:npu" in q and "is:merged" in q
+    ]
+    assert [q.split("merged:")[-1] for q in merged_queries_second] == [
+        "2026-11-24..2026-11-30",
+        "2026-11-30..2026-12-24",
+    ]
     assert summary2["upstream_total"] == summary1["upstream_total"]
     assert upstream["coverage"]["complete"] is True
     assert upstream["by_day"] == read(tmp_path, "upstream.json")["by_day"]
@@ -478,7 +518,10 @@ def test_open_snapshot_failure_publishes_unavailable_not_fake_zero(tmp_path) -> 
         return None
 
     summary, _, _ = run_collect(
-        tmp_path, fail=fail, client_kwargs={"max_retries": 1, "backoff_base": 1.0}
+        tmp_path,
+        fail=fail,
+        use_cache=True,
+        client_kwargs={"max_retries": 1, "backoff_base": 1.0},
     )
     open_doc = read(tmp_path, "open.json")
     assert open_doc["available"] is False
@@ -503,6 +546,10 @@ def test_open_snapshot_failure_publishes_unavailable_not_fake_zero(tmp_path) -> 
     assert summary["open_available"] is False
     assert summary["open_total"] is None
     assert summary["degraded"] is True
+    # Merged collection was complete, so its cache is still written even though
+    # the open snapshot failed (the caches are independent).
+    assert summary["merged_cache"]["cache_written"] is True
+    assert (tmp_path / "data" / "cache" / "npu-prs" / "merged-cache.json").is_file()
 
 
 def test_open_page_failure_marks_snapshot_unavailable(tmp_path) -> None:

@@ -152,6 +152,7 @@ def run_collect(
     now=NOW,
     include_upstream: bool | None = None,
     use_cache: bool = False,
+    recheck_days: int | None = None,
     client: SearchClient | None = None,
     fake: FakeGitHub | None = None,
     client_kwargs: dict[str, Any] | None = None,
@@ -176,6 +177,7 @@ def run_collect(
         history_days=history_days,
         include_upstream=include_upstream,
         use_cache=use_cache,
+        recheck_days=recheck_days,
     )
     return summary, fake, client
 
