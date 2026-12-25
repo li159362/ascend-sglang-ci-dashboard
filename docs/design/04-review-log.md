@@ -334,3 +334,11 @@ echeck_days=30 天并合并/重新 normalize；缺失/损坏/更早历史回退�
 - P-09：新增 required recipe cells 待确认项（原表 Day-0 B4）；当前 required cells 临时取匹配 recipe 的全部静态 A3/A5 cells（14 recipes/40 NPU cells，36 verified/4 unverified；6 个动态/无静态 cells recipe 和 A2 不计）；`summary.required_cells` 保持 null；`pending=[model_list, required_cells, checkpoint_source]`。
 - 工作簿 `待业务确认` 增加 P-09（P-01~P-09 共 9 项；P-02 已答）；`workflows_pending=false` 后页面显示 P-01/P-09/P-03 三项 pending。
 - 测试：pytest **996 passed, 4 skipped**；Node 68；Day0 smoke 104/104，P-09-resolved 33/33，P-09-pending 22/22。
+
+### 5.2 Day-0 P-10 临时模型（2026-12-25，`2583f91`）
+
+- 用户指示：先按有专属 CI 的 13 个模型展示 Day-0；写入 `待业务确认` P-10，明确为临时口径、后续仍需业务确认；P-01/P-09 保持 pending。
+- 实现：13 models / `models_provisional:true` / `available:true`；7 精确 recipe、6 recipe missing；多机 `suite+case` 精确 CI 映射（16 cases）；`extra-*` 来自 nightly-pr；`pr-test-npu` per-PR 数据不在 Nightly 快照（注明不伪造）；`full-*` 排除。
+- 真实快照 2026-12-25T12:46Z：11 passing / 2 failing，CI 33/36 = 91.7%，`with_ci=13`、`with_recipe=7`、`required_cells=null`；pending P-01/P-09/P-03；warnings []。
+- 测试：pytest **1001 passed, 4 skipped**；Node 68；Day-0 smoke 74/74 + P-09 fixtures 22/22、33/33。
+- 文件：`config/day0_models.yml`、`collector/day0/{config,service}.py`、`web/templates/day0.html`、`web/static/js/day0.js`、Day-0 tests；工作簿 `待业务确认` P-10 + P-01/P-02 说明。

@@ -98,7 +98,7 @@
 
 ### 7.1 仍待业务确认（不阻塞先做页面/空态）
 
-> 2026-12-25 更新：`待业务确认` 现为 P-01~P-09。P-02 已答复（三条 workflow）；新增 P-09 required recipe cells（原表 Day-0 B4）；P-01/P-03/P-04~P-09 仍待确认。
+> 2026-12-25 更新：`待业务确认` 现为 P-01~P-10。P-02 已答复（三条 workflow）；新增 P-09 required recipe cells（原表 Day-0 B4）；**P-10 为临时口径：先按有专属 CI 的 13 个模型展示 Day-0，后续仍要业务确认**；P-01/P-03/P-04~P-10 仍待确认。
 
 1. **Day-0 模型名单**（要展示哪些模型/家族/别名）。
 2. **Day-0 对接流水线清单**（具体哪几条 workflow；`full-test-npu` 手动是否计入）。
@@ -108,11 +108,12 @@
 6. **NPU-Excluded 清单**（NQ-18；先 pending）。
 7. **NPU tier 映射表**（NQ-19；先 pending）。
 8. **Day-0 required recipe cells**（P-09 / 原表 Day-0 B4）：模型有多个 recipe 方案时，哪些 recipe/cell 是必须覆盖的（required cell）？是否所有匹配 recipe 的静态 A3/A5 cells 都算 required？4 个未验证 cell 是否计入？`runModes=python` / 动态 cells / 无静态 cells 的 recipe 怎么处理？NQ-05/06 只确认了 required cells 来自 recipe、维度与 job→suite→模型映射，未确认“多个 recipe 时选哪些 cell”。当前实现临时按所有匹配 recipe 的静态 A3/A5 cells 合并（40 个，36 verified），等待 P-09 确认。
+9. **Day-0 临时模型名单**（P-10）：用户 2026-12-25 指示先按“有专属 CI 的模型”展示，暂时如此，后续仍要业务确认。临时 13 个模型：DeepSeek-V4 Flash/V4 Pro/V4.1 Flash；GLM-5.3/5.3 Flash/GLM-5 Top64/GLM-5.2；Kimi-K3；Qwen3.6-27B/35B-A3B；Qwen3.5-397B；Qwen3-8B；MoonshotAI Moonlight-16B-A3B。最终以 P-01/P-09 为准。
 
 ## 8. 2026-12-25 前端完全对齐 AMD（Option A）
 
 - 用户要求前端页面完全参照 AMD，并选择 **A**：结构/布局/模块/控件/交互/视觉风格 1:1 对齐 AMD 对应页面；只使用 NPU 真实数据；NPU 没数据的位置保留 AMD 槽位并显示空态/pending，不伪造 0。
-- 业务待确认（P-01~P-09；P-02 已答）继续 pending；等答案后填数据。
+- 业务待确认（P-01~P-10；P-02 已答；P-10 为临时口径）继续 pending；等答案后填数据。
 - 对“AMD 有、NPU 不采集的模块”（含 Nightly AI 报告区、其他 repo/section 占位等）：用户只回复 A；按 lead 建议默认保留 AMD 样式空位/空态，不造数；若用户后续要求省略，再移除。NQ-01 的“不造数据”不变，展示形态从“不展示页签”调整为“保留 AMD 空位”。
 - 仍不加入 NVIDIA 流水线；Coverage 的 NVIDIA 对比数据、真实 PR/commit 文本保留。
 - 方案与验收：docs/plans/2026-12-25-amd-full-parity.md。

@@ -80,3 +80,11 @@
 - 最终 P-01/P-09 需要业务给出：纳入哪些模型、模型与 recipe 的映射、变体/多 recipe 的 required cell 选择。
 
 > 数据来源：`nightly-test-npu.yml`、`nightly-pr-test-npu.yml`、`pr-test-npu.yml` 的 job/matrix 定义；`test/registered/npu/**` 的 `register_npu_ci` suite 注册；`test/registered/npu/accuracy|performance/**` 与多机 matrix test_case；`python/sglang/multimodal_gen/test/server/ascend/testcase_configs_npu.py`；`docs/src/snippets/configs/**` 的 NPU recipe cells。
+
+## 6. 2026-12-25 用户决定（临时口径，P-10）
+
+用户决定：**先按“有专属 CI 的模型”展示 Day-0**，同时写入 `待业务确认` P-10；这只是临时口径，最终仍以 P-01 模型名单 + P-09 required cells 为准。
+
+已落地（`2583f91`）的 13 个临时模型：DeepSeek-V4 Flash、DeepSeek-V4 Pro、DeepSeek-V4.1 Flash；GLM-5.3、GLM-5.3 Flash、GLM-5 Top64 pruned、GLM-5.2；Kimi-K3；Qwen3.6-27B、Qwen3.6-35B-A3B、Qwen3.5-397B、Qwen3-8B；MoonshotAI Moonlight-16B-A3B。
+
+真实 Day-0 快照（2026-12-25T12:46Z，sglang `bc1feb5`）：13 models，11 passing / 2 failing，CI 33/36 = 91.7%；7/13 有精确 recipe，6/13 recipe missing；`required_cells` 仍 null（P-09 pending）；pending 仍为 P-01/P-09/P-03。

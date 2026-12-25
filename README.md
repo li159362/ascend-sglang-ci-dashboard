@@ -16,7 +16,7 @@ mapping, and NPU PRs' section rules/other repos, are likewise pending and render
 fake data. Bootstrap 5.3.0, Bootstrap Icons 1.11.0, AMD's `style.css` and Chart.js 4.6.3 are vendored
 locally; nothing is fetched from a CDN. Summary, Benchmarks, Docker Images and Runner Health are not in
 this release (their navbar tabs are disabled "Coming soon"). The upstream `Ascend/sglang` fork is out of
-scope. The 9-item `待业务确认` sheet (`P-01`..`P-09`; `P-02` answered, 8 open) is in
+scope. The 10-item `待业务确认` sheet (`P-01`..`P-10`; `P-02` answered, `P-10` is the temporary provisional model basis) is in
 the local-only `昇腾SGLang-CI看板-需业务确认事项.xlsx` (not committed; internal business/research files are gitignored and stay local).
 
 ### 2026-12-25 AMD full parity (Option A)
@@ -43,10 +43,11 @@ NVIDIA test comparison and real PR/commit text remain.
   chart By Section + merged list now follow AMD's separate controls (7d/30d/90d/1y/2y/YTD for chart/author;
   7d/14d for merged list).
 - **Day-0**: custom pending grid and custom recipe-parser card removed; AMD header/actions (CI image filter
-  pending, Copy as image, Cookbook, NPU on Hugging Face pending, Day-0 PRs), Signals, five AMD summary cards
-  with `—`, AMD models table (pending row), six-column footnote. Pending contract `available:false`,
-  `models:[]`, pending list unchanged; parser stats stay in API/Signals/footnote only.
-- **Verification**: `pytest` **996 passed, 4 skipped**; Node **68 passed**; page smokes Coverage 164/164,
+  pending, Copy as image, Cookbook, NPU on Hugging Face pending, Day-0 PRs), Signals, five AMD summary cards,
+  AMD models table, six-column footnote. **Provisional model list (P-10)** shows 13 models with dedicated CI in
+  the 3 workflows (11 passing / 2 failing at 2026-12-25; CI 33/36 = 91.7%); `available:true`, `models_provisional:true`,
+  `pending:[model_list, required_cells, checkpoint_source]` (final P-01/P-09/P-03 still pending).
+- **Verification**: `pytest` **1001 passed, 4 skipped**; Node **68 passed**; page smokes Coverage 164/164,
   Nightly 60/60, NPU PRs 128/0, Day-0 90/90 + fixture 33/33; 1440/500 screenshots in
   `.superpowers/sdd/{2026-12-25-amd-parity,2026-12-24-nightly-ci}/`.
 
@@ -153,19 +154,21 @@ vendor's pipelines are configured, collected, or rendered.
   **616 open**, **18,572 upstream** merged PRs across 365 days; initial cold run 415 Search requests, 2227 s; incremental warm run (2026-12-25) **14 requests / 64.5 s**.
   `site/api/npu-prs/`: `merged-trend.json`, `open.json`, `upstream.json`. **Pending**: other repos (P-04) and
   PR sections (P-05, multi-select confirmed, rules still need business) → every PR is `Uncategorized`.
-- **Day-0** (`/day0/`): AMD Day-0 layout (Option A; custom parser card removed, parser stats stay in API/
-  Signals/footnote). **Pending business**: model list (P-01), required recipe cells (P-09),
-  checkpoint list/source (P-03); P-02 workflows answered = `nightly-test-npu.yml` + `nightly-pr-test-npu.yml` +
-  `pr-test-npu.yml` (full-test-npu manual separate/not counted). API has `available:false`, `models:[]`,
-  `pending:[model_list, required_cells, checkpoint_source]`; all summary cards show `—`/Pending, never 0.
-  Required cells are provisional: all static A3/A5 cells from matched recipes (14 recipes / 40 NPU cells,
-  36 verified / 4 unverified; 6 dynamic/no-static-cell recipes and A2 excluded), pending P-09. Static cookbook-recipe parser is
-  implemented (240 recipe files → 185 recipe configs, 14 recipes / 40 NPU cells, 36 verified; A3 image
-  11/14, A5 2/7; 219 unverified checkpoint candidates, 0 explicit checkpoints/HF URLs); it is shown as
-  parser readiness only, never as a model list. Required cells come from recipe cells (NQ-05/06); CI is
-  pending until P-01/P-09 mapping; no NPU Model Inventory gate; checkpoint links only; missing image
-  is non-blocking (`recipe 未声明`); `site/api/day0/status.json`.
-  Rule/owner pending (P-08): config files carry version/source placeholders.
+- **Day-0** (`/day0/`): AMD Day-0 layout (Option A). **Provisional model list (P-10)**: 13 models with dedicated CI
+  in the 3 Day-0 workflows — DeepSeek-V4 Flash/Pro/V4.1 Flash; GLM-5.3/5.3 Flash/5 Top64/5.2; Kimi-K3;
+  Qwen3.6-27B/35B-A3B, Qwen3.5-397B, Qwen3-8B; MoonshotAI Moonlight-16B-A3B. `available:true`,
+  `models_provisional:true`; 11 passing / 2 failing, CI 33/36 = 91.7% (2026-12-25 real snapshot; nightly +
+  nightly-pr data; `pr-test-npu` per-PR data is not in the Nightly snapshot). Pending remains
+  `[model_list, required_cells, checkpoint_source]`: final P-01 model list + P-09 required-cell rules + P-03
+  checkpoints still need business confirmation (P-10 is temporary). 7/13 models have exact recipe mappings;
+  6 have no exact recipe (GLM-5 Top64, Qwen3.6-27B/35B-A3B, Qwen3.5-397B, Qwen3-8B, Moonlight) and show
+  recipe missing honestly. Required cells are provisional (all static A3/A5 cells from matched recipes:
+  14 recipes / 40 NPU cells, 36 verified / 4 unverified; 6 dynamic/no-static-cell recipes and A2 excluded);
+  `summary.required_cells` stays null. P-02 workflows answered = `nightly-test-npu.yml` +
+  `nightly-pr-test-npu.yml` + `pr-test-npu.yml` (full-test-npu manual separate/not counted). CI multi-node
+  cases are matched by exact `suite+case`; `pr-test-npu` per-PR runs are not in Nightly snapshot;
+  no NPU Model Inventory gate; checkpoint links only; missing image is non-blocking (`recipe 未声明`);
+  `site/api/day0/status.json`. Rule/owner pending (P-08).
 
 ### Out of scope
 
@@ -316,8 +319,9 @@ backfill.
   `recently-added.json` — Coverage counts/rules/tiers/tests/disabled/history (pending excluded/NPU tiers).
 - `site/api/npu-prs/merged-trend.json`, `open.json`, `upstream.json` — 1-year NPU merged PRs + 1-year
   upstream daily counts + current open snapshot (sections pending/Uncategorized).
-- `site/api/day0/status.json` — `available:false`, `models:[]`, pending inputs and recipe-parser readiness
-  (no model list invented).
+- `site/api/day0/status.json` — provisional 13-model list (`available:true`, `models_provisional:true`),
+  pending `[model_list, required_cells, checkpoint_source]` (P-01/P-09/P-03), parser readiness; required-cell
+  summary null until P-09.
 
 Notes from real runs:
 
@@ -419,7 +423,7 @@ node --test tests/js/nightly-render.test.mjs   # dev-only; optional
 - Run both JS suites:
   `node --test tests/js/nightly-render.test.mjs tests/js/npu-prs-render.test.mjs`.
 
-As of 2026-12-25 (AMD full parity + P-09): `996 passed, 4 skipped` (pytest; 2 JS suites: 68 passed
+As of 2026-12-25 (AMD full parity + P-10 provisional models): `1001 passed, 4 skipped` (pytest; 2 JS suites: 68 passed
 total). Counts grow with new tests. Browser smoke evidence is local-only (see Acceptance evidence).
 
 ## Repository layout
@@ -553,8 +557,8 @@ site/                 generated static site + API JSON (gitignored)
   readiness-only; 66 dynamic `supportedHardware` configs, 4 dynamic `cells`, 6 A3/A5 recipes without static
   cells and 47 function `runModes` are not guessed. No Model Inventory gate; checkpoint links only;
   missing image is non-blocking.
-- **Pending business items**: `待业务确认` sheet P-01..P-09 (P-02 workflows answered; P-01/P-03/P-04..P-09 open)
-  are the only remaining business inputs; the framework renders pending/empty states for them, and the
+- **Pending business items**: `待业务确认` sheet P-01..P-10 (P-02 workflows answered; P-10 temporary provisional
+  model list; P-01/P-03/P-04..P-10 open) are the only remaining business inputs; the framework renders pending/empty states for them, and the
   corresponding config fields are placeholders ready to fill.
 - **Nightly framework note**: current Nightly snapshot is from the 3-NPU-line data (53 runs / 1,239 jobs,
   11 fetched-or-cached logs, one failed log; see earlier bullets). Nightly's existing limitations above

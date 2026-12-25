@@ -624,7 +624,7 @@ bucket: "month"
 ### 8.3 Day-0（`api/day0/status.json`）
 
 - **required cells = cookbook recipe 的 cells**（NQ-05/06）：从 recipe 静态提取 `supportedHardware`、`cells`（hw/variant/quant/strategy/verified）、`dockerImages`、`checkpoints`；CI 映射走 `job → suite → 模型`；映射不到 `unknown`；不另要业务 required cells 清单。
-- **模型名单、required recipe cells、checkpoint 固定清单/来源** 仍待业务（P-01/P-09/P-03）。P-02 workflow 已答复（`nightly-test-npu`、`nightly-pr-test-npu`、`pr-test-npu`；`full-test-npu` 手动单独/不计）。未就绪时 `available = false`、`models = []`、`pending = ["model_list","required_cells","checkpoint_source"]`；页面显示空态/待确认，不自动塞入 recipe 模型。
+- **模型名单、required recipe cells、checkpoint 固定清单/来源** 仍待业务（P-01/P-09/P-03）。P-02 workflow 已答复（`nightly-test-npu`、`nightly-pr-test-npu`、`pr-test-npu`；`full-test-npu` 手动单独/不计）。**P-10 临时口径（2026-12-25）**：用户指示先按有专属 CI 的 13 个模型展示 Day-0；此时 `available = true`、`models_provisional = true`、`pending = ["model_list","required_cells","checkpoint_source"]`，`summary.required_cells = null`；P-01/P-09 确认后按正式名单/规则替换。CI mapping 支持 `ci.suites` 的 `suite + case`（多机 matrix）；`extra-*` 来自 `npu_nightly_pr`，`pr-test-npu` per-PR 数据不在 Nightly 快照时不得伪造；`full-*` 手动排除。
 - **状态口径 v1（NQ-04 按建议）**：14 天窗口；nightly + nightly-pr + pr-test 计入；`full-test` 手动单独标注/不计；`shared_only` 仅共享/通用测试覆盖；其他状态按 spec 建议。CI 映射未就绪时状态为 `pending`/`unknown`。
 - **资产**：不做 NPU Model Inventory 卡点；checkpoint 只展示链接（HF 等），不验证下载/可用性；runner 权重缓存不展示；recipe 缺 A3/A5 镜像不阻断（NQ-07 A），显示 `recipe 未声明`；`image.source = recipe|unknown`，不用 CI 默认镜像冒充 recipe 镜像。
 - `pending` 数组与页面顶部 pending 提示必须列出当前未接入模块；规则/数据缺省用 pending/空态，不显示 0 或假结论。
