@@ -336,6 +336,30 @@ is used; everything under `web/static/` is local:
   three page implementations (Coverage charts/tables/history, NPU PRs charts/lists, Day-0 pending state
   + recipe readiness).
 
+## Deploy (GitHub Pages, 20-minute refresh)
+
+- Public repo: <https://github.com/li159362/ascend-sglang-ci-dashboard>
+- Pages URL: <https://li159362.github.io/ascend-sglang-ci-dashboard/>
+  (project Pages; the workflow builds with `--base-path /ascend-sglang-ci-dashboard`).
+- Workflow: `.github/workflows/collect-deploy.yml` (restores `data/cache`, updates the
+  sglang clone, collects Coverage / NPU PRs / Nightly CI / Day-0, builds, deploys Pages).
+  It is triggered by `workflow_dispatch` and by a `*/20` schedule fallback.
+- **20-minute guarantee**: GitHub's schedule trigger is best-effort, so the primary
+  trigger is an external 20-minute call to `workflow_dispatch`; the Cloudflare Worker in
+  `deploy/cloudflare-worker/` does this. Worker free plan: one invocation every 20 min
+  (72/day), no server/credit card.
+- Secrets (never commit them):
+  - GitHub repo secret `SGLANG_READ_TOKEN`: read-only PAT for `sgl-project/sglang`
+    (classic `public_repo`, or a fine-grained read token).
+  - Cloudflare Worker secret `GH_DISPATCH_TOKEN`: fine-grained PAT on this repo with
+    **Actions: Read and write** only.
+  - `GITHUB_TOKEN` for Pages is injected by Actions; no setup needed.
+- First run: the first collection is cold (NPU PRs ~37 min, Coverage ~4.5 min); run one
+  manual `workflow_dispatch` to seed the Actions cache, then start the 20-minute external
+  trigger. Warm runs are expected to take a few minutes.
+- The workflow was pushed disabled (`gh workflow disable`) until `SGLANG_READ_TOKEN` is
+  added; enable it after setting the secret and seeding the first run.
+
 ## Tests
 
 ```bash

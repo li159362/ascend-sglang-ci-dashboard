@@ -1,6 +1,9 @@
 # GitHub 部署与 20 分钟刷新方案（提案）
 
-> 状态：**提案，尚未执行**（2026-12-25）。用户已确认：仓库可以公开；希望数据每 20 分钟更新；NPU PRs 采集已改为增量（`e5d2f27`）。本文给出与 AMD 公开看板同等效果、但比 AMD 双仓 relay 更简单的落地方案。
+> 状态：**部分执行（2026-12-25）**。用户已确认：仓库可以公开；希望数据每 20 分钟更新；方案按本文执行。
+>
+> 已执行：公开仓 `li159362/ascend-sglang-ci-dashboard` 已创建并推送 `main`；Pages 已启用（workflow build type，`https://li159362.github.io/ascend-sglang-ci-dashboard/`）；`.github/workflows/collect-deploy.yml` 和 `deploy/cloudflare-worker/` 已提交；`scripts/build_site.py --base-path` 已加并通过测试。
+> 未执行：`SGLANG_READ_TOKEN` secret 未设置（首次全量预热未跑）；Cloudflare Worker 未部署；workflow 目前 `disabled_manually`，等 secret 设置后启用。
 
 ## 1. 结论：单公开仓 + GitHub Actions + GitHub Pages + 外部 20 分钟触发器
 

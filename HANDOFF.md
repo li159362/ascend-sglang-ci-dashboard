@@ -195,6 +195,13 @@ http://127.0.0.1:8899/sglang-ci/
 - 浏览器冒烟为本地未提交证据（`.superpowers/` gitignored）；提交内的覆盖是 pytest + JS 单测 + loopback e2e。AMD 克隆冒烟与截图
   在 `.superpowers/sdd/2026-12-24-nightly-ci/`（`ui-clone-amd-report.md`、`ui-clone-smoke.txt`、`ui-clone-amd-*.png`）。
 
+
+**部署进展（2026-12-25）**
+- 公开仓已创建：`https://github.com/li159362/ascend-sglang-ci-dashboard`；`main` 已推送（含 `feat/nightly-ci`）；Pages 已按 workflow 模式启用，目标 `https://li159362.github.io/ascend-sglang-ci-dashboard/`。
+- `.github/workflows/collect-deploy.yml` + `deploy/cloudflare-worker/` 已提交；`build_site.py --base-path` 支持项目 Pages 路径；导航链接为 `/ascend-sglang-ci-dashboard/...`。
+- 当前 workflow 为 `disabled_manually`：等用户创建 `SGLANG_READ_TOKEN`（repo secret）后先手动 seed 一次（NPU 冷 ~37min），再启用并部署 Cloudflare Worker（免费 Cron `*/20`）+ `GH_DISPATCH_TOKEN`（Actions: write）。
+- 尚未完成：secret/Worker 部署、首次全量 seed、连续 3 个 20min 周期验收。方案见 `docs/design/06-deployment-plan.md`。
+
 **下一步建议**
 
 1. 在网络允许时分批跑完整 14 天全量日志回填（或提高 `--max-log-jobs`/按线路分批，利用缓存续跑），核对 `jobs_detail_coverage`。
