@@ -1,17 +1,28 @@
-/* Day-0 page controller.
+/* Day-0 page controller — AMD Day-0 parity (Option A, 2026-12-25).
  *
- * Mirrors the AMD Day-0 Models page structure (header, collapsible Signals,
- * summary cards, dark Models table header with family/status filters, and a
- * methodology footnote) while staying NPU-only and pending-aware.
+ * Mirrors the AMD Day-0 Models page: header + actions (CI image select,
+ * Copy as image, Cookbook, Hugging Face, Day-0 PRs), collapsible Signals,
+ * five summary cards, the Models table (family/status filters, model rows,
+ * expandable details) and the methodology footnote.
  *
- * Data: `api/day0/status.json` (fetched through window.AppShell.appUrl so the
- * configured base path is respected). The page never invents a model list:
- * `available: false` plus P-01..P-03 pending inputs renders the empty/pending
- * state and the recipe-parser readiness card. No external scripts or network
- * calls; all assets are local.
+ * NPU data only. The API contract is unchanged: `available: false` with
+ * `models: []` and P-01/P-02/P-03 pending renders the AMD table skeleton with
+ * an honest pending row (no invented model rows, no fake 0s). AMD-only slots we
+ * do not collect (NPU PRs, registered NPU tests, CI-monitor cause/fix, Hugging
+ * Face org link, CI image filter) stay present as empty/pending placeholders.
+ * Recipe-parser readiness and pending business inputs are surfaced as Signals
+ * notes and footnote notes instead of a custom card.
+ *
+ * Copy as image uses a locally vendored html2canvas (loaded on first click);
+ * no external scripts or network calls. All data comes from the published
+ * `api/day0/status.json` via window.AppShell.appUrl (base-path aware).
  */
 
 const config = (typeof window !== "undefined" && window.APP_CONFIG) || {};
+const COOKBOOK_URL = "https://docs.sglang.io/cookbook/autoregressive/";
+const IMAGE_MISSING_NOTE = "recipe 未声明";
+const JOBS_INLINE = 3;
+
 const state = {
   data: null,
   family: "",
@@ -21,27 +32,42 @@ const state = {
 };
 
 const STATUS_META = {
-  passing: { label: "passing", cls: "day0-status--passing", icon: "bi-check-circle-fill", title: "All model-dedicated CI results pass" },
-  failing: { label: "failing", cls: "day0-status--failing", icon: "bi-x-circle-fill", title: "At least one model-dedicated CI job fails" },
-  no_result: { label: "no result", cls: "day0-status--no-result", icon: "bi-dash-circle", title: "Jobs exist but none produced a pass/fail result" },
-  shared_only: { label: "shared only", cls: "day0-status--shared-only", icon: "bi-people", title: "Only shared/generic CI coverage; no model-dedicated job" },
-  not_scheduled: { label: "not scheduled", cls: "day0-status--not-scheduled", icon: "bi-pause-circle", title: "Mapped CI suites have no job in the window" },
-  untested: { label: "untested", cls: "day0-status--untested", icon: "bi-question-circle", title: "No CI suite mapping configured for this model" },
-  in_progress: { label: "in progress", cls: "day0-status--in-progress", icon: "bi-hourglass-split", title: "A model CI job is running" },
-  none: { label: "none", cls: "day0-status--none", icon: "bi-slash-circle", title: "CI data source is unavailable" },
-  unknown: { label: "unknown", cls: "day0-status--unknown", icon: "bi-question-circle", title: "Status could not be determined" },
-  pending: { label: "pending", cls: "day0-status--pending", icon: "bi-hourglass", title: "Waiting for business confirmation (P-01/P-02)" },
+  passing: { badge: "bg-success", icon: "bi-check-circle-fill", label: "CI passing", filter: "CI passing", title: "All model-dedicated CI results pass" },
+  failing: { badge: "bg-danger", icon: "bi-x-circle-fill", label: "CI failing", filter: "CI failing", title: "At least one model-dedicated CI job fails" },
+  no_result: { badge: "bg-secondary", icon: "bi-hourglass", label: "No result", filter: "No result", title: "Jobs exist but none produced a pass/fail result" },
+  shared_only: { badge: "bg-info text-dark", icon: "bi-diagram-3", label: "Shared suites only", filter: "Shared suites only", title: "Only shared/generic CI coverage; no model-dedicated job" },
+  not_scheduled: { badge: "bg-warning text-dark", icon: "bi-pause-circle", label: "Not scheduled", filter: "Not scheduled", title: "Mapped CI suites have no job in the window" },
+  untested: { badge: "bg-warning text-dark", icon: "bi-exclamation-circle", label: "No CI mapping", filter: "No CI mapping", title: "No CI suite mapping configured for this model" },
+  in_progress: { badge: "bg-primary", icon: "bi-hourglass-split", label: "In progress", filter: "In progress", title: "A model CI job is running" },
+  none: { badge: "bg-light text-dark border", icon: "bi-dash-circle", label: "No CI evidence", filter: "No CI evidence", title: "CI data source is unavailable" },
+  unknown: { badge: "bg-secondary", icon: "bi-question-circle", label: "Unknown", filter: "Unknown", title: "Status could not be determined" },
+  pending: { badge: "bg-light text-dark border", icon: "bi-hourglass", label: "Pending", filter: "Pending", title: "Waiting for business confirmation (P-01/P-02)" },
 };
 
-const SIGNAL_META = {
-  missing_image: { cls: "alert-info", icon: "bi-image", label: "Recipe image not declared (non-blocking)" },
-  ci_failing: { cls: "alert-warning", icon: "bi-x-circle-fill", label: "Model CI jobs failing" },
-  coverage_gap: { cls: "alert-warning", icon: "bi-grid-3x3-gap", label: "Recipe cells without CI coverage" },
-  missing_recipe_cell: { cls: "alert-warning", icon: "bi-grid-3x3-gap", label: "Missing recipe cell" },
-  checkpoint_pending: { cls: "alert-light border", icon: "bi-box", label: "Checkpoint pending" },
-  stale_data: { cls: "alert-warning", icon: "bi-clock-history", label: "Stale data" },
-  other: { cls: "alert-light border", icon: "bi-info-circle", label: "Other" },
+const JOB_VERDICT = {
+  passing: { cls: "text-success", label: "passing" },
+  failing: { cls: "text-danger", label: "failing" },
+  no_result: { cls: "text-muted", label: "no result" },
+  in_progress: { cls: "text-primary", label: "in progress" },
 };
+
+const MATRIX_META = {
+  covered: { badge: "bg-success", label: "Covered" },
+  missing: { badge: "bg-danger", label: "Missing" },
+  pending: { badge: "bg-light text-dark border", label: "Pending" },
+  unknown: { badge: "bg-secondary", label: "Unknown" },
+  not_scheduled: { badge: "bg-warning text-dark", label: "Not scheduled" },
+};
+
+const SIGNAL_GROUPS = [
+  ["ci_failing", "alert-warning", "bi-x-circle-fill", "Model CI jobs failing"],
+  ["coverage_gap", "alert-warning", "bi-grid-3x3-gap", "Recipe combinations without CI coverage"],
+  ["missing_image", "alert-light border", "bi-image", "Recipe image missing (non-blocking, NQ-07 A)"],
+  ["missing_recipe_cell", "alert-light border", "bi-grid-3x3-gap", "Missing recipe cell"],
+  ["checkpoint_pending", "alert-light border", "bi-box", "Checkpoint pending"],
+  ["stale_data", "alert-warning", "bi-clock-history", "Stale data"],
+  ["other", "alert-light border", "bi-info-circle", "Other"],
+];
 
 const PENDING_FALLBACK = {
   model_list: {
@@ -60,8 +86,6 @@ const PENDING_FALLBACK = {
     description: "Fixed checkpoint list/source; links only, with no download or availability verification.",
   },
 };
-
-const IMAGE_MISSING_NOTE = "recipe 未声明";
 
 /* --- small helpers -------------------------------------------------------- */
 
@@ -97,14 +121,14 @@ function safeUrl(value) {
   }
 }
 
-function link(url, text, extra) {
+function linkHtml(url, innerHtml, extra) {
   const safe = safeUrl(url);
-  if (!safe) return escapeHtml(text);
-  return `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener"${extra ? " " + extra : ""}>${escapeHtml(text)}</a>`;
+  if (!safe) return innerHtml;
+  return `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener"${extra ? " " + extra : ""}>${innerHtml}</a>`;
 }
 
-function bool(value) {
-  return value === true;
+function link(url, text) {
+  return linkHtml(url, escapeHtml(text));
 }
 
 function intOrNull(value) {
@@ -112,13 +136,17 @@ function intOrNull(value) {
 }
 
 function statusMeta(status) {
-  return STATUS_META[status] || { label: String(status || "unknown"), cls: "day0-status--unknown", icon: "bi-question-circle", title: "" };
+  return STATUS_META[status] || { badge: "bg-secondary", icon: "bi-question-circle", label: String(status || "unknown"), filter: String(status || "unknown"), title: "" };
 }
 
 function statusBadge(status, title) {
   const meta = statusMeta(status);
-  const label = escapeHtml(meta.label);
-  return `<span class="badge day0-status ${meta.cls}" title="${escapeHtml(title || meta.title || meta.label)}"><i class="bi ${meta.icon}"></i> ${label}</span>`;
+  return `<span class="badge ${meta.badge}" title="${escapeHtml(title || meta.title || meta.label)}"><i class="bi ${meta.icon}"></i> ${escapeHtml(meta.label)}</span>`;
+}
+
+function verdictHtml(verdict) {
+  const meta = JOB_VERDICT[verdict] || JOB_VERDICT.no_result;
+  return `<span class="${meta.cls}"><span aria-hidden="true">●</span> ${escapeHtml(meta.label)}</span>`;
 }
 
 function imageNote(image) {
@@ -127,30 +155,91 @@ function imageNote(image) {
   return image.status === "pending" ? "pending" : IMAGE_MISSING_NOTE;
 }
 
-function recipeUrl(file) {
-  if (typeof file !== "string" || !file) return null;
-  const sources = (state.data && state.data.sources) || {};
-  const repo = sources.recipe_repo || "sgl-project/sglang";
-  const commit = (state.data && state.data.source && state.data.source.commit) || "main";
-  return `https://github.com/${repo}/blob/${commit}/${file}`;
-}
-
 function modelName(key) {
   const models = (state.data && state.data.models) || [];
   const found = models.find((item) => item && item.key === key);
   return found ? found.name || key : key;
 }
 
-/* --- fetch / states ------------------------------------------------------- */
+function pendingItems(doc) {
+  const details = Array.isArray(doc.pending_details) ? doc.pending_details : [];
+  const keys = Array.isArray(doc.pending) ? doc.pending : [];
+  if (details.length) {
+    return details.map((item) => {
+      const fallback = PENDING_FALLBACK[item.key] || {};
+      return {
+        id: item.id || fallback.id || "",
+        key: item.key || "",
+        label: item.label || item.title || fallback.label || item.key || "Pending",
+        description: item.description || fallback.description || "Pending business confirmation.",
+        current_handling: item.current_handling || "",
+      };
+    });
+  }
+  return keys.map((key) => {
+    const fallback = PENDING_FALLBACK[key] || {};
+    return {
+      id: fallback.id || "",
+      key,
+      label: fallback.label || String(key),
+      description: fallback.description || "Pending business confirmation.",
+      current_handling: "",
+    };
+  });
+}
+
+function parserReady(doc) {
+  const status = (doc.recipe_parser || {}).status;
+  return status === "ready" || status === "partial";
+}
+
+function parserNoteText(doc) {
+  const p = doc.recipe_parser || {};
+  if (!parserReady(doc)) {
+    const error = p.error ? ` (${p.error})` : "";
+    return `Recipe parser unavailable${error}; readiness counts are not reported.`;
+  }
+  const n = (value) => (intOrNull(value) != null ? String(value) : "—");
+  return [
+    `Recipe parser ${p.status === "partial" ? "partial" : "ready"}:`,
+    `${n(p.files_scanned)} cookbook files parsed (${n(p.recipe_configs)} recipe configs, ${n(p.benchmark_files)} benchmark tables, ${n(p.index_files)} index; ${n(p.parse_failures)} parse failures);`,
+    `${n(p.recipes_with_npu_cells)} recipes with A3/A5 cells; ${n(p.npu_cells)} NPU cells (${n(p.npu_cells_verified)} verified, ${n(p.npu_cells_unverified)} unverified);`,
+    `A3 recipe images ${n(p.npu_recipes_with_a3_image)}/${n(p.recipes_with_a3_cells)}, A5 ${n(p.npu_recipes_with_a5_image)}/${n(p.recipes_with_a5_cells)};`,
+    `${n(p.checkpoint_candidates)} unverified checkpoint candidates.`,
+    "Readiness only — not model coverage; recipe candidates are never added to the model list.",
+  ].join(" ");
+}
+
+function parserFootnoteText(doc) {
+  const p = doc.recipe_parser || {};
+  if (!parserReady(doc)) {
+    return "Recipe parser readiness: unavailable; no readiness counts are reported. Recipe data is not model coverage.";
+  }
+  const n = (value) => (intOrNull(value) != null ? String(value) : "—");
+  const counts = p.limitation_counts || {};
+  const limits = [];
+  if (counts.dynamic_supported_hardware) limits.push(`${counts.dynamic_supported_hardware} configs compute supportedHardware dynamically`);
+  if (counts.dynamic_cells) limits.push(`${counts.dynamic_cells} configs build cells dynamically`);
+  if (counts.npu_hardware_without_static_cells) limits.push(`${counts.npu_hardware_without_static_cells} A3/A5 recipes have no static cells`);
+  if (counts.dynamic_run_modes) limits.push(`${counts.dynamic_run_modes} dynamic runModes`);
+  if (counts.dynamic_cookbook_path) limits.push(`${counts.dynamic_cookbook_path} dynamic cookbook paths`);
+  const limitText = limits.length ? ` Limitations: ${limits.join("; ")}.` : "";
+  return (
+    `Recipe parser readiness (not model coverage): ${n(p.files_scanned)} files scanned (${n(p.recipe_configs)} recipe configs, ${n(p.benchmark_files)} benchmark tables, ${n(p.index_files)} index), ${n(p.parse_failures)} parse failures; ` +
+    `${n(p.recipes_with_npu_cells)} recipes with A3/A5 cells; ${n(p.npu_cells)} NPU cells (${n(p.npu_cells_verified)} verified, ${n(p.npu_cells_unverified)} unverified); ` +
+    `A3 recipe images ${n(p.npu_recipes_with_a3_image)}/${n(p.recipes_with_a3_cells)}, A5 ${n(p.npu_recipes_with_a5_image)}/${n(p.recipes_with_a5_cells)}; ` +
+    `${n(p.checkpoint_candidates)} unverified checkpoint candidates (${n(p.recipes_with_explicit_checkpoints)} explicit, ${n(p.recipes_with_hf_links)} HF links).${limitText} ` +
+    "Recipe code is never executed; computed values are left unknown. Readiness only — not model coverage."
+  );
+}
+
+/* --- fetch / loading / error (AMD states) --------------------------------- */
 
 async function loadStatus() {
   const request = ++state.request;
-  showLoading();
   try {
     const response = await fetch(apiUrl("/api/day0/status.json"), { cache: "no-store" });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}${response.status === 404 ? " (status.json has not been published yet)" : ""}`);
-    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     let data;
     try {
       data = await response.json();
@@ -161,20 +250,11 @@ async function loadStatus() {
     render(data);
   } catch (error) {
     if (request !== state.request) return;
-    showError(error && error.message ? error.message : "request failed");
+    const message = error && error.message === "HTTP 404"
+      ? "Not published yet: the next data refresh writes this page's data."
+      : `Could not load the day-0 models: ${error && error.message ? error.message : "request failed"}`;
+    showError(message);
   }
-}
-
-function showLoading() {
-  const loading = el("day0-loading");
-  const errorBox = el("day0-error");
-  const content = el("day0-content");
-  if (loading) loading.classList.remove("d-none");
-  if (errorBox) {
-    errorBox.classList.add("d-none");
-    errorBox.innerHTML = "";
-  }
-  if (content) content.classList.add("d-none");
 }
 
 function showError(message) {
@@ -185,81 +265,10 @@ function showError(message) {
   if (content) content.classList.add("d-none");
   if (!errorBox) return;
   errorBox.classList.remove("d-none");
-  errorBox.innerHTML = `
-    <div class="d-flex align-items-start gap-2">
-      <i class="bi bi-exclamation-triangle mt-1"></i>
-      <div>
-        <strong>Could not load the Day-0 readiness data.</strong>
-        <span>${escapeHtml(message)}</span>
-        <div class="small text-muted mt-1">The model list (P-01), workflows (P-02) and checkpoint source (P-03) are still pending business confirmation, so no model readiness is claimed.</div>
-        <button type="button" class="btn btn-outline-secondary btn-sm mt-2" id="day0-retry"><i class="bi bi-arrow-clockwise"></i> Retry</button>
-      </div>
-    </div>`;
-  const retry = el("day0-retry");
-  if (retry) retry.addEventListener("click", loadStatus);
+  errorBox.innerHTML = `<i class="bi bi-exclamation-triangle"></i> ${escapeHtml(message)}`;
 }
 
-/* --- pending panel / header ---------------------------------------------- */
-
-function renderPending(doc) {
-  const panel = el("day0-pending");
-  if (!panel) return;
-  const details = Array.isArray(doc.pending_details) ? doc.pending_details : [];
-  const pendingKeys = Array.isArray(doc.pending) ? doc.pending : [];
-  const items = details.length
-    ? details
-    : pendingKeys.map((key) => {
-        const fallback = PENDING_FALLBACK[key] || { id: "", label: String(key) };
-        return { ...fallback, key };
-      });
-  const pendingSentence = el("day0-pending-inputs");
-  if (pendingSentence) {
-    pendingSentence.textContent = items.length
-      ? `Pending inputs: ${items
-          .map((item) => {
-            const fallback = PENDING_FALLBACK[item.key] || {};
-            const id = item.id || fallback.id || "";
-            const title = item.label || item.title || fallback.label || item.key || "Pending";
-            return id ? `${String(title).toLowerCase()} (${id})` : String(title).toLowerCase();
-          })
-          .join(", ")}.`
-      : "No pending business inputs remain.";
-  }
-  if (!items.length) {
-    panel.classList.add("d-none");
-    return;
-  }
-  panel.classList.remove("d-none");
-  const intro = el("day0-pending-intro");
-  if (intro) {
-    const onlyCheckpointPending = items.length === 1 && items[0].key === "checkpoint_source";
-    intro.textContent = onlyCheckpointPending
-      ? "Checkpoint list/source is still awaiting business confirmation. Until it is confirmed, checkpoint coverage is not claimed; the model list and CI statuses shown on this page use the confirmed configuration."
-      : "These inputs are required before model readiness can be computed. Until they are confirmed, no model list, CI status or checkpoint coverage is claimed on this page.";
-  }
-  const badge = el("day0-pending-badge");
-  if (badge) {
-    badge.textContent = items.map((item) => item.id || (PENDING_FALLBACK[item.key] || {}).id || "").filter(Boolean).join(" · ");
-  }
-  const box = el("day0-pending-items");
-  if (box) {
-    box.innerHTML = items
-      .map((item) => {
-        const fallback = PENDING_FALLBACK[item.key] || {};
-        const id = item.id || fallback.id || "";
-        const title = item.label || item.title || fallback.label || item.key || "Pending";
-        const desc = item.description || fallback.description || "Pending business confirmation.";
-        const handling = item.current_handling
-          ? `<p class="small text-muted mb-0 mt-1"><span class="fw-semibold">Current handling:</span> ${escapeHtml(item.current_handling)}</p>`
-          : "";
-        return `<div class="col-md-4"><div class="day0-pending-item h-100">
-          <div class="d-flex align-items-center gap-2 mb-1"><span class="badge bg-warning text-dark">${escapeHtml(id)}</span><strong>${escapeHtml(title)}</strong></div>
-          <p class="small text-muted mb-0">${escapeHtml(desc)}</p>${handling}
-        </div></div>`;
-      })
-      .join("");
-  }
-}
+/* --- header / actions ----------------------------------------------------- */
 
 function renderHeader(doc) {
   const rules = (doc.rules && doc.rules.status) || {};
@@ -267,111 +276,246 @@ function renderHeader(doc) {
   document.querySelectorAll("[data-window-days]").forEach((node) => {
     node.textContent = String(windowDays);
   });
-  const badge = el("day0-window-badge");
-  if (badge) badge.hidden = false;
-  const recipeLink = el("day0-recipe-source");
-  if (recipeLink) {
-    const url = safeUrl((doc.sources && doc.sources.recipe_tree_url) || "");
-    if (url) {
-      recipeLink.href = url;
-      recipeLink.hidden = false;
+
+  // Cookbook is a real external link; keep the static HTML free of external
+  // URLs and fill it here (base-path/local-asset tests stay green).
+  const cookbook = el("day0-cookbook");
+  if (cookbook) {
+    const url = safeUrl(COOKBOOK_URL);
+    if (url) cookbook.href = url;
+  }
+
+  // CI image selector: AMD's slot. NPU has no CI image mapping yet (P-02), so
+  // it stays visible and disabled with an honest pending label.
+  const imageSelect = el("day0-image");
+  if (imageSelect) {
+    const ci = doc.ci || {};
+    if (Array.isArray(ci.images) && ci.images.length) {
+      imageSelect.innerHTML = ci.images
+        .map((item) => `<option value="${escapeHtml(item.key || "")}">${escapeHtml(item.label || item.key || "image")}</option>`)
+        .join("");
+      imageSelect.disabled = false;
     } else {
-      recipeLink.hidden = true;
+      const ciPending = (doc.modules && doc.modules.ci && doc.modules.ci.status === "pending") || doc.available === false;
+      imageSelect.innerHTML = `<option value="">CI image filter (${ciPending ? "pending P-02" : "not available"})</option>`;
+      imageSelect.title = ciPending
+        ? "Which NPU CI image's runs count. CI image mapping is pending business confirmation (P-02)."
+        : "NPU CI image mapping is not provided in this payload; this AMD slot stays empty.";
+      imageSelect.disabled = true;
     }
   }
-  const statusLink = el("day0-status-link");
-  if (statusLink) {
-    statusLink.href = apiUrl("/api/day0/status.json");
-    statusLink.hidden = false;
+
+  // NPU on Hugging Face stays an AMD-style empty placeholder until P-03 gives
+  // a checkpoint source; Day-0 PRs links to the NPU PR Tracker (sections pending).
+  const hf = el("day0-hf");
+  if (hf) {
+    hf.disabled = true;
+    hf.title = "Checkpoint list/source is pending business confirmation (P-03)";
   }
-  if (window.AppShell && typeof window.AppShell.setUpdatedAt === "function") {
-    window.AppShell.setUpdatedAt(doc.generated_at);
+  const prs = el("day0-prs");
+  if (prs) {
+    prs.href = apiUrl("/npu-prs/");
+    prs.title = "Open the NPU PR Tracker; Day-0 PR section mapping is pending";
+  }
+
+  if (window.AppShell) {
+    if (typeof window.AppShell.setPageLastUpdated === "function") window.AppShell.setPageLastUpdated(doc.generated_at);
+    else if (typeof window.AppShell.setUpdatedAt === "function") window.AppShell.setUpdatedAt(doc.generated_at);
   }
 }
 
-/* --- signals -------------------------------------------------------------- */
+/* --- Copy as image (AMD header action; local html2canvas) ----------------- */
+
+let html2canvasLoad = null;
+
+function loadHtml2canvas() {
+  if (window.html2canvas) return Promise.resolve(window.html2canvas);
+  if (!html2canvasLoad) {
+    html2canvasLoad = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = apiUrl("/static/vendor/html2canvas/html2canvas.min.js");
+      script.onload = () => {
+        if (window.html2canvas) resolve(window.html2canvas);
+        else {
+          html2canvasLoad = null;
+          reject(new Error("html2canvas unavailable"));
+        }
+      };
+      script.onerror = () => {
+        html2canvasLoad = null;
+        reject(new Error("could not load html2canvas"));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return html2canvasLoad;
+}
+
+function downloadBlob(blob, fileName) {
+  const anchor = document.createElement("a");
+  anchor.href = URL.createObjectURL(blob);
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(anchor.href);
+    anchor.remove();
+  }, 1000);
+}
+
+/* Capture header → Models (i.e. title, signals, summary and table), without
+ * the footnote; mirrors AMD's copyDay0Image/copyScreenshot. */
+function copyDay0Image() {
+  const btn = el("day0-shot");
+  if (!btn) return;
+  const first = el("day0-header");
+  const last = el("day0-models");
+  if (!first || !last) return;
+  const label = btn.querySelector("span") || btn;
+  const idle = label.textContent;
+  btn.disabled = true;
+  label.textContent = "Rendering…";
+
+  let target = first;
+  while (target && !target.contains(last)) target = target.parentElement;
+  if (!target) {
+    btn.disabled = false;
+    label.textContent = idle;
+    return;
+  }
+  const opts = {
+    backgroundColor: "#ffffff",
+    scale: Math.min(2, window.devicePixelRatio || 1),
+    windowWidth: document.documentElement.scrollWidth,
+    ignoreElements: (node) => {
+      if (!node || !node.hasAttribute) return false;
+      if (node.hasAttribute("data-no-capture")) return true;
+      if (node.id === "day0-footnote" || node.id === "day0-loading" || node.id === "day0-error") return true;
+      if (node.parentElement && node.parentElement.tagName === "DETAILS" && !node.parentElement.open && node.tagName !== "SUMMARY") return true;
+      return false;
+    },
+    onclone: (doc, clonedTarget) => {
+      const f = doc.querySelector("[data-day0-shot-first]");
+      const l = doc.querySelector("[data-day0-shot-last]");
+      if (!f || !l) return;
+      const top = f.getBoundingClientRect().top;
+      opts.y = top - clonedTarget.getBoundingClientRect().top;
+      // A hidden Models card (error/loading state) means header-only capture, as AMD does.
+      opts.height = (l.getClientRects().length ? l : f).getBoundingClientRect().bottom - top;
+    },
+  };
+  first.setAttribute("data-day0-shot-first", "");
+  last.setAttribute("data-day0-shot-last", "");
+  const png = loadHtml2canvas()
+    .then((h2c) => h2c(target, opts))
+    .then((canvas) => new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("empty image"))), "image/png");
+    }))
+    .finally(() => {
+      first.removeAttribute("data-day0-shot-first");
+      last.removeAttribute("data-day0-shot-last");
+    });
+
+  const download = () => png.then((blob) => {
+    downloadBlob(blob, `day0-${new Date().toISOString().slice(0, 10)}.png`);
+    return "Downloaded PNG";
+  });
+  let done;
+  try {
+    if (!(window.isSecureContext && navigator.clipboard && window.ClipboardItem)) throw new Error("clipboard unavailable");
+    done = navigator.clipboard
+      .write([new ClipboardItem({ "image/png": png })])
+      .then(() => "Copied image", download);
+  } catch (error) {
+    done = download();
+  }
+  done
+    .then((text) => text, () => "Image failed")
+    .then((text) => {
+      label.textContent = text;
+      btn.disabled = false;
+      setTimeout(() => {
+        label.textContent = idle;
+      }, 2500);
+    });
+}
+
+/* --- Signals (AMD: collapsed group line before summary) ------------------- */
 
 function renderSignals(doc) {
   const box = el("day0-signals");
   if (!box) return;
   const warnings = Array.isArray(doc.warnings) ? doc.warnings : [];
   const signals = Array.isArray(doc.signals) ? doc.signals : [];
-  const modules = doc.modules || {};
-  const pending = (modules.signals && modules.signals.status === "pending") || false;
+  const pending = pendingItems(doc);
+  const parserText = parserNoteText(doc);
+  const lines = [];
 
-  const warningHtml = warnings
-    .map(
-      (warning) =>
-        `<div class="alert alert-warning py-1 px-2 mb-1"><i class="bi bi-exclamation-triangle-fill"></i> <strong>${escapeHtml(warning.code || "WARNING")}</strong>: ${escapeHtml(warning.message || "")}</div>`
-    )
-    .join("");
-
-  if (!signals.length) {
-    const body = pending
-      ? `<div class="alert alert-info py-1 px-2 mb-1"><i class="bi bi-hourglass-split"></i> Signals are rule-based and stay pending until the model list and CI workflow mapping are confirmed (P-01/P-02). No signal is inferred from empty data.</div>`
-      : `<div class="alert alert-light border py-1 px-2 mb-1"><i class="bi bi-check2-circle"></i> No rule-based signals for the configured models.</div>`;
-    box.innerHTML = `${warningHtml}<details class="day0-signals"><summary class="small text-muted mb-1" style="cursor: pointer;"><strong>Signals</strong> <span class="badge bg-light text-dark border fw-normal">${pending ? "pending" : "none"}</span></summary>${body}</details>`;
-    return;
+  for (const warning of warnings) {
+    lines.push(
+      `<div class="alert alert-warning py-1 px-2 mb-1"><i class="bi bi-exclamation-triangle-fill"></i> <strong>${escapeHtml(warning.code || "WARNING")}</strong>: ${escapeHtml(warning.message || "")}</div>`
+    );
+  }
+  for (const item of pending) {
+    const handling = item.current_handling
+      ? ` <span class="text-muted">Current handling: ${escapeHtml(item.current_handling)}</span>`
+      : "";
+    lines.push(
+      `<div class="alert alert-light border py-1 px-2 mb-1"><i class="bi bi-hourglass-split"></i> <span class="badge bg-warning text-dark">${escapeHtml(item.id)}</span> <strong>${escapeHtml(item.label)}</strong> — ${escapeHtml(item.description)}${handling}</div>`
+    );
+  }
+  if (parserText) {
+    lines.push(
+      `<div class="alert alert-light border py-1 px-2 mb-1"><i class="bi bi-code-slash"></i> <strong>Recipe parser</strong> — ${escapeHtml(parserText)}</div>`
+    );
   }
 
-  const typeOrder = [
-    "ci_failing",
-    "coverage_gap",
-    "missing_image",
-    "missing_recipe_cell",
-    "checkpoint_pending",
-    "stale_data",
-    "other",
-  ];
-  const types = Array.from(new Set(signals.map((signal) => signal.type || "other"))).sort(
-    (a, b) => {
-      const ia = typeOrder.indexOf(a);
-      const ib = typeOrder.indexOf(b);
-      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-    }
-  );
-  const lines = [];
-  for (const type of types) {
-    const meta = SIGNAL_META[type] || SIGNAL_META.other;
-    const members = signals.filter((signal) => (signal.type || "other") === type);
+  const modelSignals = signals.filter((signal) => signal && signal.model);
+  for (const [type, cls, icon, label] of SIGNAL_GROUPS) {
+    const members = modelSignals.filter((signal) => (signal.type || "other") === type);
+    if (!members.length) continue;
     const byModel = new Map();
     for (const signal of members) {
       const key = signal.model || "__global__";
       if (!byModel.has(key)) byModel.set(key, []);
       byModel.get(key).push(signal);
     }
-    if (byModel.has("__global__")) {
-      for (const signal of byModel.get("__global__")) {
-        lines.push(
-          `<div class="alert ${meta.cls} py-1 px-2 mb-1"><i class="bi ${meta.icon}"></i> ${escapeHtml(signal.message || meta.label)}</div>`
-        );
-      }
-      byModel.delete("__global__");
-    }
-    if (!byModel.size) continue;
     const chips = Array.from(byModel.entries())
       .map(([key, group]) => {
-        const count = group[0] && intOrNull(group[0].count) != null ? group[0].count : group.length;
+        const count = intOrNull(group[0] && group[0].count) != null ? group[0].count : group.length;
         const title = group.map((signal) => signal.message || "").join("\n");
         return `<a href="#day0-row-${escapeHtml(key)}" class="badge bg-white text-dark border text-decoration-none fw-normal day0-signal-chip" data-focus-model="${escapeHtml(key)}" title="${escapeHtml(title)}">${escapeHtml(modelName(key))}${count ? ` (${escapeHtml(count)})` : ""}</a>`;
       })
       .join(" ");
     lines.push(
-      `<div class="alert ${meta.cls} py-1 px-2 mb-1"><i class="bi ${meta.icon}"></i> <strong>${escapeHtml(meta.label)}:</strong> ${chips}</div>`
+      `<div class="alert ${cls} py-1 px-2 mb-1"><i class="bi ${icon}"></i> <strong>${escapeHtml(label)}:</strong> ${chips}</div>`
     );
   }
-  const warningCount = signals.filter((signal) => signal.severity === "warning" || signal.severity === "error").length;
-  const noteCount = signals.length - warningCount;
+  for (const signal of signals.filter((item) => !item || !item.model)) {
+    if (!signal) continue;
+    const meta = SIGNAL_GROUPS.find((group) => group[0] === (signal.type || "other")) || SIGNAL_GROUPS[SIGNAL_GROUPS.length - 1];
+    lines.push(
+      `<div class="alert ${meta[1]} py-1 px-2 mb-1"><i class="bi ${meta[2]}"></i> ${escapeHtml(signal.message || meta[3])}</div>`
+    );
+  }
+
+  const warningCount = warnings.length + signals.filter((signal) => signal && (signal.severity === "warning" || signal.severity === "error")).length;
+  const pendingCount = pending.length;
+  const noteCount = (parserText ? 1 : 0) + signals.filter((signal) => signal && signal.severity === "info").length;
   const counts = [
     warningCount ? `${warningCount} warning${warningCount === 1 ? "" : "s"}` : "",
+    pendingCount ? `${pendingCount} pending input${pendingCount === 1 ? "" : "s"}` : "",
     noteCount ? `${noteCount} note${noteCount === 1 ? "" : "s"}` : "",
-  ]
-    .filter(Boolean)
-    .join(", ");
-  box.innerHTML = `${warningHtml}<details class="day0-signals"><summary class="small text-muted mb-1" style="cursor: pointer;"><strong>Signals</strong> <span class="text-muted">${escapeHtml(counts)}</span></summary>${lines.join("")}</details>`;
+  ].filter(Boolean).join(", ");
+
+  if (!lines.length && !pendingCount) {
+    box.innerHTML = "";
+    return;
+  }
+  box.innerHTML = `<details class="day0-signals"><summary class="small text-muted mb-1" style="cursor: pointer;"><strong>Signals</strong> <span class="text-muted">${escapeHtml(counts || "none")}</span></summary>${lines.join("")}</details>`;
 }
 
-/* --- summary cards -------------------------------------------------------- */
+/* --- summary cards (AMD labels, NPU mapping) ------------------------------ */
 
 function statCard(valueHtml, label, detailHtml, cls) {
   return `<div class="col-6 col-md-4 col-xl"><div class="card h-100 day0-stat-card"><div class="card-body py-2">
@@ -393,26 +537,21 @@ function renderSummary(doc) {
   let modelsDetail = "Pending model list (P-01)";
   if (intOrNull(s.models) != null) {
     modelsValue = escapeHtml(String(s.models));
-    if (families.length) {
-      modelsDetail = families
-        .map((family) => `${escapeHtml(family)} ${escapeHtml(String(models.filter((m) => m && m.family === family).length))}`)
-        .join(" &middot; ");
-    } else {
-      modelsDetail = "no families configured";
-    }
+    modelsDetail = families.length
+      ? families.map((family) => `${escapeHtml(family)} ${escapeHtml(String(models.filter((m) => m && m.family === family).length))}`).join(" &middot; ")
+      : "no families configured";
   }
 
   let ciValue = "&mdash;";
-  let ciDetail = modules.ci && modules.ci.status === "unavailable"
-    ? "CI data source unavailable"
-    : "Pending workflows (P-02)";
+  let ciDetail = modules.ci && modules.ci.status === "unavailable" ? "CI data source unavailable" : "Pending workflows (P-02)";
   let ciCls = "";
   const ci = s.ci || {};
   if (intOrNull(ci.jobs_passing) != null && intOrNull(ci.jobs_rated) != null) {
     if (ci.jobs_rated > 0) {
       ciValue = `${escapeHtml(String(ci.jobs_passing))}/${escapeHtml(String(ci.jobs_rated))}`;
       const rate = intOrNull(ci.pass_rate);
-      ciDetail = `${escapeHtml(rate == null ? "—" : String(rate))}% pass rate on model CI jobs`;
+      const failing = models.reduce((total, m) => total + (intOrNull((m.ci || {}).jobs_failed) || 0), 0);
+      ciDetail = `${escapeHtml(rate == null ? "—" : String(rate))}% pass rate; ${failing ? `<span class="text-danger">${escapeHtml(String(failing))} failing</span>` : "all current results pass"}`;
       ciCls = rate === 100 ? "text-success" : rate === 0 ? "text-danger" : "text-warning";
     } else {
       ciDetail = "no model CI job results in the window";
@@ -420,7 +559,7 @@ function renderSummary(doc) {
   }
 
   let deployValue = "&mdash;";
-  let deployDetail = "Deployment mapping pending";
+  let deployDetail = "Pending deployment mapping";
   if (intOrNull(s.deployable) != null) {
     deployValue = escapeHtml(String(s.deployable));
     deployDetail = "deployable on NPU";
@@ -430,7 +569,7 @@ function renderSummary(doc) {
   let checkpointDetail = "Pending checkpoint list/source (P-03)";
   if (intOrNull(s.with_checkpoint) != null) {
     checkpointValue = escapeHtml(String(s.with_checkpoint));
-    checkpointDetail = "models with configured checkpoint links (not download-verified)";
+    checkpointDetail = "with configured checkpoint links (not download-verified)";
   }
 
   let cellsValue = "&mdash;";
@@ -448,25 +587,23 @@ function renderSummary(doc) {
 
   box.innerHTML = [
     statCard(modelsValue, "models tracked", modelsDetail),
-    statCard(ciValue, "CI passing", ciDetail, ciCls),
-    statCard(deployValue, "deployable", deployDetail),
-    statCard(checkpointValue, "checkpoints", checkpointDetail),
-    statCard(cellsValue, "recipe cells", cellsDetail, cellsCls),
+    statCard(ciValue, "model CI jobs passing", ciDetail, ciCls),
+    statCard(deployValue, "deployable on NPU", deployDetail),
+    statCard(checkpointValue, "models with checkpoint", checkpointDetail),
+    statCard(cellsValue, "recipe cells with CI", cellsDetail, cellsCls),
   ].join("");
 }
 
-/* --- filters and model table --------------------------------------------- */
+/* --- filters / Models table ---------------------------------------------- */
 
 function renderFamilyButtons(doc) {
   const box = el("day0-families");
   if (!box) return;
   const families = ["", ...((doc && doc.families) || [])];
-  const disabled = !(doc && doc.available);
   box.innerHTML = families
     .map((family) => {
       const active = family === state.family;
-      const label = family || "All";
-      return `<button type="button" class="btn ${active ? "btn-light" : "btn-outline-light"}" data-family="${escapeHtml(family)}" aria-pressed="${active ? "true" : "false"}"${disabled ? " disabled" : ""}>${escapeHtml(label)}</button>`;
+      return `<button type="button" class="btn ${active ? "btn-light" : "btn-outline-light"}" data-family="${escapeHtml(family)}" aria-pressed="${active ? "true" : "false"}">${escapeHtml(family || "All")}</button>`;
     })
     .join("");
 }
@@ -480,18 +617,14 @@ function renderFilters(doc) {
       .filter((status) => intOrNull(counts[status]) != null && counts[status] > 0)
       .map((status) => {
         const meta = statusMeta(status);
-        return `<option value="${escapeHtml(status)}">${escapeHtml(meta.label)} (${escapeHtml(String(counts[status]))})</option>`;
+        return { value: status, label: `${meta.filter} (${counts[status]})` };
       });
-    select.innerHTML = '<option value="">All statuses</option>' + options.join("");
-    if (bool(doc.available)) {
-      select.disabled = false;
-      select.value = options.some((option) => option.includes(`value="${state.status}"`)) ? state.status : "";
-      if (select.value !== state.status) state.status = select.value;
-    } else {
-      select.disabled = true;
-      select.value = "";
-      state.status = "";
-    }
+    select.innerHTML = '<option value="">All statuses</option>' + options
+      .map((option) => `<option value="${escapeHtml(option.value)}">${escapeHtml(option.label)}</option>`)
+      .join("");
+    select.disabled = false;
+    select.value = options.some((option) => option.value === state.status) ? state.status : "";
+    if (select.value !== state.status) state.status = select.value;
   }
   renderFamilyButtons(doc);
 }
@@ -506,23 +639,33 @@ function visibleModels() {
   });
 }
 
-function setModelsEmpty(empty) {
-  const emptyBox = el("day0-empty-state");
-  const tableWrap = el("day0-table-wrap");
-  if (emptyBox) emptyBox.classList.toggle("d-none", !empty);
-  if (tableWrap) tableWrap.classList.toggle("d-none", empty);
+function emptyRowHtml(doc) {
+  const pending = pendingItems(doc);
+  const pendingText = pending.length
+    ? pending.map((item) => `${item.label}${item.id ? ` (${item.id})` : ""}`).join(", ")
+    : "model list (P-01)";
+  const p = doc.recipe_parser || {};
+  let parserText;
+  if (parserReady(doc)) {
+    parserText = `Recipe parser ${p.status === "partial" ? "partial" : "ready"}: ${p.files_scanned} cookbook files parsed, ${p.recipes_with_npu_cells} recipes with A3/A5 cells, ${p.npu_cells} NPU cells (${p.npu_cells_verified} verified). Readiness only — not model coverage; recipe candidates are never added as model rows.`;
+  } else {
+    parserText = "Recipe parser unavailable; readiness counts are not reported.";
+  }
+  return `<tr id="day0-empty-row"><td colspan="7" class="day0-empty-cell"><div class="day0-empty-copy">
+    <div class="fw-bold mb-1"><i class="bi bi-hourglass-split"></i> Model list not confirmed yet (P-01)</div>
+    <div class="small text-muted">No model readiness is claimed. Pending business inputs: ${escapeHtml(pendingText)}.</div>
+    <div class="small text-muted mt-1">${escapeHtml(parserText)}</div>
+  </div></td></tr>`;
 }
 
 function renderTable() {
   const tbody = el("day0-rows");
   if (!tbody || !state.data) return;
   const doc = state.data;
-  if (!bool(doc.available) || !(doc.models || []).length) {
-    tbody.innerHTML = "";
-    setModelsEmpty(true);
+  if (!doc.available || !(doc.models || []).length) {
+    tbody.innerHTML = emptyRowHtml(doc);
     return;
   }
-  setModelsEmpty(false);
   const models = visibleModels();
   if (!models.length) {
     tbody.innerHTML = '<tr><td colspan="7" class="text-muted py-4 text-center">No model matches the filters.</td></tr>';
@@ -541,21 +684,17 @@ function renderTable() {
     for (const m of members) {
       const open = state.opened.has(m.key);
       rows.push(
-        `<tr id="day0-row-${escapeHtml(m.key)}" class="day0-model-row" data-key="${escapeHtml(m.key)}" tabindex="0" role="button" aria-expanded="${open ? "true" : "false"}">
+        `<tr id="day0-row-${escapeHtml(m.key)}" class="day0-model-row" data-key="${escapeHtml(m.key)}" data-status="${escapeHtml(m.status || "")}" tabindex="0" role="button" aria-expanded="${open ? "true" : "false"}">
           <td>${modelCell(m)}</td>
-          <td>${ciPassCell(m)}</td>
-          <td>${ciCoverageCell(m)}</td>
-          <td>${recipeImageCell(m)}</td>
+          <td>${statusCell(m)}</td>
+          <td>${ciCell(m)}</td>
+          <td>${deployCell(m)}</td>
           <td>${recipeNpuCell(m)}</td>
-          <td>${checkpointsCell(m)}</td>
+          <td>${prCell(m)}</td>
           <td><i class="bi ${open ? "bi-chevron-up" : "bi-chevron-down"} text-muted"></i></td>
         </tr>`
       );
-      if (open) {
-        rows.push(
-          `<tr class="day0-detail"><td colspan="7" class="bg-light">${detailHtml(m)}</td></tr>`
-        );
-      }
+      if (open) rows.push(`<tr class="day0-detail"><td colspan="7" class="bg-light">${detailHtml(m)}</td></tr>`);
     }
   }
   tbody.innerHTML = rows.join("");
@@ -579,86 +718,118 @@ function focusModel(key) {
 }
 
 function modelCell(m) {
-  const variants = m.variants ? ` <span class="text-muted fw-normal">${escapeHtml(m.variants)}</span>` : "";
-  const aliases = Array.isArray(m.aliases) && m.aliases.length
-    ? `<div class="small text-muted">aliases: ${escapeHtml(m.aliases.join(", "))}</div>`
-    : "";
-  return `<div><span class="fw-bold">${escapeHtml(m.name || m.key)}</span>${variants}</div>
-    <div class="small text-muted">${escapeHtml(m.key || "")}</div>${aliases}
-    <div class="mt-1">${statusBadge(m.status, m.status_detail)}</div>`;
+  const checkpoint = (m.checkpoints || []).find((item) => item && item.url);
+  const name = checkpoint
+    ? linkHtml(checkpoint.url, escapeHtml(m.name || m.key), 'class="fw-bold text-decoration-none"')
+    : `<span class="fw-bold">${escapeHtml(m.name || m.key)}</span>`;
+  const variants = m.variants ? ` <span class="text-muted small">${escapeHtml(m.variants)}</span>` : "";
+  return `${name}${variants}`;
 }
 
-function ciPassCell(m) {
+function statusCell(m) {
   const ci = m.ci || {};
   const field = (m.fields_status || {}).ci;
+  const detail = m.status_detail || "";
   if (field === "pending" || m.status === "pending") {
-    return `${statusBadge("pending")}<div class="small text-muted mt-1">Workflow mapping pending (P-02)</div>`;
+    return `<span class="badge bg-light text-dark border" title="${escapeHtml(detail)}"><i class="bi bi-hourglass"></i> Pending</span><div class="small text-muted mt-1">${escapeHtml(detail || "Pass rate pending (P-02)")}</div>`;
   }
-  const rate = intOrNull(ci.pass_rate);
-  const rated = intOrNull(ci.jobs_total);
-  if (rate != null && rated != null && rated > 0) {
-    const cls = rate === 100 ? "day0-pass--ok" : rate === 0 ? "day0-pass--bad" : "day0-pass--warn";
-    const shown = Number.isInteger(rate) ? String(rate) : rate.toFixed(1);
-    const observed = intOrNull(ci.jobs_observed);
-    const extra = observed != null && observed > rated ? `; ${observed - rated} with no result` : "";
-    return `<span class="badge day0-pass ${cls}">${escapeHtml(shown)}% pass</span>
-      <div class="small text-muted mt-1">${escapeHtml(String(ci.jobs_passed == null ? "—" : ci.jobs_passed))} of ${escapeHtml(String(rated))} model job${rated === 1 ? "" : "s"} pass${escapeHtml(extra)}</div>`;
+  const rated = intOrNull(ci.jobs_total) || 0;
+  const observed = intOrNull(ci.jobs_observed) || 0;
+  const passing = intOrNull(ci.jobs_passed) || 0;
+  const failing = intOrNull(ci.jobs_failed) || 0;
+  const inprog = intOrNull(ci.jobs_in_progress) || 0;
+  if (rated > 0) {
+    const percent = Math.round((100 * passing) / rated);
+    const cls = passing === rated ? "bg-success" : passing ? "bg-warning text-dark" : "bg-danger";
+    const unrated = Math.max(0, observed - rated);
+    const extra = unrated ? ` &middot; ${escapeHtml(String(unrated))} with no result` : "";
+    const cause = failing > 0
+      ? '<div class="small text-muted mt-1">Cause/Fix PRs: not collected</div>'
+      : "";
+    return `<span class="badge ${cls}" title="${escapeHtml(detail)}">${escapeHtml(String(percent))}% pass</span><div class="small text-muted mt-1">${escapeHtml(String(passing))} of ${escapeHtml(String(rated))} model job${rated === 1 ? "" : "s"} pass${extra}</div>${cause}`;
   }
-  return `${statusBadge(m.status, m.status_detail)}<div class="small text-muted mt-1">${escapeHtml(m.status_detail || "")}</div>`;
+  if (inprog > 0) {
+    return `${statusBadge("in_progress", detail)}<div class="small text-muted mt-1">${escapeHtml(detail || "model CI job in progress")}</div>`;
+  }
+  if (observed > 0) {
+    return `${statusBadge("no_result", detail)}<div class="small text-muted mt-1">${escapeHtml(detail || "Pass rate unavailable")}</div>`;
+  }
+  return `<span class="badge bg-light text-dark border" title="${escapeHtml(detail || "Pass rate unavailable")}"><i class="bi bi-dash-circle"></i> No model CI jobs</span><div class="small text-muted mt-1">${escapeHtml(detail || "Pass rate unavailable")}</div>`;
 }
 
-function ciCoverageCell(m) {
+function ciCell(m) {
   const recipe = m.recipe || {};
   const cells = Array.isArray(recipe.required_cells) ? recipe.required_cells : [];
-  if (!cells.length) {
-    if (recipe.status === "missing") return '<span class="text-muted small">No recipe matched</span>';
-    if (recipe.status === "pending") return `${statusBadge("pending")}<div class="small text-muted mt-1">Recipe parser unavailable</div>`;
-    return '<span class="text-muted">—</span>';
+  const ci = m.ci || {};
+  const field = (m.fields_status || {}).ci;
+  const mapping = ci.mapping_status || "missing";
+  if (field === "pending" || mapping === "pending") {
+    const count = cells.length
+      ? `<div class="small text-muted">${escapeHtml(String(cells.length))} required recipe cell${cells.length === 1 ? "" : "s"}</div>`
+      : "";
+    return `<div class="small fw-bold text-muted">CI coverage pending (P-02)</div>${count}`;
+  }
+  if (recipe.status === "pending") return '<div class="small text-muted">Recipe parser unavailable</div>';
+  if (recipe.status === "missing") return '<div class="small text-muted">No recipe matched</div>';
+  if (mapping === "missing") {
+    return `<div class="small fw-bold text-muted">No CI suite mapping</div><div class="small text-muted">${escapeHtml(String(cells.length))} required recipe cell${cells.length === 1 ? "" : "s"}; coverage pending</div>`;
   }
   const total = cells.length;
   const covered = cells.filter((cell) => cell.status === "covered").length;
   const missing = cells.filter((cell) => cell.status === "missing").length;
   const pending = cells.filter((cell) => cell.status === "pending").length;
-  const field = (m.fields_status || {}).ci;
-  let head;
-  let detail = [];
-  if (field === "pending" || pending === total) {
-    head = `${statusBadge("pending")} <span class="small text-muted">${escapeHtml(String(total))} required recipe cell${total === 1 ? "" : "s"}</span>`;
-    detail.push(m.status === "pending" ? "CI workflow mapping pending (P-02)" : "CI coverage pending");
-  } else if (!covered && !missing) {
-    head = `<span class="text-muted">—</span>`;
-    detail.push(`${total} required recipe cell${total === 1 ? "" : "s"}`);
+  const modelJobs = (Array.isArray(ci.jobs) ? ci.jobs : []).filter((job) => job && job.scope === "model");
+  const sharedJobs = (Array.isArray(ci.jobs) ? ci.jobs : []).filter((job) => job && job.scope === "shared");
+  const parts = [];
+  if (total > 0) {
+    const cls = missing ? "text-warning" : pending ? "text-muted" : "text-success";
+    const counts = `${modelJobs.length} model${sharedJobs.length ? `, ${sharedJobs.length} shared` : ""}`;
+    parts.push(`<div class="small fw-bold ${cls}">${escapeHtml(String(covered))}/${escapeHtml(String(total))} required cells covered <span class="fw-normal">(${escapeHtml(counts)})</span>${missing ? ` &middot; ${escapeHtml(String(missing))} gap${missing === 1 ? "" : "s"}` : ""}${pending ? ` &middot; ${escapeHtml(String(pending))} pending` : ""}</div>`);
   } else {
-    head = `<span class="fw-bold ${missing ? "text-warning" : "text-success"}">${covered}/${total} required cells covered</span>`;
-    if (missing) detail.push(`${missing} gap${missing === 1 ? "" : "s"}`);
-    if (pending) detail.push(`${pending} pending`);
+    parts.push('<div class="small text-muted">No A3/A5 required cells in the matched recipe</div>');
   }
-  const groups = Array.isArray((m.ci || {}).groups) ? m.ci.groups : [];
-  if (groups.length) detail.push(`CI groups: ${groups.join(", ")}`);
-  const coverageNote = pending && pending !== total ? " Some coverage is pending." : "";
-  return `${head}${detail.length ? `<div class="small text-muted mt-1">${escapeHtml(detail.join(" · "))}${escapeHtml(coverageNote)}</div>` : ""}`;
+  if (modelJobs.length <= JOBS_INLINE) {
+    for (const job of modelJobs) {
+      const meta = JOB_VERDICT[job.verdict] || JOB_VERDICT.no_result;
+      const suite = job.suite || "job";
+      parts.push(`<div class="d-flex justify-content-between gap-2"><span class="text-truncate" title="${escapeHtml(`${suite} (${meta.label})`)}"><span class="${meta.cls}">●</span> <span class="${meta.cls}">${escapeHtml(suite)}</span></span><span class="text-nowrap small text-muted">${escapeHtml(String(job.hardware || "").toUpperCase())}</span></div>`);
+    }
+  } else if (modelJobs.length) {
+    const count = (verdict) => modelJobs.filter((job) => job.verdict === verdict).length;
+    const tally = ["passing", "failing", "no_result", "in_progress"]
+      .filter((verdict) => count(verdict))
+      .map((verdict) => `<span class="${JOB_VERDICT[verdict].cls}">${count(verdict)} ${JOB_VERDICT[verdict].label}</span>`)
+      .join(", ");
+    parts.push(`<div class="small">${escapeHtml(String(modelJobs.length))} model jobs: ${tally}</div>`);
+  }
+  if (sharedJobs.length) {
+    parts.push(`<div class="small text-muted" title="${escapeHtml(sharedJobs.map((job) => job.suite).join(", "))}">${escapeHtml(String(sharedJobs.length))} shared suite job${sharedJobs.length === 1 ? "" : "s"}</div>`);
+  }
+  parts.push('<div class="small text-muted">NPU tests: not collected</div>');
+  return parts.join("");
 }
 
-function recipeImageCell(m) {
+function deployCell(m) {
   const recipe = m.recipe || {};
-  if (recipe.status === "missing") return '<span class="text-muted">—</span>';
+  if (recipe.status === "missing") return '<span class="text-muted small">No recipe</span>';
   if (recipe.status === "pending") return `${statusBadge("pending")}<div class="small text-muted mt-1">Recipe parser unavailable</div>`;
   const images = recipe.image || {};
-  const lines = [];
-  for (const hw of ["a3", "a5"]) {
-    const image = images[hw] || {};
-    const label = hw.toUpperCase();
-    if (typeof image.value === "string" && image.value) {
-      lines.push(`<div class="day0-image-line"><span class="badge bg-light text-dark border fw-normal">${label}</span> <code class="day0-image" title="${escapeHtml(image.value)}">${escapeHtml(image.value)}</code></div>`);
-    } else {
-      lines.push(`<div class="small text-muted"><span class="badge bg-light text-dark border fw-normal">${label}</span> ${escapeHtml(imageNote(image))}</div>`);
-    }
-  }
-  return lines.join("");
+  return ["a3", "a5"]
+    .map((hw) => {
+      const image = images[hw] || {};
+      const label = hw.toUpperCase();
+      if (typeof image.value === "string" && image.value) {
+        return `<div class="mb-1"><span class="badge bg-info text-dark" title="${escapeHtml(image.value)}"><i class="bi bi-box"></i> ${label}</span> <code class="day0-image" title="${escapeHtml(image.value)}">${escapeHtml(image.value)}</code></div>`;
+      }
+      return `<div class="mb-1"><span class="badge bg-light text-dark border" title="Missing recipe image is non-blocking (NQ-07 A)"><i class="bi bi-dash-circle"></i> ${label} ${escapeHtml(imageNote(image))}</span></div>`;
+    })
+    .join("");
 }
 
 function recipeNpuCell(m) {
   const recipe = m.recipe || {};
+  if (recipe.status === "missing") return '<span class="text-muted small">No recipe</span>';
+  if (recipe.status === "pending") return `${statusBadge("pending")}<div class="small text-muted mt-1">Recipe parser unavailable</div>`;
   const hws = new Set();
   for (const cell of recipe.required_cells || []) {
     if (cell && (cell.hw === "a3" || cell.hw === "a5")) hws.add(cell.hw);
@@ -667,55 +838,58 @@ function recipeNpuCell(m) {
     const image = (recipe.image || {})[hw];
     if (image && image.value) hws.add(hw);
   }
-  if (!hws.size) return '<span class="text-muted">—</span>';
-  return ["a3", "a5"]
+  if (!hws.size) return '<span class="text-warning small">No NPU listed</span>';
+  const badges = ["a3", "a5"]
     .filter((hw) => hws.has(hw))
-    .map((hw) => `<span class="badge bg-light text-dark border fw-normal me-1">${hw.toUpperCase()}</span>`)
+    .map((hw) => `<span class="badge bg-danger-subtle text-danger-emphasis border me-1" title="Listed by the recipe; not a CI runner">${hw.toUpperCase()}</span>`)
     .join("");
+  return recipe.cookbook_url ? linkHtml(recipe.cookbook_url, badges, 'title="Open the recipe source"') : badges;
 }
 
-function checkpointsCell(m) {
-  const field = (m.fields_status || {}).checkpoints;
-  if (field === "pending") {
-    return `${statusBadge("pending")}<div class="small text-muted mt-1">Checkpoint list/source pending (P-03)</div>`;
+function prCell(m) {
+  const prs = m.prs || {};
+  const total = intOrNull(prs.total);
+  if (prs.pending !== true && total != null) {
+    const merged = intOrNull(prs.merged) || 0;
+    const items = Array.isArray(prs.items) ? prs.items : [];
+    const open = items.filter((item) => item && item.state === "open").length;
+    return `<div><span class="text-success">${escapeHtml(String(merged))} merged</span> &middot; <span class="text-primary">${escapeHtml(String(open))} open</span></div><div class="small text-muted">${escapeHtml(String(total))} naming it</div>`;
   }
-  const items = Array.isArray(m.checkpoints) ? m.checkpoints : [];
-  if (!items.length) return '<span class="text-muted">—</span>';
-  return items
-    .slice(0, 3)
-    .map((item) => {
-      const label = item.id || item.url || "checkpoint";
-      return `<div class="small">${item.url ? link(item.url, label) : escapeHtml(label)}</div>`;
-    })
-    .join("") + (items.length > 3 ? `<div class="small text-muted">+${items.length - 3} more</div>` : "");
+  return '<span class="badge bg-light text-dark border" title="NPU PR data is pending (repo scope/sections); no counts are inferred"><i class="bi bi-dash-circle"></i> Pending</span><div class="small text-muted mt-1">NPU PRs not connected</div>';
 }
 
-/* --- expanded model detail ------------------------------------------------ */
+/* --- expanded detail (AMD section order) ---------------------------------- */
+
+function coverageBadge(status) {
+  const meta = MATRIX_META[status] || MATRIX_META.unknown;
+  return `<span class="badge ${meta.badge}">${escapeHtml(meta.label)}</span>`;
+}
 
 function coverageMatrixHtml(m) {
   const matrix = (m.ci || {}).coverage_matrix || {};
   const hws = Object.keys(matrix);
-  if (!hws.length) return '<div class="text-muted small">No required recipe cells to map.</div>';
+  if (!hws.length) return '<div class="text-muted small">No A3 / A5 recipe cells in this payload.</div>';
   const quants = Array.from(new Set(hws.flatMap((hw) => Object.keys(matrix[hw] || {}))));
-  const head = quants.map((quant) => `<th class="text-nowrap">${escapeHtml(quant)}</th>`).join("");
+  const head = quants.map((quant) => `<th class="text-nowrap">${escapeHtml(quant.toUpperCase())}</th>`).join("");
   const rows = hws
     .map((hw) => {
       const cells = quants
         .map((quant) => {
           const status = (matrix[hw] || {})[quant];
-          if (!status) return '<td class="text-muted">—</td>';
-          return `<td>${statusBadge(status, `Required cell coverage: ${status}`)}</td>`;
+          if (!status) return '<td class="text-muted">&mdash;</td>';
+          return `<td>${coverageBadge(status)}</td>`;
         })
         .join("");
       return `<tr><th class="text-nowrap">${escapeHtml(hw)}</th>${cells}</tr>`;
     })
     .join("");
-  return `<div class="table-responsive"><table class="table table-sm table-bordered mb-0 day0-matrix"><thead class="table-light"><tr><th>HW</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="table-responsive"><table class="table table-sm table-bordered align-middle mb-1 day0-matrix"><thead class="table-light"><tr><th>Hardware</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="small text-muted">A cell is covered when a mapped CI job on that hardware ran in the window (model or shared); only model CI jobs decide pass rate. Suite mappings that carry cell dimensions narrow coverage.</div>`;
 }
 
 function requiredCellsTable(m) {
   const cells = (m.recipe || {}).required_cells || [];
-  if (!cells.length) return '<div class="text-muted small">No required recipe cells matched.</div>';
+  if (!cells.length) return "";
   const rows = cells
     .map((cell) => {
       const extra = cell.extra && Object.keys(cell.extra).length
@@ -731,12 +905,12 @@ function requiredCellsTable(m) {
         <td>${escapeHtml(cell.nodes || "—")}</td>
         <td class="small">${escapeHtml(extra || "—")}</td>
         <td>${escapeHtml(verified)}</td>
-        <td>${statusBadge(cell.status || "unknown")}</td>
+        <td>${coverageBadge(cell.status || "unknown")}</td>
         <td class="small">${escapeHtml(suites)}</td>
       </tr>`;
     })
     .join("");
-  return `<div class="table-responsive"><table class="table table-sm mb-0 day0-detail-table"><thead class="table-light"><tr><th>HW</th><th>Variant</th><th>Quant</th><th>Strategy</th><th>Nodes</th><th>Extra</th><th>Verified</th><th>CI</th><th>Suites</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<details class="mt-2"><summary class="small text-muted" style="cursor: pointer;">Required recipe cells (${escapeHtml(String(cells.length))})</summary><div class="table-responsive mt-2"><table class="table table-sm mb-0 day0-detail-table"><thead class="table-light"><tr><th>HW</th><th>Variant</th><th>Quant</th><th>Strategy</th><th>Nodes</th><th>Extra</th><th>Verified</th><th>CI</th><th>Suites</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
 }
 
 function ciJobsTable(m) {
@@ -745,205 +919,150 @@ function ciJobsTable(m) {
     if ((m.ci || {}).mapping_status === "pending") return '<div class="text-muted small">CI jobs are not loaded while workflows are pending (P-02).</div>';
     return '<div class="text-muted small">No mapped CI job result in the window.</div>';
   }
+  const failing = jobs.some((job) => job.scope === "model" && job.verdict === "failing");
   const rows = jobs
-    .map(
-      (job) => `<tr>
-        <td>${job.html_url ? link(job.html_url, job.suite || "job") : escapeHtml(job.suite || "job")}<div class="small text-muted">${escapeHtml(job.workflow || "")}${job.scope === "shared" ? " · shared" : ""}</div></td>
+    .map((job) => {
+      const suite = job.suite || "job";
+      const meta = JOB_VERDICT[job.verdict] || JOB_VERDICT.no_result;
+      const jobCell = job.html_url
+        ? linkHtml(job.html_url, escapeHtml(suite))
+        : escapeHtml(suite);
+      const causeCells = failing
+        ? (job.scope === "model" && job.verdict === "failing"
+          ? '<td class="small text-muted" title="CI monitor report not collected for NPU">not collected</td><td class="small text-muted" title="CI monitor report not collected for NPU">not collected</td>'
+          : "<td></td><td></td>")
+        : "";
+      return `<tr>
+        <td>${jobCell}<div class="small text-muted">${escapeHtml(job.workflow || "")}${job.scope === "shared" ? " &middot; shared" : ""}</div></td>
         <td>${escapeHtml(String(job.hardware || "—").toUpperCase())}</td>
-        <td>${statusBadge(job.verdict || job.status || "unknown")}</td>
+        <td>${verdictHtml(job.verdict || job.status || "no_result")}</td>
         <td class="small">${escapeHtml(job.scope === "shared" ? "coverage only" : "model CI")}</td>
         <td class="small text-nowrap">${escapeHtml(job.completed_at || job.created_at || "—")}</td>
-      </tr>`
-    )
-    .join("");
-  return `<div class="table-responsive"><table class="table table-sm mb-0 day0-detail-table"><thead class="table-light"><tr><th>Job / workflow</th><th>HW</th><th>Result</th><th>Scope</th><th>Completed</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-}
-
-function recipeInfoHtml(m) {
-  const recipe = m.recipe || {};
-  const files = Array.isArray(recipe.files) ? recipe.files : [];
-  const fileLinks = files.length
-    ? files.map((file) => link(recipeUrl(file), file)).join("<br>")
-    : '<span class="text-muted">none</span>';
-  const hardware = Array.isArray(recipe.supported_hardware) && recipe.supported_hardware.length
-    ? recipe.supported_hardware.map((hw) => `<span class="badge bg-light text-dark border fw-normal me-1">${escapeHtml(String(hw).toUpperCase())}</span>`).join("")
-    : '<span class="text-muted">—</span>';
-  const images = recipe.image || {};
-  const imageLines = ["a3", "a5"]
-    .map((hw) => {
-      const image = images[hw] || {};
-      if (image.value) {
-        return `<div><span class="badge bg-light text-dark border fw-normal">${hw.toUpperCase()}</span> <code class="day0-image" title="${escapeHtml(image.value)}">${escapeHtml(image.value)}</code> <span class="small text-muted">source: ${escapeHtml(image.source || "recipe")}</span></div>`;
-      }
-      return `<div><span class="badge bg-light text-dark border fw-normal">${hw.toUpperCase()}</span> <span class="small text-muted">${escapeHtml(imageNote(image))} (source: ${escapeHtml(image.source || "unknown")})</span></div>`;
+        ${causeCells}
+      </tr>`;
     })
     .join("");
-  const runMode = recipe.run_mode && recipe.run_mode !== "unknown"
-    ? escapeHtml(recipe.run_mode)
-    : '<span class="text-muted">unknown</span>';
-  const cookbook = recipe.cookbook_url ? link(recipe.cookbook_url, "cookbook recipe source") : '<span class="text-muted">—</span>';
-  return `<div class="small">
-    <div><strong>Recipe files:</strong><br>${fileLinks}</div>
-    <div class="mt-2"><strong>Cookbook:</strong> ${cookbook}</div>
-    <div class="mt-2"><strong>Supported hardware (recipe):</strong> ${hardware}</div>
-    <div class="mt-2"><strong>Run mode (recipe):</strong> ${runMode}</div>
-    <div class="mt-2"><strong>Recipe image:</strong>${imageLines}</div>
-  </div>`;
+  const prHead = failing ? "<th>Cause PR</th><th>In-flight fix</th>" : "";
+  const prNote = failing
+    ? '<div class="small text-muted">Cause/Fix PRs would come from the CI monitor report for the failing run, as on the Nightly CI page; NPU does not collect CI monitor reports yet, so this slot is an empty placeholder.</div>'
+    : "";
+  return `<div class="table-responsive"><table class="table table-sm mb-0 day0-detail-table"><thead class="table-light"><tr><th>Job</th><th>NPU</th><th>Result</th><th>Scope</th><th>Completed</th>${prHead}</tr></thead><tbody>${rows}</tbody></table></div>${prNote}`;
+}
+
+function recipeImageDetailHtml(m) {
+  const recipe = m.recipe || {};
+  if (recipe.status === "missing") return '<span class="text-muted">No recipe matched</span>';
+  if (recipe.status === "pending") return '<span class="text-muted">Recipe parser unavailable</span>';
+  const images = recipe.image || {};
+  const rows = ["a3", "a5"]
+    .map((hw) => {
+      const image = images[hw] || {};
+      const label = hw.toUpperCase();
+      if (image.value) {
+        return `<div class="mb-1"><span class="badge bg-info text-dark"><i class="bi bi-box"></i> ${label}</span> <code class="day0-image d-inline-block" title="${escapeHtml(image.value)}">${escapeHtml(image.value)}</code> <span class="small text-muted">source: ${escapeHtml(image.source || "recipe")}</span></div>`;
+      }
+      return `<div class="mb-1"><span class="badge bg-light text-dark border"><i class="bi bi-dash-circle"></i> ${label} ${escapeHtml(imageNote(image))}</span> <span class="small text-muted">source: ${escapeHtml(image.source || "unknown")} &middot; non-blocking (NQ-07 A)</span></div>`;
+    })
+    .join("");
+  return `${rows}<div class="small text-muted mt-1">Deployment image / Docker Hub tag check: not collected; this AMD slot stays empty and deployable on NPU stays pending.</div>`;
 }
 
 function checkpointsDetailHtml(m) {
   const field = (m.fields_status || {}).checkpoints;
-  if (field === "pending") return '<div class="text-muted small">Checkpoint list/source is pending business confirmation (P-03). Recipe <code>modelNames</code> candidates are parser readiness info only and are not used here.</div>';
+  if (field === "pending") {
+    return '<div class="text-muted small">Checkpoint list/source is pending business confirmation (P-03). Recipe <code>modelNames</code> candidates are parser readiness info only and are not used here.</div>';
+  }
   const items = Array.isArray(m.checkpoints) ? m.checkpoints : [];
   if (!items.length) return '<div class="text-muted small">No checkpoint links configured for this model.</div>';
   return `<ul class="list-unstyled mb-0 small">${items
     .map((item) => {
       const label = item.id || item.url || "checkpoint";
-      return `<li>${item.url ? link(item.url, label) : escapeHtml(label)} <span class="small text-muted">${escapeHtml(item.source || "unknown")} · ${escapeHtml(item.status || "pending")}</span></li>`;
+      return `<li>${item.url ? link(item.url, label) : escapeHtml(label)} <span class="small text-muted">${escapeHtml(item.source || "unknown")} &middot; ${escapeHtml(item.status || "pending")}</span></li>`;
     })
     .join("")}</ul>`;
 }
 
-function modelSignalsHtml(m) {
-  const signals = Array.isArray(m.signals) ? m.signals : [];
-  if (!signals.length) return '<span class="text-muted">none</span>';
-  return signals
-    .map((signal) => {
-      const meta = SIGNAL_META[signal.type] || SIGNAL_META.other;
-      return `<div class="small"><i class="bi ${meta.icon}"></i> ${escapeHtml(signal.message || meta.label)}</div>`;
-    })
-    .join("");
+function recipeDetailHtml(m) {
+  const recipe = m.recipe || {};
+  if (recipe.status === "missing") return '<span class="text-muted">No recipe matched</span>';
+  if (recipe.status === "pending") return '<span class="text-muted">Recipe parser unavailable</span>';
+  const files = Array.isArray(recipe.files) ? recipe.files : [];
+  const fileLinks = files.length
+    ? files.map((file) => {
+        const url = recipeUrl(file);
+        return url ? link(url, file) : escapeHtml(file);
+      }).join("<br>")
+    : '<span class="text-muted">none</span>';
+  const hardware = Array.isArray(recipe.supported_hardware) && recipe.supported_hardware.length
+    ? recipe.supported_hardware.map((hw) => `<span class="badge bg-light text-dark border fw-normal me-1">${escapeHtml(String(hw).toUpperCase())}</span>`).join("")
+    : '<span class="text-muted">—</span>';
+  const cookbook = recipe.cookbook_url ? link(recipe.cookbook_url, "cookbook recipe source") : '<span class="text-muted">—</span>';
+  const runMode = recipe.run_mode && recipe.run_mode !== "unknown" ? escapeHtml(recipe.run_mode) : '<span class="text-muted">unknown</span>';
+  const npuList = Array.from(new Set([
+    ...((recipe.required_cells || []).map((cell) => cell.hw).filter((hw) => hw === "a3" || hw === "a5")),
+    ...(["a3", "a5"].filter((hw) => (recipe.image || {})[hw] && (recipe.image || {})[hw].value)),
+  ])).map((hw) => hw.toUpperCase());
+  return `<div class="small">
+    <div><strong>Recipe source:</strong> ${fileLinks}</div>
+    <div class="mt-1"><strong>Cookbook:</strong> ${cookbook}</div>
+    <div class="mt-1"><strong>Recipe lists:</strong> ${npuList.length ? escapeHtml(npuList.join(", ")) : "no NPU listed"} <span class="text-muted">&middot; supported hardware:</span> ${hardware}</div>
+    <div class="mt-1"><strong>Run mode:</strong> ${runMode}</div>
+  </div>`;
 }
 
 function detailHtml(m) {
   return `<div class="row g-3 py-2" style="font-size: 0.83rem;">
     <div class="col-12">
-      <div class="fw-bold mb-1">Status detail</div>
-      <div class="small">${statusBadge(m.status, m.status_detail)} ${escapeHtml(m.status_detail || "")}</div>
-      ${Array.isArray(m.aliases) && m.aliases.length ? `<div class="small text-muted mt-1">Aliases: ${escapeHtml(m.aliases.join(", "))}</div>` : ""}
-    </div>
-    <div class="col-12">
-      <div class="fw-bold mb-1">Required-cell CI coverage</div>
+      <div class="fw-bold mb-1">A3 / A5 quantization coverage</div>
       ${coverageMatrixHtml(m)}
-      <div class="mt-2">${requiredCellsTable(m)}</div>
+      ${requiredCellsTable(m)}
     </div>
     <div class="col-xl-4">
-      <div class="fw-bold mb-1">Recipe</div>${recipeInfoHtml(m)}
-      <div class="fw-bold mt-3 mb-1">Checkpoints</div>${checkpointsDetailHtml(m)}
-      <div class="fw-bold mt-3 mb-1">Model signals</div>${modelSignalsHtml(m)}
+      <div class="fw-bold mb-1">Recipe image</div>${recipeImageDetailHtml(m)}
+      <div class="fw-bold mt-3 mb-1">NPU checkpoints</div>${checkpointsDetailHtml(m)}
+      <div class="fw-bold mt-3 mb-1">Recipe NPUs <span class="text-muted fw-normal">(not CI runners)</span></div>${recipeDetailHtml(m)}
     </div>
     <div class="col-xl-8">
-      <div class="fw-bold mb-1">CI jobs <span class="text-muted fw-normal">(newest mapped suite result in the window)</span></div>
+      <div class="fw-bold mb-1">NPU CI jobs</div>
       ${ciJobsTable(m)}
       <div class="small text-muted mt-1">Pass rate counts model-dedicated jobs only; shared/generic jobs count as coverage only. Manual full-test runs are kept separate (not counted).</div>
+    </div>
+    <div class="col-xl-6">
+      <div class="fw-bold mb-1">NPU tests <span class="text-muted fw-normal">not collected</span></div>
+      <div class="text-muted small">Registered NPU tests are not part of Day-0 v1; this slot is kept as an AMD-style empty placeholder.</div>
+    </div>
+    <div class="col-xl-6">
+      <div class="fw-bold mb-1">NPU PRs <span class="text-muted fw-normal">pending</span></div>
+      <div class="text-muted small">NPU PR data is pending connection (repo scope and sections); no PR counts are inferred.</div>
     </div>
   </div>`;
 }
 
-/* --- recipe parser readiness card ---------------------------------------- */
-
-function parserStat(value, label, detail) {
-  return `<div class="col-6 col-md-4 col-xl"><div class="border rounded p-2 h-100 day0-parser-stat">
-    <div class="fs-5 fw-bold">${value}</div>
-    <div class="small fw-bold">${escapeHtml(label)}</div>
-    <div class="small text-muted">${detail}</div>
-  </div></div>`;
+function recipeUrl(file) {
+  if (typeof file !== "string" || !file) return null;
+  const sources = (state.data && state.data.sources) || {};
+  const repo = sources.recipe_repo || "sgl-project/sglang";
+  const commit = (state.data && state.data.source && state.data.source.commit) || "main";
+  return `https://github.com/${repo}/blob/${commit}/${file}`;
 }
 
-function renderRecipeParser(doc) {
-  const parser = doc.recipe_parser || {};
-  const status = parser.status || "unavailable";
-  const metrics = (doc.modules && doc.modules.recipes) || {};
-  const statusEl = el("day0-recipe-status");
-  if (statusEl) {
-    if (status === "ready") statusEl.innerHTML = '<span class="badge bg-success">ready</span>';
-    else if (status === "partial") statusEl.innerHTML = '<span class="badge bg-warning text-dark">partial</span>';
-    else statusEl.innerHTML = '<span class="badge bg-danger">unavailable</span>';
-  }
-  const box = el("day0-recipe-stats");
-  if (box) {
-    const n = (value) => (intOrNull(value) != null ? escapeHtml(String(value)) : "&mdash;");
-    const hasCounts = intOrNull(parser.files_scanned) != null;
-    const stats = [];
-    stats.push(
-      parserStat(
-        n(parser.files_scanned),
-        "cookbook files scanned",
-        hasCounts
-          ? `${n(parser.recipe_configs)} recipe configs &middot; ${n(parser.benchmark_files)} benchmark tables &middot; ${n(parser.index_files)} index`
-          : "parser unavailable"
-      )
-    );
-    stats.push(
-      parserStat(
-        n(parser.recipes_with_npu_cells),
-        "recipes with NPU cells",
-        "A3/A5 cells found in static <code>cells</code>"
-      )
-    );
-    stats.push(
-      parserStat(
-        n(parser.npu_cells),
-        "NPU cells (A3/A5)",
-        hasCounts
-          ? `${n(parser.npu_cells_verified)} verified &middot; ${n(parser.npu_cells_unverified)} unverified${intOrNull(parser.npu_cells_verification_unknown) ? ` &middot; ${n(parser.npu_cells_verification_unknown)} unknown` : ""}`
-          : "parser unavailable"
-      )
-    );
-    stats.push(
-      parserStat(
-        hasCounts
-          ? `A3 ${n(parser.npu_recipes_with_a3_image)}/${n(parser.recipes_with_a3_cells)} &middot; A5 ${n(parser.npu_recipes_with_a5_image)}/${n(parser.recipes_with_a5_cells)}`
-          : "&mdash;",
-        "NPU-cell recipes with an image",
-        hasCounts
-          ? `${n(parser.npu_recipes_missing_a3_image)} A3 / ${n(parser.npu_recipes_missing_a5_image)} A5 missing (non-blocking, NQ-07 A) &middot; ${n(parser.npu_hardware_without_static_cells)} dynamic-cell recipe(s)`
-          : "parser unavailable"
-      )
-    );
-    stats.push(
-      parserStat(
-        n(parser.checkpoint_candidates),
-        "checkpoint candidates (unverified)",
-        hasCounts
-          ? `${n(parser.recipes_with_checkpoint_candidates)} recipes &middot; modelNames ids, platform unknown &middot; ${n(parser.recipes_with_explicit_checkpoints)} explicit checkpoints, ${n(parser.recipes_with_hf_links)} HF links`
-          : "parser unavailable"
-      )
-    );
-    stats.push(
-      parserStat(
-        n(parser.parse_failures),
-        "parse failures",
-        hasCounts
-          ? `${n(parser.parse_ok)} ok &middot; ${n(parser.parse_partial)} partial`
-          : "parser unavailable"
-      )
-    );
-    box.innerHTML = stats.join("");
-  }
-  const note = el("day0-recipe-note");
-  if (note) note.textContent = parser.note || "Recipe parser readiness only; recipe candidates are never added to the model list.";
-  const list = el("day0-recipe-limitations");
-  if (list) {
-    const limitations = Array.isArray(parser.limitations) ? parser.limitations : [];
-    const items = limitations.length
-      ? limitations.map((item) => `<li>${escapeHtml(item)}</li>`).join("")
-      : "<li>No parser limitations recorded.</li>";
-    list.innerHTML = items;
-  }
-  if (status === "unavailable") {
-    const details = el("day0-recipe-details");
-    if (details) details.open = true;
-  }
-}
+/* --- footnote / legend ---------------------------------------------------- */
 
-function renderLegend(doc) {
-  const box = el("day0-legend");
-  if (!box) return;
-  const statuses = Array.isArray(doc.statuses) ? doc.statuses : Object.keys(STATUS_META);
-  box.innerHTML = `<span class="text-muted">Status legend:</span> ${statuses
-    .map((status) => statusBadge(status))
-    .join(" ")}`;
+function renderFootnote(doc) {
+  const note = el("day0-parser-note");
+  if (note) note.textContent = parserFootnoteText(doc);
+  const legend = el("day0-legend");
+  if (!legend) return;
+  const sources = doc.sources || {};
+  const modules = doc.modules || {};
+  const pending = pendingItems(doc);
+  let sourceText;
+  if (sources.ci_data_loaded) sourceText = "Job results are from the published Nightly CI run details.";
+  else if (modules.ci && modules.ci.status === "pending") sourceText = "Job results are pending CI workflow mapping (P-02).";
+  else if (modules.ci && modules.ci.status === "unavailable") sourceText = "Job results are unavailable (CI data source not loaded).";
+  else sourceText = "No job results in the current snapshot.";
+  const pendingText = pending.length ? ` ${pending.length} pending business input${pending.length === 1 ? "" : "s"}.` : "";
+  legend.innerHTML = `<span class="text-success">&#9679;</span> passed <span class="text-danger">&#9679;</span> failed <span class="text-muted">&#9679;</span> no result <span class="text-primary">&#9679;</span> in progress. ${escapeHtml(sourceText)}${escapeHtml(pendingText)}`;
 }
 
 /* --- top-level render / init --------------------------------------------- */
@@ -955,13 +1074,11 @@ function render(data) {
   state.status = "";
   state.opened.clear();
   renderHeader(doc);
-  renderPending(doc);
   renderSignals(doc);
   renderSummary(doc);
   renderFilters(doc);
   renderTable();
-  renderRecipeParser(doc);
-  renderLegend(doc);
+  renderFootnote(doc);
   const loading = el("day0-loading");
   const errorBox = el("day0-error");
   const content = el("day0-content");
@@ -978,7 +1095,7 @@ function bindEvents() {
   if (families) {
     families.addEventListener("click", (event) => {
       const button = event.target && event.target.closest ? event.target.closest("button[data-family]") : null;
-      if (!button || button.disabled || !state.data) return;
+      if (!button || !state.data) return;
       state.family = button.getAttribute("data-family") || "";
       renderFamilyButtons(state.data);
       renderTable();
@@ -1016,6 +1133,10 @@ function bindEvents() {
       event.preventDefault();
       focusModel(chip.getAttribute("data-focus-model"));
     });
+  }
+  const shot = el("day0-shot");
+  if (shot) {
+    shot.addEventListener("click", copyDay0Image);
   }
 }
 
