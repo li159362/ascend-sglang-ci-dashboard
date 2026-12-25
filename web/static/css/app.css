@@ -1,10 +1,10 @@
 /* Shell styles for the NPU dashboard.
  *
- * AMD's global stylesheet is vendored as amd-style.css; this file only adds
- * what the NPU shell needs on top of Bootstrap 5.3.0: the NPU brand tag,
- * disabled future tabs, the static-snapshot banner, the Last Updated bar and
- * the 404 card. Component styles for the Nightly CI page live in
- * nightly-ci.css.
+ * AMD's global stylesheet is vendored as amd-style.css (body background,
+ * typography, cards, footer border). This file only adds what the NPU shell
+ * needs on top of Bootstrap 5.3.0: the NPU brand tag, disabled future tabs,
+ * the static-snapshot banner, the Last Updated / time-zone bar and the 404
+ * card. Component styles for the pages live in their own stylesheets.
  */
 
 html {
@@ -65,7 +65,7 @@ main {
   }
 }
 
-/* --- Last Updated / timezone bar ---------------------------------------- */
+/* --- Last Updated / time-zone bar (mirrors AMD's #page-updated-bar) ------ */
 
 #page-updated-bar {
   min-height: 1.6rem;
@@ -75,8 +75,8 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
-#timezone-label {
-  font-size: 0.75rem;
+#timeZoneSelect {
+  width: auto;
 }
 
 /* --- Footer / 404 -------------------------------------------------------- */

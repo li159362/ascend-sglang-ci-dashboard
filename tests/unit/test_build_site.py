@@ -431,7 +431,17 @@ def test_shell_mirrors_amd_navbar_banner_and_updated_bar(nightly_html: str) -> N
         '<i class="bi bi-moon-stars"></i> Nightly CI</a>'
     ) in html
     assert html.count('aria-current="page"') == 1
-    assert html.count('aria-disabled="true"') == 4
+    # Page templates may add their own aria-disabled placeholders (e.g. pending
+    # report buttons); the shell's four disabled future tabs are nav spans.
+    assert (
+        len(
+            re.findall(
+                r'<span class="nav-link disabled" aria-disabled="true" title="Coming soon">',
+                html,
+            )
+        )
+        == 4
+    )
     assert "Coming soon" in html
 
     # The navbar is rendered from config/app.yml: every page carries its icon,
@@ -447,22 +457,61 @@ def test_shell_mirrors_amd_navbar_banner_and_updated_bar(nightly_html: str) -> N
                 f'{icon} {item["label"]}'
             ) in html, f"disabled nav span missing for {item['id']}"
 
-    # AMD-style static banner and the right-aligned Last Updated / timezone bar.
+    # AMD-style static banner: same copy shape/cadence as AMD (auto-updates
+    # every 20 minutes), with the NPU dashboard owner wording kept generic.
     banner = re.search(r'<div class="static-banner"[^>]*>([\s\S]*?)</div>', html)
     assert banner is not None
-    assert "static snapshot" in banner.group(1).lower()
+    banner_text = " ".join(re.sub(r"<[^>]+>", " ", banner.group(1)).split())
+    assert banner_text == (
+        "This is a static snapshot. Data auto-updates every 20 minutes. "
+        "Please reach out to the CI dashboard owner for any question."
+    )
     assert "bi-clock-history" in banner.group(1)
+
+    # Last Updated + AMD's timezone selector (Local / Beijing / Pacific / UTC)
+    # in the right-aligned bar. The legacy #updated-at / #timezone-label hooks
+    # stay for the shared tests and page controllers.
     assert 'id="page-updated-bar"' in html
     assert "Last Updated:" in html
-    assert 'id="updated-at" data-updated-at' in html
-    assert "Asia/Shanghai" in html
-    assert 'id="timezone-label"' in html
+    assert 'id="page-updated-stamp"' in html
+    assert 'id="page-last-updated"' in html
+    assert '<time id="updated-at" data-updated-at>' in html
+    assert 'id="timeZoneSelect"' in html
+    assert 'onchange="setDisplayTimeZone(this.value)"' in html
+    assert 'data-no-capture' in html
+    assert 'aria-label="Time zone"' in html
+    assert (
+        'title="Time zone for every time on the site. '
+        'Remembered for your next visit."'
+    ) in html
+    for value, label in (
+        ("local", "Local time"),
+        ("beijing", "Beijing time"),
+        ("pt", "Pacific time"),
+        ("utc", "UTC"),
+    ):
+        assert f'<option value="{value}">{label}</option>' in html
+    assert (
+        '<label class="visually-hidden" id="timezone-label" for="timeZoneSelect">'
+        "Time zone</label>"
+    ) in html
 
-    # GitHub dropdown and footer links are placeholders filled from the snapshot
-    # (no external URLs in the static HTML).
+    # GitHub dropdown: NPU workflow links, repo, live status text + status dot.
     assert 'id="githubDropdown"' in html
+    assert 'id="github-status-dot"' in html
+    assert 'id="github-status-link"' in html
+    assert 'id="github-status-text">checking...</span>' in html
     for key in ("nightly", "pr_test", "image", "repo", "status"):
         assert f'data-github-key="{key}"' in html
+
+    # Footer mirrors AMD: GitHub Status + visitors slot. The NPU site has no
+    # visitor counter API yet, so the slot shows an empty placeholder (—).
+    footer = re.search(r'<footer\b[\s\S]*?</footer>', html)
+    assert footer is not None
+    footer_html = footer.group(0)
+    assert 'data-github-key="status"' in footer_html
+    assert 'id="visitor-count">—</span> visitors' in footer_html
+    assert 'data-github-key="repo"' not in footer_html
     assert "http://" not in html
     assert "https://" not in html
 
@@ -772,7 +821,7 @@ def test_shell_stylesheet_covers_navbar_banner_and_404() -> None:
         ".navbar-dark .navbar-nav .nav-link.disabled",
         ".static-banner",
         "#page-updated-bar",
-        "#timezone-label",
+        "#timeZoneSelect",
         "#not-found",
     ):
         assert selector in css, f"shell stylesheet missing {selector}"

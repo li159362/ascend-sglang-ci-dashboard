@@ -1038,7 +1038,17 @@ def test_served_multipage_shell_routes_and_placeholders(
         assert html.count('aria-current="page"') == 1
         for href in ENABLED_HREFS:
             assert f'href="{href}"' in html, f"missing enabled nav link {href}"
-        assert html.count('aria-disabled="true"') == len(DISABLED_NAV_LABELS)
+        # Count the disabled nav spans only: page templates may carry their own
+        # aria-disabled placeholders (e.g. pending report/copy buttons).
+        assert (
+            len(
+                re.findall(
+                    r'<span class="nav-link disabled" aria-disabled="true" title="Coming soon">',
+                    html,
+                )
+            )
+            == len(DISABLED_NAV_LABELS)
+        )
         for label in DISABLED_NAV_LABELS:
             assert f'title="Coming soon"' in html
             assert f"</i> {label}<span" in html, f"missing disabled nav span {label}"

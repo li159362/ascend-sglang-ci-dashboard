@@ -361,7 +361,15 @@ def test_nav_has_all_enabled_links_disabled_spans_and_icons(full_site: Path) -> 
             not entry["aria_current"] for entry in entries if not entry["active"]
         )
         assert html.count('aria-current="page"') == 1
-        assert html.count('aria-disabled="true"') == len(DISABLED_PAGE_IDS)
+        assert (
+            len(
+                re.findall(
+                    r'<span class="nav-link disabled" aria-disabled="true" title="Coming soon">',
+                    html,
+                )
+            )
+            == len(DISABLED_PAGE_IDS)
+        )
         for entry in entries:
             if entry["enabled"]:
                 assert f'href="{entry["href"]}"' in html
@@ -433,7 +441,7 @@ def test_nav_is_config_driven_not_hardcoded(tmp_path: Path) -> None:
             "aria_current": True,
         }
     ]
-    assert 'aria-disabled="true"' not in html
+    assert "nav-link disabled" not in html
     # Page-specific nav links are gone; only the GitHub dropdown keeps its own
     # "Release Docker Images (NPU)" item, so that label is not checked here.
     for hardcoded in (
@@ -461,7 +469,10 @@ def test_disabled_page_does_not_require_a_template(tmp_path: Path) -> None:
     assert not (site_dir / "summary").exists()
     html = read_page(site_dir, "nightly-ci")
     assert "Summary" in html
-    assert 'aria-disabled="true"' in html
+    assert (
+        '<span class="nav-link disabled" aria-disabled="true" title="Coming soon">'
+        in html
+    )
 
 
 def test_enabled_page_requires_a_template(tmp_path: Path) -> None:
@@ -605,13 +616,109 @@ def test_shared_shell_provides_banner_updated_bar_github_dropdown_and_footer(
         assert '<nav class="navbar navbar-expand-lg navbar-dark bg-primary" aria-label="Primary">' in html
         assert '<i class="bi bi-graph-up"></i> SGLang Dashboard' in html
         assert '<span class="navbar-brand__tag">NPU</span>' in html
-        assert "static-banner" in html and "static snapshot" in html.lower()
+        assert "static-banner" in html
+        assert "Data auto-updates every 20 minutes." in html
+        assert "static snapshot" in html.lower()
         assert 'id="page-updated-bar"' in html
         assert "Last Updated:" in html
-        assert 'id="updated-at" data-updated-at' in html
-        assert "Asia/Shanghai" in html
+        assert 'id="page-updated-stamp"' in html
+        assert 'id="page-last-updated"' in html
+        assert '<time id="updated-at" data-updated-at>' in html
+        assert 'id="timeZoneSelect"' in html
+        assert 'onchange="setDisplayTimeZone(this.value)"' in html
+        for value, label in (
+            ("local", "Local time"),
+            ("beijing", "Beijing time"),
+            ("pt", "Pacific time"),
+            ("utc", "UTC"),
+        ):
+            assert f'<option value="{value}">{label}</option>' in html
+        assert (
+            '<label class="visually-hidden" id="timezone-label" for="timeZoneSelect">'
+            "Time zone</label>"
+        ) in html
         assert 'id="githubDropdown"' in html
+        assert 'id="github-status-dot"' in html
+        assert 'id="github-status-link"' in html
+        assert 'id="github-status-text">checking...</span>' in html
         for key in ("nightly", "pr_test", "image", "repo", "status"):
             assert f'data-github-key="{key}"' in html
         assert '<footer class="bg-light text-center text-muted py-3 mt-5">' in html
+        assert 'id="visitor-count">—</span> visitors' in html
         assert 'href="/"' in html  # brand links to the site root
+
+
+# --- AMD shell parity: timezone helpers, GitHub status, footer ---------------
+
+
+def test_app_js_exposes_amd_timezone_and_github_status_shell_helpers() -> None:
+    js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
+    for marker in (
+        'TIME_ZONE_KEY = "display_time_zone"',
+        "timeZoneSelect",
+        "getDisplayTimeZone",
+        "displayTimeZoneId",
+        "onTimeZoneChange",
+        "setDisplayTimeZone",
+        "zoneOptions",
+        "formatTimestamp",
+        "formatShortTime",
+        "formatDate",
+        "formatIsoDate",
+        "zonedClock",
+        "localizeSchedule",
+        "localizeClocks",
+        "setPageLastUpdated",
+        "setUpdatedAt",
+        "setGithubLinks",
+        "github-status-dot",
+        "github-status-text",
+        "https://www.githubstatus.com/api/v2/status.json",
+        "Local time (",
+        "window.AppShell",
+    ):
+        assert marker in js, f"app.js shell helper missing {marker!r}"
+
+    # AMD-compatible globals must be defined for page controllers.
+    for global_name in (
+        "getDisplayTimeZone",
+        "displayTimeZoneId",
+        "onTimeZoneChange",
+        "setDisplayTimeZone",
+        "zoneOptions",
+        "formatTimestamp",
+        "formatShortTime",
+        "formatDate",
+        "formatIsoDate",
+        "setPageLastUpdated",
+    ):
+        assert f"window.{global_name} = " in js, f"missing window.{global_name}"
+
+    # Local-only assets: the shell must not pull in a CDN script/stylesheet.
+    lowered = js.lower()
+    for remote in ("cdn.jsdelivr", "unpkg", "cdnjs", "googleapis"):
+        assert remote not in lowered, f"unexpected CDN reference in app.js: {remote}"
+
+
+def test_app_js_prefills_npu_workflow_github_links_and_never_nvidia() -> None:
+    js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
+    for url in (
+        "https://github.com/sgl-project/sglang/actions/workflows/nightly-test-npu.yml",
+        "https://github.com/sgl-project/sglang/actions/workflows/nightly-pr-test-npu.yml",
+        "https://github.com/sgl-project/sglang/actions/workflows/release-docker-npu-nightly.yml",
+        "https://github.com/sgl-project/sglang",
+        "https://www.githubstatus.com/",
+    ):
+        assert url in js, f"app.js default GitHub link missing: {url}"
+    # The dropdown is complete on every page; only NPU workflows are linked.
+    assert "nightly-test-nvidia" not in js.lower()
+    assert "nvidia" not in js.lower()
+
+
+def test_footer_visitor_slot_is_an_empty_placeholder_without_api_calls() -> None:
+    js = (STATIC_DIR / "js" / "app.js").read_text(encoding="utf-8")
+    # AMD fills the footer visitor count from /api/visitor-count; the NPU site
+    # has no such endpoint, so the slot stays an em-dash placeholder and the
+    # shell does not issue a request that would 404.
+    assert "visitor-count" not in js
+    assert "/api/visitor" not in js

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <meta name="description" content="Static snapshot dashboard for SGLang CI on Ascend NPU.">
-  <title>{{ site_title }}</title>
+  <title>{% block title %}{{ site_title }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ base_path }}/static/vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="{{ base_path }}/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
   <link rel="stylesheet" href="{{ base_path }}/static/css/amd-style.css">
@@ -37,14 +37,15 @@
         </ul>
         <ul class="navbar-nav">
           <li class="nav-item dropdown">
-            <a class="nav-link dropdown-toggle" href="#" id="githubDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-github"></i> GitHub</a>
+            <a class="nav-link dropdown-toggle" href="#" id="githubDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-github"></i> GitHub <i class="bi bi-circle-fill d-none" id="github-status-dot" style="font-size:0.5rem;vertical-align:middle"></i></a>
             <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="githubDropdown">
               <li><a class="dropdown-item" href="#" data-github-key="nightly" target="_blank" rel="noopener" hidden><i class="bi bi-moon-stars"></i> Nightly Test (NPU)</a></li>
               <li><a class="dropdown-item" href="#" data-github-key="pr_test" target="_blank" rel="noopener" hidden><i class="bi bi-moon-stars"></i> Nightly PR Test (NPU)</a></li>
               <li><a class="dropdown-item" href="#" data-github-key="image" target="_blank" rel="noopener" hidden><i class="bi bi-box-seam"></i> Release Docker Images (NPU)</a></li>
               <li><hr class="dropdown-divider"></li>
               <li><a class="dropdown-item" href="#" data-github-key="repo" target="_blank" rel="noopener"><i class="bi bi-git"></i> SGLang Repo</a></li>
-              <li><a class="dropdown-item" href="#" data-github-key="status" target="_blank" rel="noopener"><i class="bi bi-broadcast-pin"></i> GitHub Status</a></li>
+              <li><hr class="dropdown-divider"></li>
+              <li><a class="dropdown-item" href="#" data-github-key="status" id="github-status-link" target="_blank" rel="noopener"><i class="bi bi-broadcast-pin"></i> GitHub Status<span class="d-block small text-muted" id="github-status-text">checking...</span></a></li>
             </ul>
           </li>
         </ul>
@@ -52,12 +53,18 @@
     </div>
   </nav>
 
-  <div class="static-banner" role="note"><i class="bi bi-clock-history"></i> This is a static snapshot. Data comes from the latest published NPU snapshot collection; refresh reloads it. Please reach out to the CI dashboard owner for any question.</div>
+  <div class="static-banner" role="note"><i class="bi bi-clock-history"></i> This is a static snapshot. Data auto-updates every 20 minutes. Please reach out to the CI dashboard owner for any question.</div>
 
   <main id="main" class="container-fluid py-4">
     <div class="d-flex justify-content-end align-items-center gap-2 flex-wrap mb-2" id="page-updated-bar">
-      <small class="text-muted" id="page-updated-stamp"><i class="bi bi-clock-history"></i> Last Updated: <time id="updated-at" data-updated-at>—</time> <span class="text-muted">(Asia/Shanghai)</span></small>
-      <span class="badge bg-light text-dark border fw-normal" id="timezone-label" title="All dates and times on this page are shown in Asia/Shanghai (UTC+8)."><i class="bi bi-globe2"></i> Asia/Shanghai (UTC+8)</span>
+      <small class="text-muted" id="page-updated-stamp"><i class="bi bi-clock-history"></i> Last Updated: <span id="page-last-updated"><time id="updated-at" data-updated-at>—</time></span></small>
+      <label class="visually-hidden" id="timezone-label" for="timeZoneSelect">Time zone</label>
+      <select class="form-select form-select-sm py-0" id="timeZoneSelect" style="width: auto;" onchange="setDisplayTimeZone(this.value)" data-no-capture aria-label="Time zone" title="Time zone for every time on the site. Remembered for your next visit.">
+        <option value="local">Local time</option>
+        <option value="beijing">Beijing time</option>
+        <option value="pt">Pacific time</option>
+        <option value="utc">UTC</option>
+      </select>
     </div>
     {% block content %}{% endblock %}
   </main>
@@ -67,7 +74,7 @@
       <p class="mb-0">
         SGLang Dashboard <span class="mx-2">·</span> Ascend NPU
         <span class="ms-3"><a href="#" data-github-key="status" target="_blank" rel="noopener" class="text-decoration-none"><i class="bi bi-broadcast-pin"></i> GitHub Status</a></span>
-        <span class="ms-3"><a href="#" data-github-key="repo" target="_blank" rel="noopener" class="text-decoration-none"><i class="bi bi-git"></i> sgl-project/sglang</a></span>
+        <span class="ms-3" title="Visitor count is not configured yet."><i class="bi bi-people-fill"></i> <span id="visitor-count">—</span> visitors</span>
       </p>
     </div>
   </footer>
