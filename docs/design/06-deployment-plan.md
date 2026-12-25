@@ -3,7 +3,7 @@
 > 状态：**部分执行（2026-12-25）**。用户已确认：仓库可以公开；希望数据每 20 分钟更新；方案按本文执行。
 >
 > 已执行：公开仓 `li159362/ascend-sglang-ci-dashboard` 已创建并推送 `main`；Pages 已启用（workflow build type，`https://li159362.github.io/ascend-sglang-ci-dashboard/`）；`.github/workflows/collect-deploy.yml` 和 `deploy/cloudflare-worker/` 已提交；`scripts/build_site.py --base-path` 已加并通过测试。
-> 未执行：`SGLANG_READ_TOKEN` secret 未设置（首次全量预热未跑）；Cloudflare Worker 未部署；workflow 目前 `disabled_manually`，等 secret 设置后启用。
+> 已执行完成（2026-12-25）：`SGLANG_READ_TOKEN` 已设置；首次 seed `51720110450` 成功（约 28 分钟）；Cloudflare Worker `ascend-dashboard-cron` 已部署，Cron `*/20 * * * *`；warm runs 06:40/07:00/07:20 UTC 连续成功，运行约 **3m11s–3m13s**；Pages 每 20 分钟自动更新。Worker health: `https://ascend-dashboard-cron.bo1823696.workers.dev/`。
 
 ## 1. 结论：单公开仓 + GitHub Actions + GitHub Pages + 外部 20 分钟触发器
 

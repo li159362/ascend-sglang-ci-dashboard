@@ -105,3 +105,11 @@
 5. **PR sections 分类规则**（NQ-13；先未分类/pending）。
 6. **NPU-Excluded 清单**（NQ-18；先 pending）。
 7. **NPU tier 映射表**（NQ-19；先 pending）。
+
+## 8. 2026-12-25 前端完全对齐 AMD（Option A）
+
+- 用户要求前端页面完全参照 AMD，并选择 **A**：结构/布局/模块/控件/交互/视觉风格 1:1 对齐 AMD 对应页面；只使用 NPU 真实数据；NPU 没数据的位置保留 AMD 槽位并显示空态/pending，不伪造 0。
+- 业务待确认（P-01~P-08）继续 pending；等答案后填数据。
+- 对“AMD 有、NPU 不采集的模块”（含 Nightly AI 报告区、其他 repo/section 占位等）：用户只回复 A；按 lead 建议默认保留 AMD 样式空位/空态，不造数；若用户后续要求省略，再移除。NQ-01 的“不造数据”不变，展示形态从“不展示页签”调整为“保留 AMD 空位”。
+- 仍不加入 NVIDIA 流水线；Coverage 的 NVIDIA 对比数据、真实 PR/commit 文本保留。
+- 方案与验收：docs/plans/2026-12-25-amd-full-parity.md。

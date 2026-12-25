@@ -19,6 +19,37 @@ this release (their navbar tabs are disabled "Coming soon"). The upstream `Ascen
 scope. The 8 remaining business questions are tracked in the `待业务确认` sheet of
 `昇腾SGLang-CI看板-需业务确认事项.xlsx`.
 
+### 2026-12-25 AMD full parity (Option A)
+
+All four pages + the shared shell now mirror their AMD counterparts 1:1 under **Option A**: AMD's structure,
+modules, controls, interactions and visual style; NPU data only; AMD slots with no NPU data show honest
+empty/pending states (never fake 0); AMD-only modules (Nightly AI reports, extra repos/sections, Day-0
+models/CI/checkpoints) remain as AMD-style pending placeholders. No NVIDIA pipelines were added; Coverage's
+NVIDIA test comparison and real PR/commit text remain.
+
+- **Shared shell**: AMD static-snapshot banner, Last Updated in AMD locale, Local/UTC/Asia-Shanghai timezone
+  switch, live GitHub Status dot/text, AMD footer (`— visitors` placeholder), per-page `<title>`, NPU 3-line
+  workflow dropdown prefilled on every page.
+- **Nightly CI**: Copy as image (local html2canvas), AMD 9-column overview with Run column, AMD Test Results
+  columns + gate/Daily report slots, Pass/Total footer, AI report cards (`Cause & Fix`, `CI Monitor Daily
+  Report`, `Board`) as pending placeholders; NPU 3 lines and run-based semantics unchanged.
+- **Coverage**: AMD header/actions (Copy as image, `ci_coverage_report.py`, Daily workflow, test/registered),
+  4 AMD-role cards, Backend Summary default columns + chart, Tiers table, folder roles, Excluded/Gap pending
+  slots, disabled, day detail + PRs, Recently Added, Roadmap placeholder. NQ-15 keeps card 4 as Disabled Tests
+  instead of All Registrations; NPU Excluded/Gap/Tier remain pending; 0.05% caveat stays in the Backend footer.
+- **NPU PRs**: full AMD repo row (SGLang active; Mono/Miles/AITER/MORI/InferenceX/Internal as P-04 pending),
+  14 AMD By Section slots (All + 12 pending + Unassigned), AMD By Author columns, 7d/14d merged list with
+  50/page, 8-column open list, criteria Tag active. Co-auth/Review/Merged/Updated show `—` (not collected);
+  chart By Section + merged list now follow AMD's separate controls (7d/30d/90d/1y/2y/YTD for chart/author;
+  7d/14d for merged list).
+- **Day-0**: custom pending grid and custom recipe-parser card removed; AMD header/actions (CI image filter
+  pending, Copy as image, Cookbook, NPU on Hugging Face pending, Day-0 PRs), Signals, five AMD summary cards
+  with `—`, AMD models table (pending row), six-column footnote. Pending contract `available:false`,
+  `models:[]`, pending list unchanged; parser stats stay in API/Signals/footnote only.
+- **Verification**: `pytest` **992 passed, 4 skipped**; Node **68 passed**; page smokes Coverage 164/164,
+  Nightly 60/60, NPU PRs 128/0, Day-0 90/90 + fixture 33/33; 1440/500 screenshots in
+  `.superpowers/sdd/{2026-12-25-amd-parity,2026-12-24-nightly-ci}/`.
+
 ## Scope
 
 ### In scope (Nightly CI, three NPU workflow lines)
@@ -122,7 +153,8 @@ vendor's pipelines are configured, collected, or rendered.
   **616 open**, **18,572 upstream** merged PRs across 365 days; initial cold run 415 Search requests, 2227 s; incremental warm run (2026-12-25) **14 requests / 64.5 s**.
   `site/api/npu-prs/`: `merged-trend.json`, `open.json`, `upstream.json`. **Pending**: other repos (P-04) and
   PR sections (P-05, multi-select confirmed, rules still need business) → every PR is `Uncategorized`.
-- **Day-0** (`/day0/`): AMD-Day-0-shaped page. **Pending business**: model list (P-01), workflow list (P-02),
+- **Day-0** (`/day0/`): AMD Day-0 layout (Option A; custom parser card removed, parser stats stay in API/
+  Signals/footnote). **Pending business**: model list (P-01), workflow list (P-02),
   checkpoint list/source (P-03); API has `available:false`, `models:[]`, `pending:[model_list, workflows,
   checkpoint_source]`; all summary cards show `—`/Pending, never 0. Static cookbook-recipe parser is
   implemented (240 recipe files → 185 recipe configs, 14 recipes / 40 NPU cells, 36 verified; A3 image
@@ -148,8 +180,8 @@ vendor's pipelines are configured, collected, or rendered.
 - Non-goals for the new pages: AMD PR sections rules (pending P-05), other NPU PR repos (pending P-04),
   NPU-Excluded rules (pending P-06), NPU tier mapping (pending P-07), Day-0 model/workflow/checkpoint
   inputs (pending P-01..P-03), Model Inventory gate, AI analysis.
-- 30-day window, Copy/CSV/export, Copy as image, timezone switching (the page is fixed to
-  Asia/Shanghai), live GitHub Status dot, run-number/date search and status filter, trend tooltip links,
+- 30-day window, Copy/CSV/export, run-number/date search and status filter, trend tooltip links,
+  AI report data (placeholders present, no collector),
   PR/issue creation, re-running workflows, or modifying upstream workflows.
 - Production deployment, scheduling, dedicated tokens, and GitHub Pages/static hosting automation.
 
@@ -357,8 +389,10 @@ is used; everything under `web/static/` is local:
 - First run: the first collection is cold (NPU PRs ~37 min, Coverage ~4.5 min); run one
   manual `workflow_dispatch` to seed the Actions cache, then start the 20-minute external
   trigger. Warm runs are expected to take a few minutes.
-- The workflow was pushed disabled (`gh workflow disable`) until `SGLANG_READ_TOKEN` is
-  added; enable it after setting the secret and seeding the first run.
+- LIVE: `SGLANG_READ_TOKEN` and the Cloudflare Worker (`ascend-dashboard-cron`, Cron `*/20 * * * *`) are
+  configured. Initial seed run completed in ~28 min; warm runs take **~3m11s–3m13s** (runs at 06:40,
+  07:00, 07:20 UTC on 2026-12-25), and Pages updates automatically every 20 minutes. Worker health:
+  `https://ascend-dashboard-cron.bo1823696.workers.dev/`.
 
 ## Tests
 
@@ -380,7 +414,7 @@ node --test tests/js/nightly-render.test.mjs   # dev-only; optional
 - Run both JS suites:
   `node --test tests/js/nightly-render.test.mjs tests/js/npu-prs-render.test.mjs`.
 
-As of 2026-12-24 (framework v1 + real data): `945 passed, 4 skipped` (pytest; 2 JS suites: 73 passed
+As of 2026-12-25 (AMD full parity): `992 passed, 4 skipped` (pytest; 2 JS suites: 68 passed
 total). Counts grow with new tests. Browser smoke evidence is local-only (see Acceptance evidence).
 
 ## Repository layout

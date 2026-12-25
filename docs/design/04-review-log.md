@@ -318,3 +318,12 @@ echeck_days=30 天并合并/重新 normalize；缺失/损坏/更早历史回退�
 - 真实测量：首次（merged 冷、upstream 已缓存）**148.0s / 35 请求**；第二次 warm **64.5s / 14 请求**（4 merged recheck + 7 open + 3 upstream；upstream 364/366 命中、merged 复用 1,237 条）；相对最初冷跑 415 请求 / 2227s，约 34× 请求减少、约 34× 提速。
 - 测试：NPU PRs 140 passed/1 skipped；全量 **980 passed, 4 skipped**；页面 smoke 124/0。
 - 20 分钟部署方案见 docs/design/06-deployment-plan.md（Cloudflare Worker Cron → workflow_dispatch；公开单仓 + Actions + Pages；warm 目标 3–5min）。
+
+## 5. AMD 前端完全对齐（Option A）验收（2026-12-25）
+
+- 用户选择 A；默认保留 AMD-only 空位（含 Nightly AI 报告），不造数；P-01~P-08 仍 pending。方案：`docs/plans/2026-12-25-amd-full-parity.md`。
+- 提交：`361f1e8`（壳）、`89b5ddc`（Coverage）、`480cd51`（Nightly）、`0b978e8`（NPU PRs）、`b62e79b`（Day-0）。
+- 差异审计与报告：`.superpowers/sdd/2026-12-25-amd-parity/{coverage,day0}-parity-report.md`、`shell/shell-parity-report.md`；`.superpowers/sdd/2026-12-24-nightly-ci/npu-prs-option-a-gaps.md`、`npu-prs-report.md` §10；`.superpowers/sdd/2026-12-25-nightly-parity/nightly-parity-report.md`；实时 AMD 基线 `.superpowers/sdd/2026-12-25-amd-parity/amd_*.html` 与 1440 截图。
+- 自动化：pytest **992 passed, 4 skipped**；Node **68 passed**；页面 smoke Coverage 164/164、Nightly 60/60、NPU PRs 128/0、Day-0 90/90 + fixture 33/33；1440/500 无溢出/无控制台错误（成功加载）。
+- 上线：Pages `https://li159362.github.io/ascend-sglang-ci-dashboard/`；首次 seed 成功；Cloudflare Worker cron `*/20`；warm runs ~3m11s–3m13s（06:40/07:00/07:20 UTC 2026-12-25 连续成功）。
+- P2/未覆盖：Coverage card 4 仍为 Disabled Tests（NQ-15；AMD 为 All Registrations）、NPU Excluded/Gap/Tier pending；NPU PRs 其他 repo/真实 sections（P-04/P-05）、co-author/reviewer/merger/updated_at 未采集；Day-0 模型/CI/checkpoint（P-01..P-03）；Nightly AI 报告数据；共享壳 8 个 NPU tab；visitor 占位；其他 AMD 页面（Summary/Benchmarks/Docker Images/Runner Health 等）不在本轮四页范围。

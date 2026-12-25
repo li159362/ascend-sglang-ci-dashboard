@@ -196,6 +196,15 @@ http://127.0.0.1:8899/sglang-ci/
   在 `.superpowers/sdd/2026-12-24-nightly-ci/`（`ui-clone-amd-report.md`、`ui-clone-smoke.txt`、`ui-clone-amd-*.png`）。
 
 
+
+### 3.3 AMD 前端完全对齐（Option A，2026-12-25）与上线
+
+- 用户选择 A：结构/布局/模块/控件/交互/视觉 1:1 对 AMD；NPU 真实数据；缺数据保留 AMD 槽位空态/pending；AMD-only 模块默认保留空位（含 Nightly AI 报告），不造数。方案/验收：`docs/plans/2026-12-25-amd-full-parity.md`。决策：`docs/design/05-decisions.md` §8；`AGENTS.md` addendum。
+- 提交（main）：`361f1e8` 共享壳；`89b5ddc` Coverage；`480cd51` Nightly；`0b978e8` NPU PRs；`b62e79b` Day-0；`html2canvas@1.4.1` 本地 vendor 随 Coverage 提交。
+- 验证：pytest **992 passed, 4 skipped**；Node **68 passed**；页面 smoke Coverage 164/164、Nightly 60/60、NPU PRs 128/0、Day-0 90/90 + fixture 33/33；1440/500 无溢出（证据 `.superpowers/sdd/2026-12-25-amd-parity/` 与 `2026-12-24-nightly-ci/`）。
+- 上线状态：公开仓 `https://github.com/li159362/ascend-sglang-ci-dashboard`；Pages `https://li159362.github.io/ascend-sglang-ci-dashboard/`；`SGLANG_READ_TOKEN` 已设；首次 seed run `51720110450` 成功（~28min）；Cloudflare Worker `ascend-dashboard-cron` 已配置（`*/20`），warm run 约 **3m11s–3m13s**，2026-12-25 06:40/07:00/07:20 UTC 连续成功。20 分钟节奏已实际跑通。
+- 主要 P2/仍待业务：Coverage card 4 因 NQ-15 仍为 Disabled Tests（AMD 为 All Registrations）、NPU Excluded/Gap/Tier pending；NPU PRs 其他 repo（P-04）、sections（P-05）为 AMD 形状 pending 槽位，Co-auth/Review/Merged/Updated 为 `—`（未采集）；Day-0 模型/CI/checkpoint（P-01..P-03）为 pending；Nightly AI 报告/Cause PR/In-flight fix 为空位；共享壳保留 8 个 NPU tab（不复制 AITER/Mono/MILES/AMD Bot）；visitor `—`。
+
 **部署进展（2026-12-25）**
 - 公开仓已创建：`https://github.com/li159362/ascend-sglang-ci-dashboard`；`main` 已推送（含 `feat/nightly-ci`）；Pages 已按 workflow 模式启用，目标 `https://li159362.github.io/ascend-sglang-ci-dashboard/`。
 - `.github/workflows/collect-deploy.yml` + `deploy/cloudflare-worker/` 已提交；`build_site.py --base-path` 支持项目 Pages 路径；导航链接为 `/ascend-sglang-ci-dashboard/...`。

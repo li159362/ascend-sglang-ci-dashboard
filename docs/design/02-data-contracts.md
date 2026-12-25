@@ -619,6 +619,7 @@ bucket: "month"
 - **文件**：`merged-trend.json`、`open.json`、`upstream.json`（可选/若采集）；页面缺文件时显示空/错误态，不伪造。
 - **增量缓存（2026-12-25，`e5d2f27`）**：upstream 历史 UTC 日缓存永久（最近 2 天不缓存、每次刷新）；merged 原始 items 缓存于 `data/cache/npu-prs/merged-cache.json`（含 `covered_from/to/dates`、`complete`、repo/labels/version），有可用完整缓存时只重拉最近 `recheck_days`（默认 30）至 `end`，再合并/按当前配置 normalize；`history_days` 扩大或缓存缺失/损坏时回退全量；只有 merged 完整时才重写缓存，失败保留旧缓存并保留 warnings/gaps。`use_cache=False` 同时禁用两类缓存。
 - 页面指标卡/作者/趋势/列表按 7d/30d/90d/1y/2y/YTD 窗口；窗口口径与 `merged_at`/Asia-Shanghai 一致。
+- **2026-12-25 AMD 对齐（Option A）页面语义**：按 AMD PR Tracker，`Merged per Day` + `PRs by Author` 使用 7d/30d/90d/1y/2y/YTD 范围控件；merged 列表使用 7d/14d（默认 14d）控件；open 列表为当前快照（独立分页）；By Section 的 12 个 AMD section 槽位在 P-05 前为 pending（不显示 0），`Unassigned` 显示未分类 PR；repo 按钮除 SGLang 外为 P-04 pending 占位；Co-auth/Review/Merged/Updated 等未采集字段显示 `—`。2y 仍截断到 1y 并标注。
 
 ### 8.3 Day-0（`api/day0/status.json`）
 

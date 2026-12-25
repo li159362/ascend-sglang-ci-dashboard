@@ -29,3 +29,11 @@ This standard supersedes older UI/scope decisions (including earlier custom line
 - Do not add verification columns, tables, or links to the feature checklist.
 - Use the existing project terminology and decisions from `HANDOFF.md`.
 - Before changing implementation scope, check HANDOFF.md and ask only if a new decision is genuinely required.
+
+## 2026-12-25 addendum (user chose Option A)
+
+- The user asked for the frontend to **fully mirror AMD** and chose **A**: structure, layout, modules, controls, interactions and visual style must match the corresponding AMD page 1:1. Use NPU data only.
+- Where NPU has no data, keep AMD's slot/position and render an honest empty/pending state (never a fake 0). Business-pending inputs (P-01..P-08) stay pending until answered.
+- AMD-only modules that NPU does not collect are kept as AMD-style empty placeholders by default (including the Nightly AI report areas), with no fabricated content. If the user explicitly asks to omit one, remove its placeholder.
+- Do not add NVIDIA pipelines or NVIDIA comparison lines. Real PR/commit text and Coverage NVIDIA test-comparison tables are allowed.
+- Full plan/acceptance: `docs/plans/2026-12-25-amd-full-parity.md`.
