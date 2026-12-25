@@ -9,84 +9,99 @@
   <div class="col">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
       <div>
-        <h1 class="display-6 mb-1"><i class="bi bi-bar-chart-steps"></i> Coverage Overview</h1>
-        <p class="text-muted mb-0 coverage-subtitle">
-          Test registration coverage for Ascend NPU against NVIDIA/CUDA — enabled files matched by
-          file path. This is test registration coverage, not code coverage.
-        </p>
+        <h1 class="display-5 mb-1">
+          <i class="bi bi-bar-chart-steps"></i> Coverage Overview
+        </h1>
+        <nav aria-label="breadcrumb">
+          <ol class="breadcrumb mb-0">
+            <li class="breadcrumb-item"><a href="{{ base_path }}/">Home</a></li>
+            <li class="breadcrumb-item active" aria-current="location">Coverage</li>
+          </ol>
+        </nav>
+        <small class="text-muted d-block mt-1">Test registration coverage, not code coverage.</small>
+        <small class="text-muted d-block">
+          Replicates sgl-project/sglang's
+          <a href="#" data-coverage-link="workflow" target="_blank" rel="noopener">CI Coverage Overview</a>
+          workflow output, with NPU-vs-NVIDIA file-path rules applied.
+        </small>
       </div>
-      <div class="d-flex gap-2 align-items-center flex-wrap">
-        <span class="badge bg-light text-dark border fw-normal" id="header-commit" title="Recorded sgl-project/sglang commit used for this snapshot"><i class="bi bi-git"></i> —</span>
-        <span id="header-status" class="d-flex gap-1 flex-wrap"></span>
-        <button type="button" class="btn btn-outline-secondary btn-sm" id="coverage-refresh" title="Reload the published snapshot">
-          <i class="bi bi-arrow-clockwise"></i> Refresh
+      <div class="d-flex gap-2 align-items-center flex-wrap coverage-actions">
+        <button class="btn btn-outline-secondary btn-sm" type="button" id="overview-shot" data-no-capture
+          title="Copy a picture of the Coverage Overview section to paste into a chat or email (downloads a PNG where the browser cannot copy images)">
+          <i class="bi bi-image"></i> <span>Copy as image</span>
         </button>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Upstream coverage links">
+          <a href="#" class="btn btn-outline-secondary" data-coverage-link="report" target="_blank" rel="noopener" title="Upstream's report generator">
+            <i class="bi bi-file-earmark-code"></i> ci_coverage_report.py
+          </a>
+          <a href="#" class="btn btn-outline-primary" data-coverage-link="workflow" target="_blank" rel="noopener" title="Upstream CI Coverage Overview workflow">
+            <i class="bi bi-play-circle"></i> Daily workflow
+          </a>
+          <a href="#" class="btn btn-outline-info" data-coverage-link="registered" target="_blank" rel="noopener" title="Upstream test/registered tree">
+            <i class="bi bi-folder2-open"></i> test/registered
+          </a>
+        </div>
       </div>
     </div>
   </div>
 </div>
 
 <div id="coverage-loading" class="text-center py-5">
-  <div class="spinner-border text-primary" role="status" aria-hidden="true"></div>
-  <p class="mt-2 text-muted mb-0">Loading coverage data from the published snapshot…</p>
-</div>
-
-<div id="coverage-error" class="alert alert-danger d-none" role="alert">
-  <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
-    <div>
-      <i class="bi bi-exclamation-triangle"></i>
-      <span id="coverage-error-msg"></span>
-    </div>
-    <button type="button" class="btn btn-sm btn-outline-danger" id="coverage-retry"><i class="bi bi-arrow-clockwise"></i> Retry</button>
+  <div class="spinner-border text-primary" role="status" aria-hidden="true">
+    <span class="visually-hidden">Loading…</span>
   </div>
+  <div class="text-muted mt-2 small">Fetching upstream test/registered/ coverage snapshot…</div>
+</div>
+<div id="coverage-error" class="alert alert-danger d-none" role="alert">
+  <i class="bi bi-exclamation-triangle"></i>
+  <span id="coverage-error-msg"></span>
 </div>
 
 <div id="coverage-content" class="d-none">
   <div id="coverage-warnings" class="d-none" aria-live="polite"></div>
-  <div id="coverage-pending" class="alert alert-info d-none" role="status"></div>
-  <div id="coverage-caveats" aria-live="polite"></div>
 
-  <!-- Coverage Overview: headline cards + the backend table they come from. -->
+  <!-- Coverage Overview: headline cards + the backend table they come from.
+       Wrapped so Copy as image can capture the section as one picture. -->
   <div id="coverage-overview">
-    <div class="row g-3 mb-3">
-      <div class="col-6 col-lg-3">
+    <div class="row mb-3">
+      <div class="col-md-3">
         <div class="card text-center h-100 coverage-card">
           <div class="card-body">
             <h6 class="card-subtitle mb-2 text-muted">NPU vs NVIDIA Coverage</h6>
-            <h2 class="card-title mb-1" id="card-coverage">—</h2>
-            <div class="progress mb-1" style="height: 10px;" role="progressbar" aria-label="NPU comparable enabled files as a share of NVIDIA enabled files" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="card-coverage-progress">
-              <div class="progress-bar bg-primary" id="card-coverage-bar" style="width: 0%"></div>
+            <h2 class="card-title" id="card-coverage">-</h2>
+            <div class="progress" style="height: 10px;" role="progressbar" aria-label="NPU comparable enabled files as a share of NVIDIA enabled files" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="card-coverage-progress">
+              <div class="progress-bar bg-primary" id="card-coverage-bar" role="progressbar" style="width: 0%"></div>
             </div>
-            <small class="text-muted d-block">NPU comparable enabled ÷ NVIDIA enabled files</small>
+            <small class="text-muted d-block">enabled NPU ÷ NVIDIA enabled files</small>
             <small class="text-muted d-block" id="card-coverage-detail"></small>
           </div>
         </div>
       </div>
-      <div class="col-6 col-lg-3">
-        <div class="card text-center h-100 border-info coverage-card">
+      <div class="col-md-3">
+        <div class="card text-center h-100 border-danger coverage-card">
           <div class="card-body">
             <h6 class="card-subtitle mb-2 text-muted">NPU Tests</h6>
-            <h2 class="card-title text-info mb-1" id="card-npu">—</h2>
+            <h2 class="card-title text-danger" id="card-npu">-</h2>
             <small class="text-muted d-block" id="card-npu-detail">enabled files (headline unit)</small>
             <small class="text-muted d-block" id="card-npu-only"></small>
           </div>
         </div>
       </div>
-      <div class="col-6 col-lg-3">
+      <div class="col-md-3">
         <div class="card text-center h-100 border-success coverage-card">
           <div class="card-body">
             <h6 class="card-subtitle mb-2 text-muted">NVIDIA Tests</h6>
-            <h2 class="card-title text-success mb-1" id="card-cuda">—</h2>
-            <small class="text-muted d-block" id="card-cuda-detail">enabled files (headline denominator)</small>
+            <h2 class="card-title text-success" id="card-cuda">-</h2>
+            <small class="text-muted d-block" id="card-cuda-detail">comparable enabled files (headline denominator)</small>
             <small class="text-muted d-block" id="card-cuda-note"></small>
           </div>
         </div>
       </div>
-      <div class="col-6 col-lg-3">
-        <div class="card text-center h-100 border-secondary coverage-card">
+      <div class="col-md-3">
+        <div class="card text-center h-100 border-info coverage-card">
           <div class="card-body">
             <h6 class="card-subtitle mb-2 text-muted">Disabled Tests</h6>
-            <h2 class="card-title text-secondary mb-1" id="card-disabled">—</h2>
+            <h2 class="card-title text-info" id="card-disabled">-</h2>
             <small class="text-muted d-block" id="card-disabled-detail">disabled registrations across all backends</small>
             <small class="text-muted d-block" id="card-disabled-note"></small>
           </div>
@@ -94,37 +109,40 @@
       </div>
     </div>
 
-    <div class="row g-3 mb-4">
+    <!-- Backend table + bar chart, side by side -->
+    <div class="row mb-4">
       <div class="col-lg-7">
         <div class="card h-100">
           <div class="card-header bg-secondary text-white py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
             <h6 class="mb-0"><i class="bi bi-cpu"></i> <span data-backend-title>Backend</span></h6>
             <div class="d-flex align-items-center gap-2">
               <small id="generated-at" class="text-white-50"></small>
-              <button type="button" class="btn btn-sm btn-outline-light py-0" id="backend-toggle-details" aria-expanded="false">Show details</button>
+              <button type="button" class="btn btn-sm btn-outline-light py-0" data-no-capture id="backend-toggle-details" aria-expanded="false">Show details</button>
             </div>
           </div>
           <div class="card-body p-0">
             <div class="table-responsive">
-              <table class="table table-sm table-striped mb-0 backend-table" style="font-size: 0.9rem;">
+              <table class="table table-sm table-striped mb-0 backend-table" id="backend-summary-table" style="font-size: 0.9rem;">
                 <thead class="table-dark">
                   <tr>
                     <th>Backend</th>
-                    <th class="text-end" title="Enabled registrations reported by the upstream parser (headline uses unique enabled files, not registrations)">Enabled</th>
-                    <th class="text-end" title="Enabled registrations in per-commit suites">Per-Commit</th>
-                    <th class="text-end" title="Enabled registrations in nightly suites">Nightly</th>
-                    <th class="text-end backend-detail-col d-none" title="Disabled registrations (not enabled)">Disabled</th>
                     <th class="text-end backend-detail-col d-none" title="Unique enabled files (headline-eligible, excluding empty-suite records)">Enabled files</th>
-                    <th class="text-end backend-detail-col d-none" title="Unique files with at least one disabled registration">Disabled files</th>
+                    <th class="text-end" title="Enabled registrations reported by the upstream parser (including multimodal_gen tests)">Enabled</th>
+                    <th class="text-end text-muted backend-detail-col d-none" title="NVIDIA-only tests excluded from the comparison (NPU-Excluded rules pending, NQ-18); not deducted from the denominator yet">NV-only</th>
+                    <th class="text-end text-muted backend-detail-col d-none" title="Disabled registrations (never counted as enabled)">Disabled</th>
+                    <th class="text-end text-muted backend-detail-col d-none" title="Unique files with at least one disabled registration">Disabled files</th>
                     <th class="text-end backend-detail-col d-none" title="NPU enabled files sharing a path with an NVIDIA enabled file">Matched by path</th>
                     <th class="text-end backend-detail-col d-none" title="Enabled empty-suite (multi-node) registrations; unknown bucket, not in headline/gap">Unknown suite</th>
-                    <th class="text-end" title="NPU row only: file-path enabled coverage = NPU comparable enabled files ÷ NVIDIA enabled files × 100">Coverage vs NVIDIA</th>
+                    <th class="text-end" title="Enabled registrations that run on every PR (upstream parser cadence; multimodal_gen included where enabled)">Per-Commit</th>
+                    <th class="text-end" title="Enabled registrations that run nightly (upstream parser cadence)">Nightly</th>
+                    <th class="text-end backend-pct-col" title="NPU row only: NPU Per-Commit ÷ NVIDIA Per-Commit (registration-based cadence ratio, AMD-parity)">PR %</th>
+                    <th class="text-end backend-pct-col" title="NPU row only: NPU Nightly ÷ NVIDIA Nightly. Shows — when the NVIDIA nightly registration count is 0 (upstream currently flags 0 CUDA registrations as nightly; CUDA nightly suites are named nightly-*).">Nightly %</th>
+                    <th class="text-end" title="NPU row only: file-path enabled coverage = NPU comparable enabled files ÷ NVIDIA enabled files × 100 (the headline)">Coverage vs NVIDIA</th>
                   </tr>
                 </thead>
                 <tbody id="backend-summary-rows"></tbody>
               </table>
             </div>
-            <div class="alert alert-light border py-2 px-3 m-2 small" id="backend-note"></div>
           </div>
           <div class="card-footer py-2">
             <small class="text-muted" id="backend-footer"></small>
@@ -139,7 +157,7 @@
           <div class="card-body py-2 d-flex align-items-center justify-content-center">
             <div id="backend-chart-loading" class="text-center py-2">
               <div class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></div>
-              <span class="ms-2 small text-muted">Loading chart…</span>
+              <span class="ms-2">Loading...</span>
             </div>
             <div id="backend-chart-wrap" class="d-none w-100">
               <canvas id="backendChart" height="200" role="img" aria-label="Enabled registrations by backend, split into per-commit and nightly, plus disabled"></canvas>
@@ -149,7 +167,7 @@
         </div>
       </div>
     </div>
-  </div>
+  </div><!-- /#coverage-overview -->
 
   <!-- Coverage Trends -->
   <div class="row mb-4">
@@ -165,30 +183,31 @@
         <div class="card-body">
           <div id="coverage-trends-summary" class="mb-2 d-none"></div>
           <div id="coverage-trends-loading" class="text-center py-4">
-            <div class="spinner-border text-info" role="status" aria-hidden="true"></div>
-            <span class="visually-hidden">Loading…</span>
+            <div class="spinner-border text-info" role="status" aria-hidden="true">
+              <span class="visually-hidden">Loading...</span>
+            </div>
           </div>
           <div id="coverage-trends-chart-wrap" class="d-none">
             <canvas id="coverageTrendsChart" height="100" role="img" aria-label="Daily NPU vs NVIDIA enabled file coverage and enabled file counts"></canvas>
           </div>
-          <div id="coverage-trends-empty" class="d-none"></div>
-        </div>
-        <div class="card-footer small text-muted" id="trends-footer">
-          Daily snapshots are reconstructed from sglang git history at the last commit of each
-          Asia/Shanghai day; the 30/90-day windows include the end date plus that many prior days.
+          <div id="coverage-trends-empty" class="d-none">
+            <div class="alert alert-info mb-0">
+              <i class="bi bi-info-circle"></i> Not enough historical data for trends. More daily snapshots needed.
+            </div>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Test Tiers -->
-  <div class="row mb-4">
+  <!-- Test tiers: core vs extra/opt-in vs kernel -->
+  <div class="row mb-3">
     <div class="col-12">
       <div class="card">
         <div class="card-header d-flex align-items-center flex-wrap gap-2">
           <h6 class="mb-0"><i class="bi bi-layers"></i> Test Tiers (CUDA vs NPU)</h6>
-          <span class="ms-1 small text-muted" id="tiers-why"></span>
-          <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" id="tiers-toggle-details" aria-expanded="false">Show details</button>
+          <span class="ms-2 small text-muted" id="tiers-why">why "overall" &lt; "core"</span>
+          <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" data-no-capture id="tiers-toggle-details" aria-expanded="false">Show details</button>
         </div>
         <div class="card-body">
           <div class="table-responsive">
@@ -196,25 +215,25 @@
               <thead class="table-light">
                 <tr>
                   <th>Tier</th>
-                  <th>CUDA naming rule</th>
-                  <th class="text-end" title="NVIDIA enabled files assigned to this tier (highest-priority tier when a file has registrations in several tiers)">NVIDIA enabled files</th>
-                  <th class="text-end" title="NVIDIA enabled registrations in per-commit suites">Per-Commit</th>
-                  <th class="text-end" title="NVIDIA enabled registrations in nightly suites">Nightly</th>
+                  <th>Cadence</th>
+                  <th class="text-end">NVIDIA</th>
+                  <th class="text-end">NV-only</th>
                   <th class="text-end">NPU</th>
+                  <th class="text-end" title="NVIDIA-comparable registrations in this tier with no enabled NPU registration for the same file (pending NPU-Excluded rules, NQ-18)">Not on NPU</th>
                   <th class="text-end">Coverage</th>
                 </tr>
               </thead>
               <tbody id="tiers-body"></tbody>
             </table>
           </div>
-          <div class="alert alert-warning border py-2 px-3 mb-2" id="tiers-pending-note"></div>
-          <div class="small text-muted d-none" id="tiers-notes"></div>
+          <div class="alert alert-light border py-2 px-3 mb-2 small" id="tiers-pending-note"></div>
+          <small class="text-muted d-none" id="tiers-notes"></small>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Tests by Folder -->
+  <!-- Folder table + chart + per-folder tests -->
   <div class="row mb-4">
     <div class="col-12">
       <div class="card">
@@ -231,8 +250,8 @@
                     <tr>
                       <th>Folder</th>
                       <th class="text-end" title="CUDA registrations in this folder (all statuses)">CUDA</th>
-                      <th class="text-end" title="AMD registrations in this folder (all statuses)">AMD</th>
                       <th class="text-end" title="NPU registrations in this folder (all statuses)">NPU</th>
+                      <th class="text-end" title="AMD registrations in this folder (all statuses)">AMD</th>
                       <th class="text-end" title="CPU registrations in this folder (all statuses)">CPU</th>
                       <th class="text-end">Total</th>
                     </tr>
@@ -240,7 +259,6 @@
                   <tbody id="folder-summary-rows"></tbody>
                 </table>
               </div>
-              <small class="text-muted d-block mt-1"><i class="bi bi-info-circle"></i> Folder counts are tests (registrations, enabled + disabled) by backend; 0 is shown as blank. Headline coverage uses unique enabled files.</small>
             </div>
             <div class="col-lg-5 d-flex flex-column">
               <small class="text-muted mb-1"><i class="bi bi-bar-chart"></i> Top folders by tests</small>
@@ -257,7 +275,49 @@
     </div>
   </div>
 
-  <!-- NPU-only tests -->
+  <!-- NPU-Excluded NVIDIA tests (pending NQ-18) -->
+  <div class="row mb-4" id="npu-excluded">
+    <div class="col-12">
+      <div class="card border-warning">
+        <div class="card-header bg-warning text-dark py-2 d-flex justify-content-between align-items-center" data-bs-toggle="collapse" data-bs-target="#npuExcludedTable" role="button" aria-expanded="true" style="cursor: pointer;">
+          <h6 class="mb-0">
+            <i class="bi bi-exclamation-triangle"></i>
+            NPU-Excluded NVIDIA Tests (<span id="npu-excluded-count">pending</span>)
+          </h6>
+          <small><i class="bi bi-chevron-up"></i> Click to collapse</small>
+        </div>
+        <div id="npuExcludedTable" class="collapse show">
+          <div class="card-body" style="max-height: 520px; overflow-y: auto;">
+            <p class="small text-muted mb-2" id="npu-excluded-intro"></p>
+            <div id="npu-excluded-groups"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NVIDIA tests NPU is comparable on but doesn't run (pending NQ-18) -->
+  <div class="row mb-4" id="npu-gap">
+    <div class="col-12">
+      <div class="card border-danger">
+        <div class="card-header bg-danger text-white py-2 d-flex justify-content-between align-items-center" data-bs-toggle="collapse" data-bs-target="#npuGapTable" role="button" aria-expanded="false" style="cursor: pointer;">
+          <h6 class="mb-0">
+            <i class="bi bi-slash-circle"></i>
+            NVIDIA Tests Not Run on NPU (<span id="npu-gap-count">pending</span>)
+          </h6>
+          <small><i class="bi bi-chevron-down"></i> Click to expand</small>
+        </div>
+        <div id="npuGapTable" class="collapse">
+          <div class="card-body" style="max-height: 520px; overflow-y: auto;">
+            <p class="small text-muted mb-2" id="npu-gap-intro"></p>
+            <div id="npu-gap-groups"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NPU-only tests: enabled NPU files with no NVIDIA file at the same path -->
   <div class="row mb-4" id="npu-only">
     <div class="col-12">
       <div class="card border-info">
@@ -266,7 +326,7 @@
             <i class="bi bi-diagram-3"></i>
             NPU-only Tests — not comparable by file path (<span id="npu-only-count">—</span>)
           </h6>
-          <small class="d-none d-sm-inline"><i class="bi bi-chevron-down"></i> Click to expand</small>
+          <small><i class="bi bi-chevron-down"></i> Click to expand</small>
         </div>
         <div id="npuOnlyTable" class="collapse">
           <div class="card-body" style="max-height: 520px; overflow-y: auto;">
@@ -278,62 +338,19 @@
     </div>
   </div>
 
-  <!-- NPU-Excluded NVIDIA tests (pending) -->
-  <div class="row mb-4" id="npu-excluded">
-    <div class="col-12">
-      <div class="card border-warning">
-        <div class="card-header bg-warning text-dark py-2 d-flex justify-content-between align-items-center" data-bs-toggle="collapse" data-bs-target="#npuExcludedTable" role="button" aria-expanded="true" style="cursor: pointer;">
-          <h6 class="mb-0">
-            <i class="bi bi-exclamation-triangle"></i>
-            NPU-Excluded NVIDIA Tests (<span id="npu-excluded-count">pending</span>)
-          </h6>
-          <small class="d-none d-sm-inline"><i class="bi bi-chevron-up"></i> Click to collapse</small>
-        </div>
-        <div id="npuExcludedTable" class="collapse show">
-          <div class="card-body" style="max-height: 520px; overflow-y: auto;">
-            <div id="npu-excluded-body"></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- NVIDIA tests NPU is comparable on but does not run (pending) -->
-  <div class="row mb-4" id="npu-gap">
-    <div class="col-12">
-      <div class="card border-danger">
-        <div class="card-header bg-danger text-white py-2 d-flex justify-content-between align-items-center" data-bs-toggle="collapse" data-bs-target="#npuGapTable" role="button" aria-expanded="false" style="cursor: pointer;">
-          <h6 class="mb-0">
-            <i class="bi bi-slash-circle"></i>
-            NVIDIA Tests Not Run on NPU (<span id="npu-gap-count">pending</span>)
-          </h6>
-          <small class="d-none d-sm-inline"><i class="bi bi-chevron-down"></i> Click to expand</small>
-        </div>
-        <div id="npuGapTable" class="collapse">
-          <div class="card-body" style="max-height: 520px; overflow-y: auto;">
-            <div id="npu-gap-body"></div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- Disabled tests -->
   <div class="row mb-4">
     <div class="col-12">
       <div class="card border-secondary" id="disabled-card">
-        <div class="card-header bg-secondary text-white py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
-          <h6 class="mb-0" data-bs-toggle="collapse" data-bs-target="#disabledTable" role="button" aria-expanded="false" style="cursor: pointer;">
+        <div class="card-header bg-secondary text-white py-2 d-flex justify-content-between align-items-center" data-bs-toggle="collapse" data-bs-target="#disabledTable" role="button" aria-expanded="false" style="cursor: pointer;">
+          <h6 class="mb-0">
             <i class="bi bi-slash-circle"></i>
-            Disabled Tests (<span id="disabled-count">—</span>)
+            Disabled Tests (<span id="disabled-count">-</span>)
           </h6>
-          <div class="d-flex align-items-center gap-2">
-            <input type="search" id="disabled-filter" class="form-control form-control-sm" placeholder="Filter disabled tests…" aria-label="Filter disabled tests" style="max-width: 220px;">
-            <small class="d-none d-sm-inline" data-bs-toggle="collapse" data-bs-target="#disabledTable" role="button" aria-expanded="false" style="cursor: pointer;"><i class="bi bi-chevron-down"></i> Expand</small>
-          </div>
+          <small><i class="bi bi-chevron-down"></i> Click to expand</small>
         </div>
         <div id="disabledTable" class="collapse">
-          <div class="card-body" style="max-height: 380px; overflow-y: auto;">
+          <div class="card-body" style="max-height: 360px; overflow-y: auto;">
             <div class="table-responsive">
               <table class="table table-sm table-striped mb-0" style="font-size: 0.8rem;">
                 <thead class="table-secondary">
@@ -348,21 +365,20 @@
                 <tbody id="disabled-rows"></tbody>
               </table>
             </div>
-            <div id="disabled-empty" class="d-none text-center text-muted py-2">No disabled tests match this filter.</div>
           </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Coverage detail by day -->
+  <!-- Coverage detail by day (joins trend deltas with the PRs/changes behind them) -->
   <div class="row mb-4">
     <div class="col-12">
       <div class="card" id="coverage-by-day">
         <div class="card-header bg-info text-white d-flex justify-content-between align-items-center flex-wrap gap-2">
           <div>
             <h5 class="mb-0 d-inline"><i class="bi bi-calendar-week"></i> Coverage detail by day</h5>
-            <small class="ms-2 d-none d-md-inline" style="opacity: 0.85;">day-over-day change and the changes behind it</small>
+            <small class="ms-2 d-none d-md-inline" style="opacity: 0.85;">day-over-day change &amp; the PRs behind it</small>
           </div>
           <div class="btn-group btn-group-sm" role="group" aria-label="Detail period">
             <button type="button" class="btn btn-light active" id="cbd-btn-7">7d</button>
@@ -372,15 +388,15 @@
         <div class="card-body p-0">
           <div id="coverage-by-day-loading" class="text-center py-3">
             <div class="spinner-border spinner-border-sm text-info" role="status" aria-hidden="true"></div>
-            <small class="text-muted ms-2">Loading per-day coverage detail…</small>
+            <small class="text-muted ms-2">Loading per-day coverage detail...</small>
           </div>
           <div id="coverage-by-day-content" class="d-none"></div>
         </div>
         <div class="card-footer small text-muted">
-          Each row is a daily snapshot: the Coverage / NPU / NVIDIA columns show the day-over-day
-          <strong>&Delta;</strong> from Coverage Trends (Last 30 Days); <strong>Net enabled change</strong>
-          sums the &plusmn;enabled files that day's test changes applied (from Recently Added Tests).
-          Click a day to see the changes. A coverage &Delta; with no enabled-file change is a
+          Each row is a daily snapshot: the coverage / NPU / NVIDIA columns show the day-over-day
+          <strong>&Delta;</strong> from the Coverage Trends series, and <strong>Net enabled change</strong>
+          sums the &plusmn;enabled files that day's merged PRs applied (from Recently Added Tests).
+          Click a day to see the PRs. A coverage &Delta; with <em>no</em> enabled-file change is a
           ratio move, not a new test.
         </div>
       </div>
@@ -394,7 +410,7 @@
         <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
           <div>
             <h5 class="mb-0 d-inline"><i class="bi bi-file-earmark-plus"></i> Recently Added Tests</h5>
-            <span class="badge bg-secondary ms-2" id="recent-test-count">…</span>
+            <span class="badge bg-secondary ms-2" id="recent-test-count">...</span>
           </div>
           <div class="d-flex gap-2 align-items-center flex-wrap">
             <div class="form-check form-switch mb-0 d-flex align-items-center">
@@ -402,95 +418,48 @@
               <label class="form-check-label small ms-1" for="showModifiedToggle">Show modified</label>
             </div>
             <div class="btn-group btn-group-sm" role="group" aria-label="Recent tests period">
-              <button type="button" class="btn btn-outline-secondary active" data-test-days="7">7d</button>
-              <button type="button" class="btn btn-outline-secondary" data-test-days="30">30d</button>
+              <button class="btn btn-outline-secondary active" data-test-days="7">7d</button>
+              <button class="btn btn-outline-secondary" data-test-days="30">30d</button>
             </div>
           </div>
         </div>
         <div class="card-body p-0">
           <div id="recent-tests-loading" class="text-center py-3">
             <div class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></div>
-            <small class="text-muted ms-2">Loading recent test changes…</small>
+            <small class="text-muted ms-2">Loading recent test changes...</small>
           </div>
           <div id="recent-tests-content" class="d-none"></div>
-        </div>
-        <div class="card-footer small text-muted">
-          Registration-affecting changes to test files in the recent window, grouped by commit/PR.
-          <strong>modified</strong> means the file's registration set changed; <strong>+registered</strong>
-          marks newly added registrations. Moves appear as removed + added (rename detection is off).
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Methodology -->
-  <div class="row mb-4" id="methodology">
+  <!-- Roadmap: AMD's slot, pending/not available in this dashboard yet -->
+  <div class="row mb-4" id="roadmap">
     <div class="col-12">
       <div class="card border-primary">
         <div class="card-header bg-primary text-white py-2">
-          <h6 class="mb-0"><i class="bi bi-info-circle"></i> Methodology &amp; Data Sources</h6>
+          <h6 class="mb-0"><i class="bi bi-signpost-split"></i> Roadmap</h6>
         </div>
-        <div class="card-body">
-          <div class="row g-3">
-            <div class="col-lg-6">
-              <h6>What is measured</h6>
-              <ul class="small mb-3">
-                <li><strong>Test registration coverage, not code coverage.</strong> Data comes from
-                  upstream <code>register_*_ci(...)</code> registrations under
-                  <code>test/registered/**/*.py</code> plus upstream's synthesized
-                  <code>multimodal_gen</code> tests.</li>
-                <li><strong>Matching key = file path</strong> (NQ-14 A). An enabled NPU file is
-                  <em>comparable</em> only when an enabled NVIDIA/CUDA file exists at the same path;
-                  other enabled NPU files are <strong>NPU-only</strong> and shown separately.</li>
-                <li><strong>Headline is enabled-only, counted in unique files</strong> (NQ-15):
-                  <code>NPU comparable enabled files ÷ NVIDIA/CUDA enabled files × 100</code>.
-                  Registered counts stay in the JSON for audit and are not used as the headline.</li>
-                <li><strong>Low comparability caveat:</strong> file-path matching is narrow. Only a
-                  small handful of NPU enabled files share a path with a CUDA file, so the headline is
-                  not an overall measure of NPU test coverage — read it together with the NPU-only
-                  count above.</li>
-                <li><strong>Special items (NQ-16):</strong> <code>multimodal_gen</code> tests are
-                  included under virtual <code>mm_gen/…</code> folders; <code>full-*</code> suites are
-                  included and marked <code>manual</code>; empty-suite multi-node records are a
-                  separate <code>unknown</code> bucket that is <strong>not</strong> in the headline or
-                  gap; workflow matrices are not parsed (v1).</li>
-              </ul>
-              <h6>Pending rules</h6>
-              <ul class="small mb-0">
-                <li><strong>NPU-Excluded</strong> (NQ-18) is pending: the NVIDIA denominator is
-                  <em>not</em> reduced by exclusions and the Excluded/Gap panels show pending, not 0.
-                  When configured, excluded NVIDIA files leave the comparable set and gap records are
-                  the remaining comparable NVIDIA enabled files without an NPU enabled file.</li>
-                <li><strong>NPU tier mapping</strong> (NQ-19) is pending: only NVIDIA/CUDA tiers are
-                  shown. CUDA rules: <code>kernels/</code> or a <code>kernel</code> suite token →
-                  kernel; <code>extra-*</code> → extra; <code>base-*</code>/<code>stage-*</code>/
-                  <code>nightly-*</code>/<code>weekly-*</code> → core; anything else → unknown
-                  (never forced). A file with several tiers is counted under the highest-priority
-                  tier; registration splits follow each suite.</li>
-              </ul>
-            </div>
-            <div class="col-lg-6">
-              <h6>Rules &amp; versions</h6>
-              <ul class="small mb-3" id="methodology-rules"></ul>
-              <h6>Snapshot &amp; history</h6>
-              <ul class="small mb-0">
-                <li>Source: <code>sgl-project/sglang</code> clone, commit
-                  <code id="method-source-commit">—</code>; parser <code>v<span id="method-parser-version">—</span></code>
-                  (the clone's upstream AST <code>RegistryVisitor</code> plus upstream multimodal_gen
-                  path rules).</li>
-                <li>Generated <span id="method-generated">—</span> (Asia/Shanghai); dates aggregate in
-                  Asia/Shanghai.</li>
-                <li>History (NQ-17 D): daily snapshots at the last commit of each local day,
-                  reconstructed from real git history with the same parser/rules; 30- and 90-day
-                  windows. Missing history is shown as pending/degraded, never filled with zeros.
-                  NPU-Excluded is pending, so historical snapshots are not exclusion-deducted either.</li>
-                <li id="method-history"></li>
-                <li>Counts: the backend table counts enabled registrations (upstream parser); the
-                  headline and cards count unique enabled files. A file registered for several
-                  backends appears once per backend. Disabled tests are never counted as enabled.</li>
-              </ul>
-            </div>
+        <div class="card-body d-flex justify-content-between align-items-center flex-wrap gap-3">
+          <div>
+            <p class="mb-1">
+              The <a href="#npu-gap">NVIDIA Tests Not Run on NPU</a> list
+              (<span id="roadmap-gap-count">pending</span> files) is a backlog, not a verdict:
+              nothing about the hardware blocks those tests, they just have no
+              <code>register_npu_ci(...)</code>. The roadmap page sorts them into phases —
+              kernel suites, per-commit, multi-node, extra, nightly — and shows the coverage each
+              phase would buy, the runner time it costs, and the target NPU suite per file.
+            </p>
+            <small class="text-muted">
+              Coverage roadmap is not available in this dashboard yet: the gap list depends on the
+              pending NPU-Excluded rules (NQ-18) and the roadmap view is not migrated. This slot
+              stays empty rather than showing a guessed roadmap.
+            </small>
           </div>
+          <a href="#" class="btn btn-primary disabled" aria-disabled="true" tabindex="-1">
+            <i class="bi bi-map"></i> Open coverage roadmap
+          </a>
         </div>
       </div>
     </div>

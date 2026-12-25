@@ -1,0 +1,6 @@
+html2canvas@1.4.1 (npm package, https://www.npmjs.com/package/html2canvas)
+Vendored from cdn.jsdelivr.net/npm/html2canvas@1.4.1:
+  - html2canvas.min.js (198689 bytes; MIT)
+  - LICENSE
+Used only by the Nightly CI "Copy as image" buttons; loaded lazily from the local
+base path on first click (AMD's page loads the same library from a CDN).

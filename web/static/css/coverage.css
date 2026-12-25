@@ -1,20 +1,20 @@
-/* Coverage page styles.
+/* Coverage page styles (AMD Coverage 1:1 parity, NPU data only).
  *
  * The shared shell/AMD styles live in amd-style.css and app.css; this file only
  * adds Coverage-page layout tweaks (cards, scrollable tables, folder groups,
- * per-day detail rows, narrow-width behaviour). Mirroring the AMD Coverage page
- * structure: Bootstrap 5.3 + Bootstrap Icons + local Chart.js, no external
- * assets.
+ * per-day detail rows, Roadmap placeholder, narrow-width behaviour). Mirrors
+ * the AMD Coverage page structure: Bootstrap 5.3 + Bootstrap Icons + local
+ * Chart.js/html2canvas, no external assets.
  */
 
-#coverage-header .display-6 {
+#coverage-header .display-5 {
   font-size: 2.5rem;
   font-weight: 500;
   line-height: 1.15;
 }
 
-.coverage-subtitle {
-  max-width: 62rem;
+#coverage-header .breadcrumb {
+  font-size: 0.85rem;
 }
 
 .coverage-card .card-title {
@@ -31,8 +31,13 @@
   background-color: #e9ecef;
 }
 
-#coverage-header .badge code {
-  color: inherit;
+/* Header actions: AMD's Copy as image + three upstream link buttons. */
+.coverage-actions {
+  justify-content: flex-end;
+}
+
+.coverage-actions .btn {
+  white-space: nowrap;
 }
 
 /* Backend Summary */
@@ -46,8 +51,8 @@
   font-size: 0.85em;
 }
 
-#backend-note {
-  line-height: 1.45;
+#backend-footer {
+  line-height: 1.5;
 }
 
 #backend-chart-wrap canvas,
@@ -78,11 +83,16 @@
 }
 
 #tiers-notes {
-  line-height: 1.5;
+  line-height: 1.55;
+  display: block;
 }
 
 #tiers-notes code {
   word-break: break-word;
+}
+
+#tiers-pending-note {
+  line-height: 1.45;
 }
 
 /* Tests by Folder */
@@ -119,23 +129,25 @@
   min-width: 150px;
 }
 
-/* Grouped collapsible panels (NPU-only, Excluded, Gap) */
-#npu-only-body .table-responsive,
-#npu-excluded-body .table-responsive,
-#npu-gap-body .table-responsive {
+/* Grouped collapsible panels (Excluded, Gap, NPU-only) */
+#npu-excluded-groups .table-responsive,
+#npu-gap-groups .table-responsive,
+#npu-only-body .table-responsive {
   max-height: 320px;
   overflow-y: auto;
 }
 
-#npu-only-body code,
-#npu-excluded-body code,
-#npu-gap-body code {
+#npu-excluded-groups code,
+#npu-gap-groups code,
+#npu-only-body code {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-#npu-only-note {
-  line-height: 1.45;
+#npu-only-note,
+#npu-excluded-intro,
+#npu-gap-intro {
+  line-height: 1.5;
 }
 
 /* Disabled tests */
@@ -144,13 +156,17 @@
   word-break: break-word;
 }
 
-#disabled-filter {
-  min-width: 140px;
-}
-
-/* Coverage detail by day */
+/* Coverage detail by day (AMD shape: clickable rows + expanded PR detail) */
 .coverage-day-table td {
   vertical-align: middle;
+}
+
+.coverage-day-table tr.cbd-day:hover {
+  background-color: rgba(13, 110, 253, 0.05);
+}
+
+.coverage-day-table .cbd-chevron {
+  font-size: 0.7rem;
 }
 
 .coverage-day-table tr.cbd-detail td {
@@ -158,16 +174,19 @@
   border-top: 0;
 }
 
+/* The latest day with changes is expanded by default (AMD behaviour); a busy
+   day can hold dozens of files, so the expanded detail scrolls in place. */
+.day-detail-scroll {
+  max-height: 380px;
+  overflow-y: auto;
+}
+
 .coverage-day-table tr.cbd-detail code {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-.coverage-day-table .btn i {
-  font-size: 0.7rem;
-}
-
-/* Recently added */
+/* Recently added (AMD shape: File / Status / Platform / Test Category / Impact) */
 .recent-table td {
   vertical-align: middle;
 }
@@ -182,36 +201,29 @@
   white-space: nowrap;
 }
 
-/* Methodology */
-#methodology ul {
-  line-height: 1.5;
+/* Roadmap placeholder: keep AMD's card, disabled CTA. */
+#roadmap .btn.disabled {
+  pointer-events: none;
+  opacity: 0.55;
 }
 
-#methodology code {
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-/* Narrow screens: 2-up cards stay compact and tables scroll horizontally. */
+/* Narrow screens */
 @media (max-width: 767.98px) {
-  #coverage-header .display-6 {
+  #coverage-header .display-5 {
     font-size: 1.9rem;
   }
 
+  .coverage-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
   .coverage-card .card-title {
-    font-size: 1.5rem;
+    font-size: 1.75rem;
   }
 
   .coverage-card .card-body {
-    padding: 0.75rem 0.5rem;
-  }
-
-  .coverage-card h6 {
-    font-size: 0.78rem;
-  }
-
-  .coverage-card small {
-    font-size: 0.7rem;
+    padding: 0.85rem 0.6rem;
   }
 
   .card-header h5 {
@@ -222,37 +234,32 @@
   #folder-chart-wrap {
     min-height: 180px;
   }
-
-  #coverage-by-day .card-header small,
-  #coverage-trends-summary .small {
-    display: none;
-  }
 }
 
 @media (max-width: 575.98px) {
-  #coverage-header .display-6 {
+  #coverage-header .display-5 {
     font-size: 1.6rem;
   }
 
-  .coverage-subtitle {
-    font-size: 0.82rem;
+  #coverage-header .small {
+    font-size: 0.78rem;
   }
 
   .coverage-card .card-title {
-    font-size: 1.3rem;
+    font-size: 1.6rem;
   }
 
   .coverage-card .card-body {
-    padding: 0.6rem 0.4rem;
+    padding: 0.75rem 0.5rem;
   }
 
   .coverage-card .progress {
     height: 7px !important;
   }
 
-  #coverage-header .btn,
-  #coverage-header .badge {
+  .coverage-actions .btn {
     font-size: 0.72rem;
+    padding: 0.25rem 0.45rem;
   }
 
   .table {
@@ -263,11 +270,14 @@
     display: none;
   }
 
-  /* Narrow screens: drop secondary columns so the core numbers stay visible
-     without horizontal scrolling; remaining tables still scroll inside their
-     responsive wrappers. */
+  /* Tiers: keep Tier / NVIDIA / NPU / Coverage; hide Cadence, NV-only and
+     Not on NPU on phones; detail sub-rows are desktop-only. */
   #tiers-table th:nth-child(2),
-  #tiers-table td:nth-child(2) {
+  #tiers-table td:nth-child(2),
+  #tiers-table th:nth-child(4),
+  #tiers-table td:nth-child(4),
+  #tiers-table th:nth-child(6),
+  #tiers-table td:nth-child(6) {
     display: none;
   }
 
@@ -277,16 +287,27 @@
     font-size: 0.78rem;
   }
 
-  /* Keep the folder table to Folder / CUDA / NPU / Total at phone widths. */
-  .folder-table-scroll th:nth-child(3),
-  .folder-table-scroll td:nth-child(3),
+  .tier-detail-row {
+    display: none !important;
+  }
+
+  /* Folder table: keep Folder / CUDA / NPU / Total. */
+  .folder-table-scroll th:nth-child(4),
+  .folder-table-scroll td:nth-child(4),
   .folder-table-scroll th:nth-child(5),
   .folder-table-scroll td:nth-child(5) {
     display: none;
   }
 
-  .recent-table th:nth-child(5),
-  .recent-table td:nth-child(5) {
+  /* Backend table: hide the registration-only cadence ratios; the file-path
+     headline stays visible. Details cols still scroll horizontally when shown. */
+  .backend-pct-col {
+    display: none !important;
+  }
+
+  /* Recent changes: hide the empty Test Category placeholder on phones. */
+  .recent-table th:nth-child(4),
+  .recent-table td:nth-child(4) {
     display: none;
   }
 
@@ -304,5 +325,9 @@
   .coverage-day-table td {
     padding: 0.3rem 0.25rem;
     font-size: 0.76rem;
+  }
+
+  .day-detail-scroll {
+    max-height: 320px;
   }
 }

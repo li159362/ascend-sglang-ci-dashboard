@@ -48,25 +48,34 @@ SHELL_SCRIPTS = [
 ]
 COVERAGE_IDS = (
     "coverage-header",
-    "coverage-refresh",
+    "overview-shot",
     "coverage-loading",
     "coverage-error",
     "coverage-error-msg",
-    "coverage-retry",
     "coverage-content",
     "coverage-warnings",
-    "coverage-pending",
-    "coverage-caveats",
     "coverage-overview",
     "card-coverage",
     "card-coverage-bar",
+    "card-coverage-progress",
+    "card-coverage-detail",
     "card-npu",
+    "card-npu-detail",
+    "card-npu-only",
     "card-cuda",
+    "card-cuda-detail",
+    "card-cuda-note",
     "card-disabled",
+    "card-disabled-detail",
+    "card-disabled-note",
+    "backend-summary-table",
     "backend-summary-rows",
     "backend-toggle-details",
     "backend-chart-wrap",
     "backendChart",
+    "backend-chart-fallback",
+    "backend-footer",
+    "generated-at",
     "coverage-trends-days-label",
     "cov-btn-30-days",
     "cov-btn-90-days",
@@ -74,22 +83,35 @@ COVERAGE_IDS = (
     "coverage-trends-chart-wrap",
     "coverageTrendsChart",
     "coverage-trends-empty",
+    "tiers-table",
     "tiers-body",
+    "tiers-why",
     "tiers-pending-note",
     "tiers-toggle-details",
+    "tiers-notes",
     "folder-filter",
     "folder-summary-rows",
     "folderChart",
     "tests-by-folder",
-    "npu-only",
-    "npu-only-count",
+    "folder-empty",
     "npu-excluded",
     "npu-excluded-count",
+    "npuExcludedTable",
+    "npu-excluded-intro",
+    "npu-excluded-groups",
     "npu-gap",
     "npu-gap-count",
+    "npuGapTable",
+    "npu-gap-intro",
+    "npu-gap-groups",
+    "npu-only",
+    "npu-only-count",
+    "npu-only-note",
+    "npuOnlyTable",
+    "npu-only-body",
     "disabled-card",
     "disabled-count",
-    "disabled-filter",
+    "disabledTable",
     "disabled-rows",
     "coverage-by-day",
     "cbd-btn-7",
@@ -99,24 +121,43 @@ COVERAGE_IDS = (
     "recent-test-count",
     "showModifiedToggle",
     "recent-tests-content",
-    "methodology",
-    "methodology-rules",
-    "method-source-commit",
+    "roadmap",
+    "roadmap-gap-count",
 )
 PAGE_MARKERS = (
     "Coverage Overview",
+    "Home",
+    "Copy as image",
+    "ci_coverage_report.py",
+    "Daily workflow",
+    "test/registered",
+    "NPU vs NVIDIA Coverage",
+    "NPU Tests",
+    "NVIDIA Tests",
+    "Disabled Tests",
     "Coverage Trends",
     "Test Tiers (CUDA vs NPU)",
     "Tests by Folder",
-    "NPU-only Tests",
     "NPU-Excluded NVIDIA Tests",
     "NVIDIA Tests Not Run on NPU",
-    "Disabled Tests",
+    "NPU-only Tests",
     "Coverage detail by day",
     "Recently Added Tests",
-    "Methodology &amp; Data Sources",
-    "Test registration coverage",
-    "not code coverage",
+    "Roadmap",
+    "Open coverage roadmap",
+    "Test registration coverage, not code coverage",
+    "CI Coverage Overview",
+)
+# Removed in the AMD parity pass: custom top pending/caveat banners, refresh,
+# retry and methodology modules are not part of AMD's Coverage page.
+OLD_CUSTOM_HOOKS = (
+    "coverage-pending",
+    "coverage-caveats",
+    "coverage-refresh",
+    "coverage-retry",
+    "methodology",
+    "header-status",
+    "header-commit",
 )
 # External assets are forbidden in the page HTML; nav labels legitimately come
 # from the shared shell. (The shell-only nav test covers the "Backend Summary"
@@ -195,7 +236,25 @@ def test_served_coverage_page_uses_local_assets_and_expected_hooks(
         assert marker in html, f"missing page marker: {marker}"
     for hook in COVERAGE_IDS:
         assert f'id="{hook}"' in html, f"missing hook id={hook}"
+    for old_hook in OLD_CUSTOM_HOOKS:
+        assert f'id="{old_hook}"' not in html, f"old custom hook still served: {old_hook}"
     assert "bi-bar-chart-steps" in html
+    # AMD header controls: static anchors carry no external URL; the module
+    # fills the GitHub targets from the recorded source repo (so the HTML stays
+    # local-asset only and base_path-safe).
+    for key in ("report", "workflow", "registered"):
+        assert f'data-coverage-link="{key}"' in html, key
+    assert html.count('data-coverage-link="workflow"') == 2  # subtitle + Daily workflow
+    assert '<a href="#" class="btn btn-outline-secondary" data-coverage-link="report"' in html
+    assert '<a href="#" class="btn btn-outline-primary" data-coverage-link="workflow"' in html
+    assert '<a href="#" class="btn btn-outline-info" data-coverage-link="registered"' in html
+    assert 'class="btn btn-primary disabled" aria-disabled="true" tabindex="-1"' in html
+    # The runtime Backend Summary title is completed by JS (the static HTML says
+    # "Backend") so a coverage-only config never embeds the shared-nav word.
+    assert html.count("data-backend-title") == 2
+    assert "Backend Summary" not in html
+    assert "<h1 class=\"display-5 mb-1\">" in html
+    assert '<ol class="breadcrumb mb-0">' in html
 
     # Exact local asset stack (Chart.js is loaded on demand by the module so the
     # shared shell's script list stays unchanged); no external assets.
@@ -224,13 +283,30 @@ def test_served_coverage_page_uses_local_assets_and_expected_hooks(
         "/api/coverage/trends-days-",
         "/api/coverage/recently-added.json",
         'apiUrl("/static/vendor/chart.umd.min.js")',
+        'apiUrl("/static/vendor/html2canvas/html2canvas.min.js")',
         "window.AppShell",
         "Backend Summary",
+        "copyScreenshot",
+        "copyOverviewImage",
+        "data-coverage-link",
+        "ci-coverage-overview.yml",
         "https://github.com/",
     ):
         assert needle in js, f"coverage.js missing {needle!r}"
     assert "cdn" not in js.lower()
     assert "document.write" not in js
+
+    # Local Copy-as-image library (vendored html2canvas 1.4.1 + MIT license); no
+    # external asset is referenced by the page or the module.
+    status, headers, h2c = _get(f"{base_url}/static/vendor/html2canvas/html2canvas.min.js")
+    assert status == 200
+    assert "javascript" in headers.get("content-type", "")
+    assert len(h2c) > 100_000
+    assert b"html2canvas 1.4.1" in h2c[:400]
+    assert b"sourceMappingURL" not in h2c
+    status, headers, lic = _get(f"{base_url}/static/vendor/html2canvas/LICENSE")
+    assert status == 200
+    assert b"MIT License" in lic or b"Permission is hereby granted" in lic
 
     # Stylesheet is local and carries Coverage-specific rules, no imports or URLs.
     status, headers, css_body = _get(f"{base_url}/static/css/coverage.css")
@@ -240,6 +316,8 @@ def test_served_coverage_page_uses_local_assets_and_expected_hooks(
     css = css_body.decode("utf-8")
     assert ".coverage-card" in css
     assert ".folder-table-scroll" in css
+    assert ".day-detail-scroll" in css
+    assert ".tier-detail-row" in css
     assert "@import" not in css
     assert "http" not in css.lower()
 
