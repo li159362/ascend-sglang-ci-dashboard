@@ -36,6 +36,8 @@
 
 在 `/home/lxb/project/ascend-sglang-ci-dashboard/` 下：
 
+> 以下业务/调研文件（`昇腾SGLang-CI看板*`、`AMD-Day0-*`）**仅本地保留**：已加入 `.gitignore`，从 `main`/历史中清除并 force-push，不在公开仓库。
+
 - `昇腾SGLang-CI看板-功能清单-全页面.xlsx`
   - 18 个页面 sheet，139 行功能
   - 每个页面 1 个 sheet
@@ -196,6 +198,12 @@ http://127.0.0.1:8899/sglang-ci/
   在 `.superpowers/sdd/2026-12-24-nightly-ci/`（`ui-clone-amd-report.md`、`ui-clone-smoke.txt`、`ui-clone-amd-*.png`）。
 
 
+
+
+**内部资料仅本地（2026-12-25）**
+- 用户要求 `昇腾SGLang-CI看板*`（含需业务确认事项.xlsx、调研报告、样例/功能清单）与 `AMD-Day0-昇腾缺口-流程图.png` 只保留本地、不提交远程。
+- 已加 `.gitignore`（`昇腾SGLang-CI看板*`、`AMD-Day0-*`）；`git rm --cached` 并从所有历史提交中重写（filter-branch --index-filter），force-push `main` 与 `feat/nightly-ci`；本地文件保留并另备份于 `C:/Users/lxb/.dsh/tmp/internal-docs-backup`。
+- 验证：远程 root 无这些文件；`main` 历史无这些路径；当前分支/历史干净。**注意**：GitHub 对旧的无引用 commit 可能仍按 SHA 短暂/缓存可访问（如旧 `b1e09a1`），如要求彻底不可访问需删除重建仓库或联系 GitHub Support 清理缓存。
 
 ### 3.3 AMD 前端完全对齐（Option A，2026-12-25）与上线
 

@@ -17,7 +17,7 @@ fake data. Bootstrap 5.3.0, Bootstrap Icons 1.11.0, AMD's `style.css` and Chart.
 locally; nothing is fetched from a CDN. Summary, Benchmarks, Docker Images and Runner Health are not in
 this release (their navbar tabs are disabled "Coming soon"). The upstream `Ascend/sglang` fork is out of
 scope. The 8 remaining business questions are tracked in the `待业务确认` sheet of
-`昇腾SGLang-CI看板-需业务确认事项.xlsx`.
+the local-only `昇腾SGLang-CI看板-需业务确认事项.xlsx` (not committed; internal business/research files are gitignored and stay local).
 
 ### 2026-12-25 AMD full parity (Option A)
 
@@ -371,6 +371,7 @@ is used; everything under `web/static/` is local:
 ## Deploy (GitHub Pages, 20-minute refresh)
 
 - Public repo: <https://github.com/li159362/ascend-sglang-ci-dashboard>
+- Internal business/research files (`昇腾SGLang-CI看板*`, `AMD-Day0-*`) are **local-only**, ignored by git, and were purged from the public git history (see HANDOFF); they are not in the remote tree.
 - Pages URL: <https://li159362.github.io/ascend-sglang-ci-dashboard/>
   (project Pages; the workflow builds with `--base-path /ascend-sglang-ci-dashboard`).
 - Workflow: `.github/workflows/collect-deploy.yml` (restores `data/cache`, updates the
@@ -580,8 +581,8 @@ site/                 generated static site + API JSON (gitignored)
   `coverage-*.png`, `npu-prs-*.png`, `day0-*.png` and smoke logs (local, gitignored). Real data in
   `site/api/coverage/` (sglang `85f2e2f…`), `site/api/npu-prs/` (1,541 merged / 616 open / 18,572
   upstream) and `site/api/day0/status.json` (pending; 240 recipes parsed).
-- Business confirmations: `昇腾SGLang-CI看板-需业务确认事项.xlsx` — `补充确认事项` (21 answered) and
-  `待业务确认` (8 pending), plus `docs/design/05-decisions.md` §7.
+- Business confirmations: local-only `昇腾SGLang-CI看板-需业务确认事项.xlsx` — `补充确认事项` (21 answered) and
+  `待业务确认` (8 pending), not committed; decisions are summarized in `docs/design/05-decisions.md` §7.
 
 ## Documentation map
 
@@ -592,5 +593,5 @@ site/                 generated static site + API JSON (gitignored)
 - Implementation plan: `docs/plans/2026-12-24-nightly-ci.md`, `docs/plans/2026-12-24-multi-page-framework.md`
 - Review log / acceptance evidence: `docs/design/04-review-log.md`
 - Other specs: `docs/specs/001-coverage/spec.md`, `003-day0/spec.md`, `004-npu-prs/spec.md`
-- Business confirmations: `昇腾SGLang-CI看板-需业务确认事项.xlsx`
+- Business confirmations: local-only `昇腾SGLang-CI看板-需业务确认事项.xlsx` (not committed)
 - Handoff: `HANDOFF.md`

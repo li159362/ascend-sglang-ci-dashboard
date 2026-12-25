@@ -41,11 +41,11 @@ GitHub Pages: https://li159362.github.io/<repo>/
 ## 3. 仓库与部署设计
 
 - 仓库：`li159362/ascend-sglang-ci-dashboard`（public）；`main` 为默认分支；把 `feat/nightly-ci` 合并进 `main` 后推送。
-- 单仓包含：全部源码、采集器、测试、文档、业务确认表；**因为 user 已确认仓库可以公开**。若以后要收回内部资料，再拆私有源仓 + 公开站点仓（AMD 模式）。
+- 单仓包含：全部源码、采集器、测试、技术文档；**internal 业务/调研资料（`昇腾SGLang-CI看板*`、`AMD-Day0-*`）只保留本地、已 gitignore 并从历史清除**，不进公开仓。若以后要收回更多内部资料，再拆私有源仓 + 公开站点仓（AMD 模式）。
 - 构建产物不提交：`site/` 仍 gitignore；Actions 每次构建后用 Pages artifact 部署，不把 12MB+ 的 `api/` 写进 git 历史。
 - `base_path`：项目 Pages 地址是 `https://li159362.github.io/<repo>/`，需把 `config/app.yml` 的 `base_path` 改为 `/<repo>`，并同步测试/导航/API 路径；如果绑自定义域名或用户站根路径，则保持空。
 - Pages：Settings → Pages → Source = GitHub Actions；workflow 权限 `contents: read`、`pages: write`、`id-token: write`；environment `github-pages`。
-- 公开仓库会公开 `昇腾SGLang-CI看板-需业务确认事项.xlsx` 等内部资料（用户已同意）；token/secret 永远不进仓库。
+- 公开仓库只有代码/技术文档/构建产物；业务确认表与调研报告本地保留、不提交；token/secret 永远不进仓库。
 
 ## 4. 20 分钟刷新下的运行时预算
 
