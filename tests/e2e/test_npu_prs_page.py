@@ -1,5 +1,6 @@
 """End-to-end loopback tests for the NPU PRs page and published JSON.
 
+Option A (2026-12-25): the page mirrors AMD's PR Tracker 1:1 with NPU data.
 Builds the real static site into a temporary directory, publishes a snapshot
 through the real collector service against the in-memory fake GitHub, serves
 the tree with ``python -m http.server`` on an ephemeral loopback port, and
@@ -41,27 +42,18 @@ EXPECTED_STYLESHEETS = [
     "/static/css/app.css",
     "/static/css/npu-prs.css",
 ]
+# AMD PR Tracker mirror (option A): header/repo row, By Section (14 slots),
+# Merged per Day, PRs by Author, NPU PRs card (Merged 7d/14d + Open), plus the
+# per-module loading/error hooks. No custom summary cards, search boxes or
+# page-level spinner/error gate (AMD has none).
 PAGE_HOOKS = (
     "npu-prs-header",
     "npu-prs-pending",
-    "main-loading",
-    "main-error",
-    "dashboard",
     "npu-prs-warnings",
-    "npu-prs-coverage",
-    "summary-cards",
-    "summary-merged",
-    "summary-merged-value",
-    "summary-merged-note",
-    "summary-open",
-    "summary-open-value",
-    "summary-open-note",
-    "summary-contributors",
-    "summary-contributors-value",
-    "summary-contributors-note",
-    "summary-avg",
-    "summary-avg-value",
-    "summary-avg-note",
+    "repo-buttons",
+    "link-upstream",
+    "link-npu-search",
+    "repo-sglang",
     "section-card",
     "section-window",
     "section-tiles",
@@ -80,21 +72,29 @@ PAGE_HOOKS = (
     "trend-status",
     "trend-chart-box",
     "trend-chart",
+    "trend-note",
     "author-card",
     "author-window",
     "author-status",
     "author-table",
     "author-summary",
     "author-rows",
+    "author-note",
     "prs-card",
+    "prs-updated-time",
+    "npu-prs-refresh",
+    "prTabs",
     "merged-tab",
     "merged-count",
     "open-tab",
     "open-count",
+    "prTabsContent",
     "merged-pane",
     "open-pane",
     "prs-filter-info",
-    "merged-search",
+    "merged-ranges",
+    "merged-range-7",
+    "merged-range-14",
     "prs-pagination",
     "prs-loading",
     "prs-empty",
@@ -104,15 +104,23 @@ PAGE_HOOKS = (
     "open-prs-empty",
     "open-prs-table",
     "open-prs-filter-info",
-    "open-search",
     "open-prs-pagination",
     "open-prs-rows",
-    "npu-prs-refresh",
-    "prs-updated-time",
-    "link-upstream",
-    "link-npu-search",
-    "repo-buttons",
-    "prTabs",
+    "open-note",
+)
+# Removed custom modules that AMD does not have (option A).
+REMOVED_CUSTOM_HOOKS = (
+    "main-loading",
+    "main-error",
+    "dashboard",
+    "npu-prs-coverage",
+    "summary-cards",
+    "summary-merged",
+    "summary-open",
+    "summary-contributors",
+    "summary-avg",
+    "merged-search",
+    "open-search",
 )
 
 
@@ -182,7 +190,7 @@ def served(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
                 stream.close()
 
 
-def test_served_npu_prs_page_has_amd_tracker_hooks_and_local_assets(served) -> None:
+def test_served_npu_prs_page_mirrors_amd_tracker_with_npu_data(served) -> None:
     base_url = served["base_url"]
     status, headers, body = http_get(f"{base_url}/npu-prs/")
     assert status == 200
@@ -198,6 +206,8 @@ def test_served_npu_prs_page_has_amd_tracker_hooks_and_local_assets(served) -> N
     assert links == EXPECTED_STYLESHEETS
     assert "http://" not in html and "https://" not in html
     assert "cdn" not in html.lower()
+    # NPU-only page: no NVIDIA or ROCm pipeline content (AMDs are layout slots,
+    # real PR titles/labels may contain those words at runtime).
     assert "nvidia" not in html.lower()
     assert "rocm" not in html.lower()
 
@@ -208,6 +218,11 @@ def test_served_npu_prs_page_has_amd_tracker_hooks_and_local_assets(served) -> N
     assert re.search(r'<a class="nav-link active" href="/npu-prs/" aria-current="page">', html)
     for hook in PAGE_HOOKS:
         assert f'id="{hook}"' in html, f"missing hook id={hook}"
+    for removed in REMOVED_CUSTOM_HOOKS:
+        assert f'id="{removed}"' not in html, f"custom module not on AMD page: {removed}"
+
+    # AMD structure 1:1 with NPU data: repo row, By Section slots, chart
+    # criteria/ranges, author roles, merged 7d/14d, open snapshot columns.
     for text in (
         "By Section",
         "Merged per Day",
@@ -215,24 +230,63 @@ def test_served_npu_prs_page_has_amd_tracker_hooks_and_local_assets(served) -> N
         "NPU PRs",
         "Merged",
         "Open",
-        "Uncategorized",
-        "label:npu",
-        "pending",
+        "Unassigned",
+        "Pending",
+        "Pending business confirmation",
+        "P-04",
+        "P-05",
+        "NQ-13",
+        "SGLang",
+        "Mono",
+        "Miles",
+        "AITER",
+        "MORI",
+        "InferenceX",
+        "Internal",
+        "sglang-ci",
+        "sglang-ci-bot",
+        "SGLang Upstream",
+        "Search NPU PRs",
+        "People",
+        "Tag",
+        "Title",
+        "Related",
         "7d",
+        "14d",
         "30d",
         "90d",
         "1y",
         "2y",
         "YTD",
-        "Search #, title, author, label",
+        "Total",
+        "Author",
+        "Co-auth",
+        "Review",
+        "Merged",
+        "Created",
+        "Updated",
+        "Labels",
+        "AI Review",
+        "label:npu",
+        "run-ci-npu-extra",
         "Asia/Shanghai",
         "draft",
-        "run-ci-npu-extra",
     ):
         assert text in html, f"page is missing {text!r}"
-    # The page must not switch to NVIDIA or AMD section vocabulary.
-    for forbidden in ("nvidia", "rocm", "aiter", "kernels", "MI300", "Cause & Fix", "AI Review"):
-        assert forbidden not in html, f"unexpected content on NPU PRs page: {forbidden}"
+    # Pending business items stay honest: AMD slots are placeholders, never
+    # numeric counts; repo placeholders are disabled; no NPU section vocabulary
+    # is claimed.
+    assert html.count("Pending business confirmation (P-04)") == 8
+    assert html.count("title=\"Pending business confirmation (P-04)") >= 7
+    assert re.search(r'data-repo="sgl-project/sglang" aria-pressed="true"', html)
+    assert "AMD-layout placeholders" in html
+    assert "12 AMD layout slots are Pending placeholders with no counts" in html
+    assert "every NPU PR is Unassigned" in html
+    assert "label:npu only" in html
+    # Only the shared nav's 4 Coming-soon spans carry aria-disabled; the page
+    # itself uses real disabled buttons/JS-rendered pending slots.
+    assert html.count('aria-disabled="true"') == 4, "unexpected aria-disabled placeholders in static HTML"
+    assert "type=\"search\"" not in html, "AMD's lists have no search boxes"
 
     # Local assets are served and carry the page behaviour.
     status, headers, js = http_get(f"{base_url}/static/js/npu-prs.js")
@@ -245,12 +299,19 @@ def test_served_npu_prs_page_has_amd_tracker_hooks_and_local_assets(served) -> N
         b"upstream.json",
         b"globalThis.Chart",
         b"new ChartCtor",
+        b"Data unavailable",
+        b"Open PR snapshot unavailable",
+        b"showing NPU only",
+        b"section-tile pending",
+        b"label-scroll",
+        b"authorSearchUrl",
+        b"AI Review is not available for NPU PRs",
+        b"data-page=",
     ):
         assert marker in js, f"npu-prs.js missing {marker!r}"
     assert b"nvidia" not in js.lower()
-    assert b"data-retry-merged" in js
-    assert b"data-retry-open" in js
-    assert b"data-page=" in js
+    assert b"main-error" not in js
+    assert b"summary-cards" not in js
 
     status, headers, render_js = http_get(f"{base_url}/static/js/npu-prs-render.js")
     assert status == 200 and "javascript" in headers.get("content-type", "")
@@ -258,16 +319,34 @@ def test_served_npu_prs_page_has_amd_tracker_hooks_and_local_assets(served) -> N
         b"export function resolveWindow",
         b"export function buildTrendSeries",
         b"export function buildAuthorRows",
-        b"export function filterPrs",
-        b"export function paginate",
-        b"export function coverageNote",
+        b"export function sectionTiles",
         b"export function sectionBadges",
+        b"export function labelBadges",
+        b"export function paginate",
+        b"export function formatDate",
+        b"export function formatClock",
+        b"export function authorSearchUrl",
+        b"export const PENDING_SECTION_SLOTS",
+        b"export const PAGE_SIZE = 50",
     ):
         assert exported in render_js, f"render module missing {exported!r}"
+    assert b"GMT+8 " in render_js
     assert b"nvidia" not in render_js.lower()
 
     for path, markers in (
-        ("/static/css/npu-prs.css", (b".section-tile", b".author-scroll", b".pr-summary-card", b".pr-search-box")),
+        (
+            "/static/css/npu-prs.css",
+            (
+                b".section-tile",
+                b".section-tile.pending",
+                b".author-scroll",
+                b".rank-unavailable",
+                b".label-scroll",
+                b".pr-table",
+                b".pr-review-btn",
+                b".pending-note",
+            ),
+        ),
         ("/static/css/amd-style.css", (b".card-header",)),
         ("/static/css/app.css", (b".navbar-brand__tag",)),
     ):
@@ -368,16 +447,32 @@ def test_base_path_prefixes_page_assets_and_links(tmp_path: Path) -> None:
     assert '"base_path": "/sglang-ci"' in html
 
 
-def test_page_error_hooks_exist_without_published_json(tmp_path: Path) -> None:
+def test_page_renders_skeleton_and_per_module_error_hooks_without_json(tmp_path: Path) -> None:
     site_dir = tmp_path / "site"
     build_site(WEB_DIR, site_dir, load_app_config(APP_CONFIG_PATH))
     html = (site_dir / "npu-prs" / "index.html").read_text(encoding="utf-8")
-    # Without JSON the page still serves its shell; the controller shows the
-    # loading -> error state with a Retry button instead of fabricating data.
-    assert 'id="main-loading"' in html
-    assert 'id="main-error"' in html and 'class="d-none"' in html
-    assert 'id="dashboard" class="d-none"' in html
     assert not (site_dir / "api" / "npu-prs" / "merged-trend.json").exists()
-    assert "NPU PR data is not available yet" in (
-        (REPO_ROOT / "web" / "static" / "js" / "npu-prs.js").read_text(encoding="utf-8")
-    )
+    # AMD-style per-module loading/error states: the skeleton renders
+    # immediately and each source settles independently (no page-level gate).
+    for hook in (
+        "trend-status",
+        "author-status",
+        "prs-loading",
+        "prs-empty",
+        "open-prs-loading",
+        "open-prs-empty",
+        "npu-prs-warnings",
+        "section-tiles",
+    ):
+        assert f'id="{hook}"' in html
+    assert 'id="main-loading"' not in html
+    assert 'id="main-error"' not in html
+    assert 'id="dashboard"' not in html
+    js = (REPO_ROOT / "web" / "static" / "js" / "npu-prs.js").read_text(encoding="utf-8")
+    for message in (
+        "Data unavailable:",
+        "Open PR snapshot unavailable.",
+        "showing NPU only",
+        "upstream background loading",
+    ):
+        assert message in js, message

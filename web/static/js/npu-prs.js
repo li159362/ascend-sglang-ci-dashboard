@@ -1,40 +1,48 @@
-/* NPU PRs page controller.
+/* NPU PRs page controller — mirrors AMD's PR Tracker (option A, 2026-12-25).
  *
- * Mirrors the upstream PR tracker layout for NPU data only: summary cards,
- * section tiles beside the merged-per-day chart (upstream grey + NPU red),
- * a sticky PRs-by-Author card, and merged/open PR tables with search and
- * pagination. Data comes from the published static snapshot:
+ * AMD structure 1:1 with NPU data only:
+ *   header H1 + breadcrumb + repo row (SGLang active; other repo/Internal
+ *   buttons are disabled P-04 placeholders) + quick links;
+ *   By Section (All NPU PRs + AMD's 12 section names as Pending P-05 slots +
+ *   Unassigned; merged counts over the merged-list window 7d/14d);
+ *   Merged per Day (criteria People/Tag/Title/Related with Tag active; chart
+ *   range 7d/30d/90d/1y/2y/YTD, default 30d; upstream grey + NPU red);
+ *   PRs by Author (AMD columns Total/Author/Co-auth/Review/Merged; only
+ *   Author/Total are collected; the other roles show — placeholders; default
+ *   rank Total; expandable rows; GitHub search links);
+ *   NPU PRs card: Merged (range 7d/14d default 14d, 50/page, AMD table) and
+ *   Open (snapshot, 50/page, AMD columns incl. Updated — and AI Review
+ *   disabled Review placeholder).
  *
- *   /api/npu-prs/merged-trend.json   (required: window, PRs, stats, rules)
- *   /api/npu-prs/open.json           (open snapshot; unavailable-safe)
- *   /api/npu-prs/upstream.json       (unfiltered upstream background line)
- *
- * Confirmed rules are encoded in npu-prs-render.js: label:npu only, Shanghai
- * merged days, 7d/30d/90d/1y/2y/YTD with 2y clamped to available coverage,
- * open snapshot including draft/bot, closed-unmerged excluded, sections
- * pending/Uncategorized. One window drives the cards, chart, authors and the
- * merged list; open PRs are a current snapshot and are not windowed.
+ * Loading/error states are per module like AMD: the page skeleton renders
+ * immediately; each source (merged-trend.json, open.json, upstream.json) settles
+ * independently. A merged-trend failure leaves the open tab usable and shows
+ * "Data unavailable: …" in the chart/author/list; an open failure shows its
+ * alert; an upstream failure leaves the NPU-only chart with a note. Missing
+ * data is never shown as 0: loading is "…" and unavailable is "—".
  *
  * No external scripts or network calls: only same-origin assets and JSON under
- * the configured base path. All snapshot reads use cache: "no-store" so the
- * refresh button and Retry fetch the latest published files.
+ * the configured base path. Snapshot reads use cache: "no-store" so Refresh
+ * re-reads the latest published files. All upstream strings are escaped.
  */
 
 import {
-  DEFAULT_WINDOW,
+  AUTHOR_COLUMNS,
+  AUTHOR_SUPPORTED_RANKS,
+  DEFAULT_MERGED_WINDOW,
+  DEFAULT_TREND_WINDOW,
+  MERGED_WINDOW_KEYS,
   NPU_COLOR,
   OTHER_UPSTREAM_COLOR,
   PAGE_SIZE,
-  WINDOW_KEYS,
+  TREND_WINDOW_KEYS,
   authorSearchUrl,
   authorSummary,
   buildAuthorRows,
   buildTrendSeries,
   bucketTitle,
-  coverageNote,
-  draftBadge,
   escapeHtml,
-  filterPrs,
+  formatClock,
   formatCount,
   formatDate,
   formatDateTime,
@@ -45,38 +53,36 @@ import {
   mergedInWindow,
   pageNumbers,
   paginate,
+  rangeLabel,
   resolveWindow,
   safeUrl,
   sectionBadges,
   sectionLabel,
   sectionTiles,
   wantsWeekly,
-  windowStats,
   windowTitle,
 } from "./npu-prs-render.js";
 
 const DASH = "\u2014";
 const DEFAULT_REPO = "sgl-project/sglang";
 const shell = window.AppShell || {};
-const appUrl =
-  typeof shell.appUrl === "function"
-    ? shell.appUrl
-    : (path) => path || "/";
+const appUrl = typeof shell.appUrl === "function" ? shell.appUrl : (path) => path || "/";
 
 const state = {
   trend: null,
   open: null,
-  openError: "",
-  openLoading: true,
   upstream: null,
+  mergedStatus: "loading", // "loading" | "ok" | "error"
+  openStatus: "loading",
+  upstreamStatus: "loading",
+  mergedError: "",
+  openError: "",
   upstreamError: "",
-  upstreamLoading: true,
-  windowKey: DEFAULT_WINDOW,
-  section: "all",
-  authorRank: "merged",
+  trendWindowKey: DEFAULT_TREND_WINDOW,
+  mergedWindowKey: DEFAULT_MERGED_WINDOW,
+  section: "all", // "all" | "none" | configured section id
+  authorRank: "total", // "total" | "authored"
   expandedAuthors: new Set(),
-  mergedQuery: "",
-  openQuery: "",
   mergedPage: 1,
   openPage: 1,
   requestId: 0,
@@ -91,9 +97,15 @@ function el(id) {
   return document.getElementById(id);
 }
 
-function show(node) {
+function setText(node, text) {
   if (node) {
-    node.style.display = "";
+    node.textContent = text;
+  }
+}
+
+function show(node, display = "") {
+  if (node) {
+    node.style.display = display;
   }
 }
 
@@ -103,10 +115,10 @@ function hide(node) {
   }
 }
 
-function setText(node, text) {
-  if (node) {
-    node.textContent = text;
-  }
+function loadingHtml(text, tone) {
+  return `<div class="d-flex align-items-center mb-2"><div class="spinner-border spinner-border-sm text-${tone} me-2" role="status"></div><span>${escapeHtml(
+    text
+  )}</span></div><div class="progress" style="height: 6px;"><div class="progress-bar progress-bar-striped progress-bar-animated bg-${tone}" role="progressbar" style="width: 100%"></div></div>`;
 }
 
 /* --- snapshot loading ------------------------------------------------------ */
@@ -137,134 +149,65 @@ async function fetchJson(file) {
   return payload;
 }
 
-function showLoading() {
-  const loading = el("main-loading");
-  const dashboard = el("dashboard");
-  const mainError = el("main-error");
-  if (dashboard) {
-    dashboard.classList.add("d-none");
-  }
-  if (mainError) {
-    mainError.classList.add("d-none");
-  }
-  if (loading) {
-    loading.classList.remove("d-none");
-  }
+async function loadAll() {
+  const requestId = ++state.requestId;
+  state.mergedStatus = "loading";
+  state.openStatus = "loading";
+  state.upstreamStatus = "loading";
+  state.mergedError = "";
+  state.openError = "";
+  state.upstreamError = "";
+  state.trend = null;
+  state.open = null;
+  state.upstream = null;
+  state.expandedAuthors = new Set();
+  state.mergedPage = 1;
+  state.openPage = 1;
+  state.section = normalizeSection(state.section);
   const refresh = el("npu-prs-refresh");
   if (refresh) {
     refresh.disabled = true;
   }
-}
+  renderAll();
 
-function showFatalError(error) {
-  const message = error && error.message ? error.message : String(error);
-  const loading = el("main-loading");
-  const dashboard = el("dashboard");
-  const mainError = el("main-error");
-  if (loading) {
-    loading.classList.add("d-none");
+  const settle = (file) =>
+    fetchJson(file).then(
+      (data) => ({ ok: true, data }),
+      (error) => ({ ok: false, error })
+    );
+  const [merged, open, upstream] = await Promise.all([
+    settle("merged-trend.json"),
+    settle("open.json"),
+    settle("upstream.json"),
+  ]);
+  if (requestId !== state.requestId) {
+    return;
   }
-  if (dashboard) {
-    dashboard.classList.add("d-none");
+  if (merged.ok) {
+    state.trend = merged.data;
+    state.mergedStatus = "ok";
+  } else {
+    state.mergedError = (merged.error && merged.error.message) || "merged-trend.json could not be loaded";
+    state.mergedStatus = "error";
   }
-  if (mainError) {
-    mainError.classList.remove("d-none");
-    mainError.innerHTML = `<div class="alert alert-danger d-flex align-items-start gap-2" role="alert">
-      <i class="bi bi-exclamation-triangle mt-1"></i>
-      <div>
-        <strong>NPU PR data is not available yet.</strong>
-        <div class="small mt-1">Could not load the published snapshot: ${escapeHtml(message)}</div>
-        <div class="small text-muted mt-1">Run the NPU PRs collector to publish <code>api/npu-prs/merged-trend.json</code>, then reload this page.</div>
-        <button type="button" class="btn btn-sm btn-outline-danger mt-2" data-retry-merged><i class="bi bi-arrow-clockwise"></i> Retry</button>
-      </div>
-    </div>`;
+  if (open.ok) {
+    state.open = open.data;
+    state.openStatus = "ok";
+  } else {
+    state.openError = (open.error && open.error.message) || "open.json could not be loaded";
+    state.openStatus = "error";
   }
-  if (shell.setUpdatedAt) {
-    shell.setUpdatedAt("");
+  if (upstream.ok) {
+    state.upstream = upstream.data;
+    state.upstreamStatus = "ok";
+  } else {
+    state.upstreamError = (upstream.error && upstream.error.message) || "upstream.json could not be loaded";
+    state.upstreamStatus = "error";
   }
-  const refresh = el("npu-prs-refresh");
+  state.section = normalizeSection(state.section);
   if (refresh) {
     refresh.disabled = false;
   }
-}
-
-function showDashboard() {
-  const loading = el("main-loading");
-  const mainError = el("main-error");
-  const dashboard = el("dashboard");
-  if (loading) {
-    loading.classList.add("d-none");
-  }
-  if (mainError) {
-    mainError.classList.add("d-none");
-  }
-  if (dashboard) {
-    dashboard.classList.remove("d-none");
-  }
-}
-
-async function loadAll() {
-  const requestId = ++state.requestId;
-  showLoading();
-  const mergedPromise = fetchJson("merged-trend.json");
-  const openPromise = fetchJson("open.json").then(
-    (data) => ({ ok: true, data }),
-    (error) => ({ ok: false, error })
-  );
-  const upstreamPromise = fetchJson("upstream.json").then(
-    (data) => ({ ok: true, data }),
-    (error) => ({ ok: false, error })
-  );
-
-  let merged;
-  try {
-    merged = await mergedPromise;
-  } catch (error) {
-    if (requestId === state.requestId) {
-      showFatalError(error);
-    }
-    return;
-  }
-  if (requestId !== state.requestId) {
-    return;
-  }
-  state.trend = merged;
-  state.open = null;
-  state.openError = "";
-  state.openLoading = true;
-  state.upstream = null;
-  state.upstreamError = "";
-  state.upstreamLoading = true;
-  state.expandedAuthors = new Set();
-  state.mergedPage = 1;
-  state.openPage = 1;
-  state.windowKey = WINDOW_KEYS.includes(state.windowKey) ? state.windowKey : DEFAULT_WINDOW;
-  state.section = normalizeSection(state.section);
-  showDashboard();
-  renderAll();
-
-  const [openResult, upstreamResult] = await Promise.all([openPromise, upstreamPromise]);
-  if (requestId !== state.requestId) {
-    return;
-  }
-  state.openLoading = false;
-  state.upstreamLoading = false;
-  if (openResult.ok) {
-    state.open = openResult.data;
-    state.openError = "";
-  } else {
-    state.open = null;
-    state.openError = openResult.error && openResult.error.message ? openResult.error.message : "open.json could not be loaded";
-  }
-  if (upstreamResult.ok) {
-    state.upstream = upstreamResult.data;
-    state.upstreamError = "";
-  } else {
-    state.upstream = null;
-    state.upstreamError = upstreamResult.error && upstreamResult.error.message ? upstreamResult.error.message : "upstream.json could not be loaded";
-  }
-  state.mergedPage = 1;
-  state.openPage = 1;
   renderAll();
 }
 
@@ -282,31 +225,13 @@ function repoName() {
   return DEFAULT_REPO;
 }
 
-function currentWindow() {
-  if (!state.trend) {
-    return null;
-  }
-  return resolveWindow(state.trend, state.windowKey) || resolveWindow(state.trend, DEFAULT_WINDOW);
-}
-
-function openDocOrNull() {
-  return state.open && state.open.available !== false ? state.open : null;
-}
-
-/* Label for PR-list sentences ("merged NPU PRs", "open Uncategorized PRs")
- * so the default section does not read "merged All NPU PRs PRs". */
-function sectionPrLabel(section) {
-  if (!section || section === "all") {
-    return "NPU";
-  }
-  const label = sectionLabel(state.trend, section);
-  return label === "All NPU PRs" ? "NPU" : label;
-}
-
 function normalizeSection(section) {
   const wanted = typeof section === "string" && section ? section : "all";
-  if (wanted === "all" || wanted === "uncategorized") {
-    return wanted;
+  if (wanted === "all") {
+    return "all";
+  }
+  if (wanted === "none" || wanted === "uncategorized") {
+    return "none";
   }
   const sections = state.trend && Array.isArray(state.trend.sections) ? state.trend.sections : [];
   return sections.some((entry) => entry && entry.id === wanted) ? wanted : "all";
@@ -317,80 +242,53 @@ function sectionFromHash() {
   return match ? match[1] : "all";
 }
 
-function windowLabelForWindow(window) {
-  if (!window) {
-    return "";
+function currentTrendWindow() {
+  if (state.mergedStatus !== "ok" || !state.trend) {
+    return null;
   }
-  if (window.limited) {
-    return `${window.label} requested, ${window.days} covered days`;
-  }
-  if (window.ytd) {
-    return `YTD (${window.days} days)`;
-  }
-  return `the last ${window.days} days`;
+  const key = TREND_WINDOW_KEYS.includes(state.trendWindowKey) ? state.trendWindowKey : DEFAULT_TREND_WINDOW;
+  return resolveWindow(state.trend, key) || resolveWindow(state.trend, DEFAULT_TREND_WINDOW);
 }
 
-/* Short label for card notes and headers, e.g. "last 30 days", "YTD · 358
- * days" or "2y requested · 365 covered days". */
-function windowLabelShort(window) {
-  if (!window) {
-    return "";
+function currentMergedWindow() {
+  if (state.mergedStatus !== "ok" || !state.trend) {
+    return null;
   }
-  if (window.limited) {
-    return `${window.label} requested \u00b7 ${window.days} covered days`;
-  }
-  if (window.ytd) {
-    return `YTD \u00b7 ${window.days} days`;
-  }
-  return `last ${window.days} days`;
+  const key = MERGED_WINDOW_KEYS.includes(state.mergedWindowKey) ? state.mergedWindowKey : DEFAULT_MERGED_WINDOW;
+  return resolveWindow(state.trend, key) || resolveWindow(state.trend, DEFAULT_MERGED_WINDOW);
 }
 
-function windowShortTag(window) {
-  if (!window) {
-    return "";
+function openAvailable() {
+  return state.openStatus === "ok" && !!state.open && state.open.available !== false;
+}
+
+function destroyChart() {
+  if (state.chart) {
+    try {
+      state.chart.destroy();
+    } catch (error) {
+      /* a disposed canvas must not stop the page */
+    }
+    state.chart = null;
   }
-  if (window.limited) {
-    return `${window.label} (${window.days} covered days)`;
-  }
-  if (window.ytd) {
-    return "YTD";
-  }
-  return window.label;
 }
 
 /* --- render orchestration -------------------------------------------------- */
 
 function renderAll() {
-  if (!state.trend) {
-    return;
-  }
-  const window = currentWindow();
-  if (!window) {
-    return;
-  }
-  state.windowKey = window.key;
-  renderWindowButtons();
-  renderLinksAndNotes();
+  renderLinks();
+  renderTrendButtons();
+  renderMergedRangeButtons();
   renderWarnings();
-  renderCoverage(window);
-  renderSummary(window);
-  renderSectionTiles(window);
-  renderAuthors(window);
-  renderTrend(window);
-  renderMergedList(window);
+  renderTiles();
+  renderTrend();
+  renderAuthors();
+  renderMergedList();
   renderOpenList();
-  updateUpdatedTime();
+  renderUpdatedTime();
 }
 
-function renderWindowButtons() {
-  document.querySelectorAll("#trend-ranges [data-window]").forEach((button) => {
-    const active = button.getAttribute("data-window") === state.windowKey;
-    button.className = active ? "btn btn-danger btn-sm" : "btn btn-outline-danger btn-sm";
-    button.setAttribute("aria-pressed", active ? "true" : "false");
-  });
-}
-
-function renderLinksAndNotes() {
+function renderLinks() {
   const repo = repoName();
   const upstreamLink = el("link-upstream");
   if (upstreamLink) {
@@ -402,48 +300,40 @@ function renderLinksAndNotes() {
     searchLink.href = `https://github.com/${repo}/pulls?q=${encodeURIComponent("is:pr label:npu")}`;
     searchLink.hidden = false;
   }
-  const repoButton = document.querySelector("#repo-buttons [data-repo]");
-  if (repoButton) {
-    repoButton.setAttribute("data-repo", repo);
-    repoButton.textContent = repo === "sgl-project/sglang" ? "SGLang" : repo;
-  }
-  const rules = state.trend.rules && state.trend.rules.sections ? state.trend.rules.sections : null;
-  const note = el("section-note");
-  if (note && rules && rules.status === "pending") {
-    const reason = typeof rules.pending_reason === "string" && rules.pending_reason
-      ? rules.pending_reason
-      : "Section rules are pending business confirmation (NQ-13).";
-    note.textContent = `${reason} Until rules are configured, every PR is shown as Uncategorized; a PR may belong to several sections once rules land.`;
-  }
 }
 
-function warningEntries() {
-  const entries = [];
-  for (const warning of state.trend && Array.isArray(state.trend.warnings) ? state.trend.warnings : []) {
-    entries.push(warning);
+function renderTrendButtons() {
+  document.querySelectorAll("#trend-ranges [data-window]").forEach((button) => {
+    const active = button.getAttribute("data-window") === state.trendWindowKey;
+    button.className = active ? "btn btn-danger btn-sm" : "btn btn-outline-danger btn-sm";
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function renderMergedRangeButtons() {
+  document.querySelectorAll("#merged-ranges [data-window]").forEach((button) => {
+    const active = button.getAttribute("data-window") === state.mergedWindowKey;
+    button.className = active ? "btn btn-danger btn-sm" : "btn btn-outline-danger btn-sm";
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function renderUpdatedTime() {
+  const generated = state.mergedStatus === "ok" && state.trend && typeof state.trend.generated_at === "string" ? state.trend.generated_at : "";
+  if (shell.setUpdatedAt) {
+    shell.setUpdatedAt(generated);
   }
-  if (!state.openLoading) {
-    const openWarnings = state.open && Array.isArray(state.open.warnings) ? state.open.warnings : [];
-    if (openWarnings.length) {
-      entries.push(...openWarnings);
-    } else if (state.openError) {
-      entries.push({
-        code: "OPEN_SNAPSHOT_UNAVAILABLE",
-        message: state.openError,
-        source: "open",
-      });
-    } else if (state.open && state.open.available === false) {
-      entries.push({
-        code: "OPEN_SNAPSHOT_UNAVAILABLE",
-        message: "The collector could not complete the open PR snapshot; open PR counts are unavailable.",
-        source: "open",
-      });
-    }
+  const label = el("prs-updated-time");
+  if (!label) {
+    return;
   }
-  if (!state.upstreamLoading && state.upstream && Array.isArray(state.upstream.warnings)) {
-    entries.push(...state.upstream.warnings);
+  if (generated) {
+    label.innerHTML = `<i class="bi bi-cloud-check"></i> ${escapeHtml(formatClock(generated))}`;
+    label.title = `Snapshot generated at ${formatDateTime(generated)} (Asia/Shanghai)`;
+  } else {
+    label.innerHTML = `<i class="bi bi-cloud-check"></i> ${DASH}`;
+    label.title = "Snapshot timestamp unavailable";
   }
-  return entries.filter((entry) => entry && typeof entry === "object");
 }
 
 function renderWarnings() {
@@ -451,12 +341,22 @@ function renderWarnings() {
   if (!container) {
     return;
   }
-  const entries = warningEntries();
-  if (!entries.length) {
+  const entries = [];
+  for (const [status, doc] of [
+    [state.mergedStatus, state.trend],
+    [state.openStatus, state.open],
+    [state.upstreamStatus, state.upstream],
+  ]) {
+    if (status === "ok" && doc && Array.isArray(doc.warnings)) {
+      entries.push(...doc.warnings);
+    }
+  }
+  const usable = entries.filter((entry) => entry && typeof entry === "object");
+  if (!usable.length) {
     container.innerHTML = "";
     return;
   }
-  const items = entries
+  const items = usable
     .map((entry) => {
       const code = entry.code ? `<code>${escapeHtml(entry.code)}</code> ` : "";
       const source = entry.source ? ` <span class="text-muted">(${escapeHtml(entry.source)})</span>` : "";
@@ -472,244 +372,93 @@ function renderWarnings() {
   </div>`;
 }
 
-function renderCoverage(window) {
-  const container = el("npu-prs-coverage");
-  if (!container) {
-    return;
-  }
-  const upstreamForNote = state.upstreamLoading ? { coverage: { gap_dates: [] } } : state.upstream;
-  const note = coverageNote(state.trend, window, upstreamForNote);
-  if (!note) {
-    container.classList.add("d-none");
-    container.innerHTML = "";
-    return;
-  }
-  container.classList.remove("d-none");
-  container.innerHTML = `<i class="bi bi-info-circle"></i> ${escapeHtml(note)}`;
-}
+/* --- By Section ------------------------------------------------------------ */
 
-/* --- summary cards --------------------------------------------------------- */
-
-function renderSummary(window) {
-  const stats = windowStats(state.trend, openDocOrNull(), window, state.section);
-  const coverageText = window.coverageLimited
-    ? ` (${window.coveredDays}/${window.days} covered days)`
-    : "";
-
-  setText(el("summary-merged-value"), formatCount(stats.merged));
-  setText(el("summary-merged-note"), `${windowLabelShort(window)} · Asia/Shanghai`);
-  const mergedCard = el("summary-merged");
-  if (mergedCard) {
-    mergedCard.title = `${windowTitle(window)}${coverageText}`;
-  }
-
-  const openAvailable = stats.openAvailable;
-  setText(el("summary-open-value"), state.openLoading ? "\u2026" : openAvailable ? formatCount(stats.open) : DASH);
-  setText(
-    el("summary-open-note"),
-    state.openLoading
-      ? "loading open snapshot…"
-      : openAvailable
-        ? "current snapshot · includes draft & bot"
-        : "snapshot unavailable"
-  );
-
-  setText(el("summary-contributors-value"), formatCount(stats.contributors));
-  setText(el("summary-contributors-note"), `authors of merged PRs · ${windowLabelShort(window)}`);
-
-  setText(
-    el("summary-avg-value"),
-    stats.avgPerDay === null ? DASH : formatFixed(stats.avgPerDay, 1)
-  );
-  setText(
-    el("summary-avg-note"),
-    stats.avgPerDay === null
-      ? "no covered days in window"
-      : `per covered day · ${stats.mergedCoveredDays} covered day${stats.mergedCoveredDays === 1 ? "" : "s"}`
-  );
-}
-
-/* --- sections -------------------------------------------------------------- */
-
-function renderSectionTiles(window) {
+function renderTiles() {
   const container = el("section-tiles");
   if (!container) {
     return;
   }
-  const tiles = sectionTiles(state.trend, openDocOrNull(), window, state.section);
+  const mergedWindow = currentMergedWindow();
+  if (mergedWindow) {
+    state.mergedWindowKey = mergedWindow.key;
+  }
+  const tiles = sectionTiles(
+    state.mergedStatus === "ok" ? state.trend : null,
+    mergedWindow,
+    openAvailable() ? state.open : null,
+    state.section,
+    { mergedKnown: state.mergedStatus === "ok", openKnown: openAvailable() }
+  );
+  const mergedText = (tile) => {
+    if (state.mergedStatus === "loading") {
+      return "&hellip;";
+    }
+    if (state.mergedStatus === "error") {
+      return DASH;
+    }
+    return tile.merged === null ? "&hellip;" : formatCount(tile.merged);
+  };
+  const openText = (tile) => {
+    if (state.openStatus === "loading") {
+      return "&hellip;";
+    }
+    if (state.openStatus === "error" || (state.openStatus === "ok" && state.open && state.open.available === false)) {
+      return DASH;
+    }
+    return tile.open === null ? "&hellip;" : formatCount(tile.open);
+  };
   container.innerHTML = tiles
     .map((tile) => {
-      const openText = state.openLoading
-        ? "&hellip;"
-        : tile.open === null
-          ? DASH
-          : formatCount(tile.open);
-      return `<button type="button" class="section-tile${tile.active ? " active" : ""}" data-section="${escapeHtml(tile.id)}" title="${escapeHtml(tile.tooltip)}" aria-pressed="${tile.active ? "true" : "false"}">
-        <div class="section-name">${escapeHtml(tile.name)}</div>
-        <div class="section-counts"><strong>${formatCount(tile.merged)}</strong> merged &middot; <strong>${openText}</strong> open</div>
-        <div class="section-members">${escapeHtml(tile.note)}</div>
-      </button>`;
+      const active = tile.active ? " active" : "";
+      const counts = tile.pending
+        ? '<span class="badge bg-secondary bg-opacity-75">Pending</span>'
+        : `<strong>${mergedText(tile)}</strong> merged &middot; <strong>${openText(tile)}</strong> open`;
+      const inner = `<div class="section-name">${escapeHtml(tile.name)}</div><div class="section-counts">${counts}</div><div class="section-members">${escapeHtml(
+        tile.note
+      )}</div>`;
+      if (tile.link) {
+        return `<a class="section-tile${active}" href="#section=${tile.id}" title="${escapeHtml(tile.tooltip)}">${inner}</a>`;
+      }
+      return `<span class="section-tile pending" aria-disabled="true" title="${escapeHtml(tile.tooltip)}">${inner}</span>`;
     })
     .join("");
-  setText(el("section-window"), `Merged in ${windowLabelForWindow(window)} \u00b7 open now`);
-}
-
-/* --- authors --------------------------------------------------------------- */
-
-function renderAuthors(window) {
-  const status = el("author-status");
-  const table = el("author-table");
-  if (!status || !table) {
-    return;
-  }
-  const trend = state.trend;
-  const mergedPrs = mergedInWindow(trend.npu_prs, window.from, window.to).filter((pr) =>
-    inSection(pr, state.section)
-  );
-  const openAvailable = !!(!state.openLoading && state.open && state.open.available);
-  const openPrs = openAvailable
-    ? (Array.isArray(state.open.open_prs) ? state.open.open_prs : []).filter((pr) =>
-        inSection(pr, state.section)
-      )
-    : [];
-  const built = buildAuthorRows({ mergedPrs, openPrs, rank: state.authorRank });
-  state.authorRank = built.rank;
-  const rows = built.rows;
-  const repo = repoName();
-
-  hide(status);
-  table.style.display = "flex";
-  setText(
-    el("author-window"),
-    `${windowShortTag(window)} \u00b7 ${sectionLabel(trend, state.section)}`
-  );
-  const authorWindow = el("author-window");
-  if (authorWindow) {
-    authorWindow.title = `${window.from} \u2192 ${window.to} Asia/Shanghai`;
-  }
-  document.querySelectorAll("#author-card th.rank-col").forEach((th) => {
-    const active = th.getAttribute("data-rank") === state.authorRank;
-    th.classList.toggle("active", active);
-    th.setAttribute("aria-sort", active ? "descending" : "none");
-  });
-
-  const notes = [];
-  if (state.openLoading) {
-    notes.push("open snapshot loading");
-  } else if (!openAvailable) {
-    notes.push("open snapshot unavailable");
-  }
-  if (window.limited) {
-    notes.push(`coverage starts ${window.covered_from || window.from}`);
-  }
-  const summary = authorSummary(
-    rows,
-    state.authorRank,
-    mergedPrs.length,
-    openAvailable ? openPrs.length : 0,
-    openAvailable
-  );
-  setText(el("author-summary"), "");
-  const summaryNode = el("author-summary");
-  if (summaryNode) {
-    summaryNode.innerHTML = `${summary}${notes.length ? ` <span class="text-muted">(${escapeHtml(notes.join("; "))})</span>` : ""}`;
-  }
-
-  const rank = state.authorRank;
-  const top = Math.max(1, ...rows.map((row) => row[rank]));
-  const cell = (row, key) => {
-    if ((key === "open" || key === "total") && state.openLoading) {
-      return '<td class="rank-col"><span class="text-muted">&hellip;</span></td>';
-    }
-    if ((key === "open" || key === "total") && !openAvailable) {
-      // Open is unknown, so merged + open is unknown too: never show a total
-      // that silently equals merged only.
-      return '<td class="rank-col"><span class="text-muted">\u2014</span></td>';
-    }
-    const value = row[key];
-    if (!value) {
-      return '<td class="rank-col"><span class="text-muted">0</span></td>';
-    }
-    if (key !== rank) {
-      return `<td class="rank-col">${formatCount(value)}</td>`;
-    }
-    const pct = ((100 * value) / top).toFixed(1);
-    return `<td class="rank-col fw-semibold" style="background: linear-gradient(to left, rgba(220, 53, 69, 0.22) ${pct}%, transparent ${pct}%);">${formatCount(value)}</td>`;
-  };
-
-  const detailRow = (row) => {
-    const groups = [];
-    if (row.mergedPrs.length) {
-      const lines = row.mergedPrs
-        .map((pr) => {
-          const url = safeUrl(pr.url) || githubPullUrl(repo, pr.number);
-          return `<li class="text-truncate" title="${escapeHtml(pr.title)}"><a href="${escapeHtml(url)}" target="_blank" rel="noopener">#${pr.number}</a> ${escapeHtml(pr.title)} <span class="text-muted">${escapeHtml(formatDate(pr.merged_at))}</span></li>`;
-        })
-        .join("");
-      groups.push(`<div class="author-detail-group"><div class="fw-semibold">Merged in range (${row.mergedPrs.length})</div><ul class="list-unstyled mb-1">${lines}</ul></div>`);
-    }
-    if (row.openPrs.length) {
-      const lines = row.openPrs
-        .map((pr) => {
-          const url = safeUrl(pr.url) || githubPullUrl(repo, pr.number);
-          return `<li class="text-truncate" title="${escapeHtml(pr.title)}"><a href="${escapeHtml(url)}" target="_blank" rel="noopener">#${pr.number}</a> ${escapeHtml(pr.title)}${pr.draft ? ' <span class="badge bg-info bg-opacity-75 pr-draft-badge">Draft</span>' : ""} <span class="text-muted">${escapeHtml(formatDate(pr.created_at))}</span></li>`;
-        })
-        .join("");
-      groups.push(`<div class="author-detail-group"><div class="fw-semibold">Open now (${row.openPrs.length})</div><ul class="list-unstyled mb-1">${lines}</ul></div>`);
-    }
-    if (!groups.length) {
-      return "";
-    }
-    return `<tr class="author-detail"><td></td><td colspan="4"><div class="author-detail-body">${groups.join("")}</div></td></tr>`;
-  };
-
-  const tbody = el("author-rows");
-  if (!tbody) {
-    return;
-  }
-  if (!rows.length) {
-    const message = mergedPrs.length
-      ? "No author has a PR in this ranking."
-      : `No NPU PRs in ${windowLabelForWindow(window)}${openAvailable && openPrs.length ? " for this section" : ""}.`;
-    tbody.innerHTML = `<tr><td colspan="5" class="text-muted">${escapeHtml(message)}</td></tr>`;
-    return;
-  }
-  tbody.innerHTML = rows
-    .map((row, index) => {
-      const key = row.login.toLowerCase();
-      const expanded = state.expandedAuthors.has(key);
-      const others = (row.logins || []).filter((login) => login.toLowerCase() !== key);
-      const title = others.length ? `${row.login} (also ${others.join(", ")})` : row.login;
-      const url = authorSearchUrl(repo, row.login);
-      const detail = expanded ? detailRow(row) : "";
-      return `<tr class="author-row${expanded ? " expanded" : ""}" data-login="${escapeHtml(key)}" tabindex="0" aria-expanded="${expanded ? "true" : "false"}" title="Show ${escapeHtml(row.login)}'s PRs">
-        <td class="text-muted text-nowrap"><i class="bi bi-chevron-${expanded ? "down" : "right"}"></i>${index + 1}</td>
-        <td class="text-truncate" style="max-width: 8rem;"><a href="${escapeHtml(url)}" target="_blank" rel="noopener" title="${escapeHtml(title)}">${escapeHtml(row.login)}</a></td>
-        ${cell(row, "merged")}${cell(row, "open")}${cell(row, "total")}
-      </tr>${detail}`;
-    })
-    .join("");
-}
-
-function toggleAuthor(login) {
-  if (!login) {
-    return;
-  }
-  const key = login.toLowerCase();
-  if (state.expandedAuthors.has(key)) {
-    state.expandedAuthors.delete(key);
-  } else {
-    state.expandedAuthors.add(key);
-  }
-  const window = currentWindow();
-  if (window) {
-    renderAuthors(window);
-  }
+  const days = mergedWindow ? mergedWindow.days : state.mergedWindowKey === "7d" ? 7 : 14;
+  setText(el("section-window"), `Merged in the last ${days} days \u00b7 open now`);
 }
 
 /* --- merged per day chart -------------------------------------------------- */
 
-function renderTrend(window) {
+function chartTooltipFooter(series, buckets, weekly, index) {
+  const bucket = buckets[index];
+  if (!bucket) {
+    return "";
+  }
+  const notes = [];
+  if (series.hasUpstream) {
+    if (series.upstream[index] === null) {
+      notes.push("Upstream not collected");
+    } else {
+      notes.push(`Upstream total: ${series.upstream[index]}`);
+    }
+    if (series.npu[index] === null) {
+      notes.push("NPU not collected");
+    }
+  } else if (series.npu[index] === null) {
+    notes.push("Not collected");
+  }
+  if (weekly) {
+    if (bucket.npuDays < bucket.n) {
+      notes.push(`${bucket.npuDays}/${bucket.n} days have NPU data`);
+    }
+    if (series.hasUpstream && bucket.upDays < bucket.n) {
+      notes.push(`${bucket.upDays}/${bucket.n} days have upstream data`);
+    }
+  }
+  return notes.join(" \u00b7 ");
+}
+
+function renderTrend() {
   const box = el("trend-chart-box");
   const status = el("trend-status");
   const title = el("trend-title");
@@ -717,71 +466,109 @@ function renderTrend(window) {
   if (!box || !status || !title || !summary) {
     return;
   }
+  if (state.mergedStatus === "loading") {
+    destroyChart();
+    hide(box);
+    show(status);
+    status.innerHTML = loadingHtml("Loading merged PRs per day...", "danger");
+    summary.innerHTML = "";
+    title.textContent = "Merged per Day";
+    return;
+  }
+  if (state.mergedStatus === "error") {
+    destroyChart();
+    hide(box);
+    show(status);
+    status.innerHTML = `<i class="bi bi-exclamation-triangle"></i> Data unavailable: ${escapeHtml(state.mergedError)}`;
+    summary.innerHTML = "";
+    return;
+  }
+  const trendWin = currentTrendWindow();
+  if (!trendWin) {
+    return;
+  }
+  state.trendWindowKey = trendWin.key;
   box.style.display = "block";
-  // NOTE: this function's `window` argument is the resolved date window, which
-  // shadows the global window object; use globalThis for browser globals.
+  // NOTE: `trendWin` (not `window`) is the resolved date window; browser
+  // globals are read via globalThis so nothing is shadowed.
   const chartWidth = box.clientWidth || globalThis.innerWidth || 800;
-  const weekly = wantsWeekly(window, chartWidth);
+  const weekly = wantsWeekly(trendWin, chartWidth);
   state.chartWeekly = weekly;
+  const upstreamDoc = state.upstreamStatus === "ok" ? state.upstream : null;
   const series = buildTrendSeries({
     trend: state.trend,
-    upstream: state.upstream,
-    window,
+    upstream: upstreamDoc,
+    window: trendWin,
     weekly,
   });
   title.textContent = weekly ? "Merged per Week" : "Merged per Day";
 
-  if (!series.labels.length) {
-    hide(box);
-    show(status);
-    status.innerHTML = '<span class="text-muted">No covered days in this window; see the coverage note above.</span>';
-    return;
-  }
-
   const totals = series.totals;
   const perDay = (value, days) => (days > 0 ? formatFixed(value / days, 1) : DASH);
   const parts = [];
-  if (window.limited) {
+  if (trendWin.limited) {
     parts.push(
-      `Coverage-limited: <strong>${escapeHtml(window.label)}</strong> requests ${window.requestedDays} days; showing <strong>${window.days}</strong> covered days from ${escapeHtml(window.from)}`
+      `Coverage-limited: <strong>${escapeHtml(trendWin.label)}</strong> requests ${trendWin.requestedDays} days; showing <strong>${trendWin.days}</strong> covered days from ${escapeHtml(trendWin.from)}`
     );
   } else {
-    parts.push(escapeHtml(windowTitle(window)));
+    parts.push(escapeHtml(windowTitle(trendWin)));
   }
   if (series.hasUpstream) {
     parts.push(
       `<strong>${formatCount(totals.upstream)}</strong> merged into upstream main (${perDay(totals.upstream, totals.upDays)}/day)`
     );
   }
-  let npuPart = `<strong>${formatCount(totals.npu)}</strong> NPU PRs (${perDay(totals.npu, totals.npuDays)}/day`;
+  const npuLabel =
+    state.section === "all"
+      ? "NPU"
+      : `NPU \u00b7 ${escapeHtml(sectionLabel(state.trend, state.section))}`;
+  let npuPart = `<strong>${formatCount(totals.npu)}</strong> ${npuLabel} (${perDay(totals.npu, totals.npuDays)}/day`;
   if (series.hasUpstream && totals.bothDays > 0 && totals.ratioPct !== null) {
     npuPart += `, ${formatFixed(totals.ratioPct, 1)}% of upstream`;
   }
-  npuPart += ")";
+  npuPart += `; Tag ${formatCount(totals.npu)})`;
   parts.push(npuPart);
-  if (!series.hasUpstream && state.upstreamLoading) {
-    parts.push('<span class="text-muted">upstream background loading\u2026</span>');
-  } else if (!series.hasUpstream) {
-    const noCoveredUpstream =
-      state.upstream &&
-      state.upstream.coverage &&
-      Array.isArray(state.upstream.coverage.gap_dates) &&
-      state.upstream.coverage.gap_dates.length > 0;
-    parts.push(
-      noCoveredUpstream
-        ? '<span class="text-muted">upstream background has no covered days in this window; showing NPU only</span>'
-        : '<span class="text-muted">upstream background unavailable; showing NPU only</span>'
-    );
+  if (!series.hasUpstream) {
+    if (state.upstreamStatus === "loading") {
+      parts.push('<span class="text-muted">upstream background loading\u2026</span>');
+    } else if (state.upstreamStatus === "error") {
+      parts.push('<span class="text-muted">upstream background unavailable; showing NPU only</span>');
+    } else {
+      const upstreamGaps =
+        state.upstream && state.upstream.coverage && Array.isArray(state.upstream.coverage.gap_dates)
+          ? state.upstream.coverage.gap_dates.length
+          : 0;
+      parts.push(
+        upstreamGaps
+          ? '<span class="text-muted">upstream background has no covered days in this window; showing NPU only</span>'
+          : '<span class="text-muted">upstream background unavailable; showing NPU only</span>'
+      );
+    }
   } else if (totals.bothDays < Math.max(totals.npuDays, totals.upDays)) {
-    parts.push(`<span class="text-muted">share over ${totals.bothDays} day${totals.bothDays === 1 ? "" : "s"} with both series</span>`);
+    parts.push(
+      `<span class="text-muted">share over ${totals.bothDays} day${totals.bothDays === 1 ? "" : "s"} with both series</span>`
+    );
+  }
+  if (trendWin.gapDays.length) {
+    parts.push(
+      `<span class="text-muted">${trendWin.gapDays.length} uncovered day${trendWin.gapDays.length === 1 ? "" : "s"} (coverage gap)</span>`
+    );
   }
   summary.innerHTML = parts.join(" &middot; ");
 
   const ChartCtor = globalThis.Chart;
   if (typeof ChartCtor !== "function") {
+    destroyChart();
     hide(box);
     show(status);
     status.innerHTML = '<span class="text-muted">Chart.js is not available in this snapshot; the summary above is still complete.</span>';
+    return;
+  }
+  if (!series.labels.length) {
+    destroyChart();
+    hide(box);
+    show(status);
+    status.innerHTML = '<span class="text-muted">No covered days in this window.</span>';
     return;
   }
   hide(status);
@@ -807,13 +594,7 @@ function renderTrend(window) {
     });
   }
   const barFill = dense ? 1.0 : 0.9;
-  if (state.chart) {
-    try {
-      state.chart.destroy();
-    } catch (error) {
-      state.chart = null;
-    }
-  }
+  destroyChart();
   try {
     state.chart = new ChartCtor(el("trend-chart"), {
       type: "bar",
@@ -827,11 +608,7 @@ function renderTrend(window) {
           x: {
             stacked: true,
             grid: { display: false },
-            ticks: {
-              autoSkip: true,
-              maxRotation: 0,
-              maxTicksLimit: chartWidth < 600 ? 8 : 16,
-            },
+            ticks: { autoSkip: true, maxRotation: 0 },
           },
           y: {
             stacked: true,
@@ -846,7 +623,7 @@ function renderTrend(window) {
             callbacks: {
               title: (items) => {
                 const bucket = buckets[items[0].dataIndex];
-                return bucket ? bucketTitle(bucket, window) : "";
+                return bucket ? bucketTitle(bucket, trendWin) : "";
               },
               label: (item) => {
                 const index = item.dataIndex;
@@ -861,35 +638,7 @@ function renderTrend(window) {
                 }
                 return label;
               },
-              footer: (items) => {
-                const index = items[0].dataIndex;
-                const bucket = buckets[index];
-                if (!bucket) {
-                  return "";
-                }
-                const notes = [];
-                if (series.hasUpstream) {
-                  if (series.upstream[index] === null) {
-                    notes.push("Upstream not collected");
-                  } else {
-                    notes.push(`Upstream total: ${series.upstream[index]}`);
-                  }
-                  if (series.npu[index] === null) {
-                    notes.push("NPU not collected");
-                  }
-                } else if (series.npu[index] === null) {
-                  notes.push("Not collected");
-                }
-                if (weekly) {
-                  if (bucket.npuDays < bucket.n) {
-                    notes.push(`${bucket.npuDays}/${bucket.n} days have NPU data`);
-                  }
-                  if (series.hasUpstream && bucket.upDays < bucket.n) {
-                    notes.push(`${bucket.upDays}/${bucket.n} days have upstream data`);
-                  }
-                }
-                return notes.join(" \u00b7 ");
-              },
+              footer: (items) => chartTooltipFooter(series, buckets, weekly, items[0].dataIndex),
             },
           },
         },
@@ -903,106 +652,220 @@ function renderTrend(window) {
   }
 }
 
-/* --- merged PR list -------------------------------------------------------- */
+/* --- PRs by Author (AMD columns; NPU data) -------------------------------- */
 
-function paginationHtml(page, pages, kind) {
-  if (pages <= 1) {
+function authorDetailRow(row) {
+  const repo = repoName();
+  const lines = row.mergedPrs
+    .map((pr) => {
+      const url = safeUrl(pr.url) || githubPullUrl(repo, pr.number);
+      return `<li class="text-truncate" title="${escapeHtml(pr.title)}"><a href="${escapeHtml(url)}" target="_blank" rel="noopener">#${pr.number}</a> ${escapeHtml(pr.title)} <span class="text-muted">${escapeHtml(formatDate(pr.merged_at))}</span></li>`;
+    })
+    .join("");
+  return `<tr class="author-detail"><td></td><td colspan="6"><div class="author-detail-body">
+    <div class="author-detail-group"><div class="fw-semibold">Authored, merged (${row.mergedPrs.length})</div><ul class="list-unstyled mb-1">${lines}</ul></div>
+    <div class="text-muted">Co-authored, Reviewed, Merged by: not collected for NPU PRs (AMD slots show ${DASH}).</div>
+  </div></td></tr>`;
+}
+
+function renderAuthors() {
+  const status = el("author-status");
+  const table = el("author-table");
+  const tbody = el("author-rows");
+  const summary = el("author-summary");
+  const winLabel = el("author-window");
+  if (!status || !table || !tbody || !summary || !winLabel) {
+    return;
+  }
+  if (state.mergedStatus === "loading") {
+    hide(table);
+    show(status);
+    status.innerHTML = loadingHtml("Loading PRs by author...", "danger");
+    return;
+  }
+  if (state.mergedStatus === "error") {
+    hide(table);
+    show(status);
+    status.innerHTML = `<i class="bi bi-exclamation-triangle"></i> Data unavailable: ${escapeHtml(state.mergedError)}`;
+    return;
+  }
+  const trendWin = currentTrendWindow();
+  if (!trendWin) {
+    return;
+  }
+  state.trendWindowKey = trendWin.key;
+  const trend = state.trend;
+  const mergedPrs = mergedInWindow(trend.npu_prs, trendWin.from, trendWin.to).filter((pr) =>
+    inSection(pr, state.section)
+  );
+  const built = buildAuthorRows({ mergedPrs, rank: state.authorRank });
+  state.authorRank = built.rank;
+  const rows = built.rows;
+  const rank = state.authorRank;
+
+  hide(status);
+  table.style.display = "flex";
+  winLabel.textContent = `${rangeLabel(trendWin)} \u00b7 ${sectionLabel(trend, state.section)}`;
+  winLabel.title = `${trendWin.from} \u2192 ${trendWin.to} Asia/Shanghai`;
+  document.querySelectorAll("#author-table th.rank-col").forEach((th) => {
+    const active = th.dataset.rank === rank && !th.classList.contains("rank-unavailable");
+    th.classList.toggle("active", active);
+    th.setAttribute("aria-sort", active ? "descending" : "none");
+  });
+
+  const notes = [];
+  if (trendWin.limited) {
+    notes.push(`coverage starts ${trendWin.covered_from || trendWin.from}`);
+  }
+  if (trendWin.gapDays.length) {
+    notes.push(`${trendWin.gapDays.length} uncovered day${trendWin.gapDays.length === 1 ? "" : "s"}`);
+  }
+  summary.innerHTML =
+    authorSummary(rows, state.authorRank, mergedPrs.length) +
+    (notes.length ? ` <span class="text-muted">(${escapeHtml(notes.join("; "))})</span>` : "");
+
+  const top = Math.max(1, ...rows.map((row) => row[rank] || 0));
+  const cell = (row, key) => {
+    if (!AUTHOR_SUPPORTED_RANKS.includes(key)) {
+      return `<td class="rank-col"><span class="text-muted">${DASH}</span></td>`;
+    }
+    const value = row[key];
+    if (!value) {
+      return '<td class="rank-col"><span class="text-muted">0</span></td>';
+    }
+    if (key !== rank) {
+      return `<td class="rank-col">${formatCount(value)}</td>`;
+    }
+    const pct = ((100 * value) / top).toFixed(1);
+    return `<td class="rank-col fw-semibold" style="background: linear-gradient(to left, rgba(220, 53, 69, 0.22) ${pct}%, transparent ${pct}%);">${formatCount(value)}</td>`;
+  };
+
+  const repo = repoName();
+  if (!rows.length) {
+    const emptyLabel = escapeHtml(sectionLabel(trend, state.section));
+    tbody.innerHTML = `<tr><td colspan="7" class="text-muted">No ${emptyLabel} PRs in this range.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows
+    .map((row, index) => {
+      const key = row.login.toLowerCase();
+      const expanded = state.expandedAuthors.has(key);
+      const others = (row.logins || []).filter((login) => login.toLowerCase() !== key);
+      const title = others.length ? `${row.login} (includes ${others.join(", ")})` : row.login;
+      const url = authorSearchUrl(repo, row.login);
+      const detail = expanded ? authorDetailRow(row) : "";
+      return `<tr class="author-row${expanded ? " expanded" : ""}" data-login="${escapeHtml(key)}" tabindex="0" aria-expanded="${expanded ? "true" : "false"}" title="Show ${escapeHtml(row.login)}'s PRs">
+        <td class="text-muted text-nowrap"><i class="bi bi-chevron-${expanded ? "down" : "right"}"></i>${index + 1}</td>
+        <td class="text-truncate" style="max-width: 8rem;"><a href="${escapeHtml(url)}" target="_blank" rel="noopener" title="${escapeHtml(title)}">${escapeHtml(row.login)}</a></td>
+        ${AUTHOR_COLUMNS.map((column) => cell(row, column)).join("")}
+      </tr>${detail}`;
+    })
+    .join("");
+}
+
+/* --- pagination + PR lists -------------------------------------------------- */
+
+function paginationHtml(page, kind) {
+  if (page.pages <= 1) {
     return "";
   }
-  const outline = kind === "open" ? "btn-outline-warning" : "btn-outline-danger";
-  const fill = kind === "open" ? "btn-warning" : "btn-danger";
-  const icon = kind === "open" ? "text-dark" : "";
-  const button = (target, label, disabled, extra = "") =>
-    `<button type="button" class="btn ${extra || outline} btn-sm" data-page="${target}" ${disabled ? "disabled" : ""} aria-label="${label}">${label === "previous" ? '<i class="bi bi-chevron-left"></i>' : label === "next" ? '<i class="bi bi-chevron-right"></i>' : label}</button>`;
-  const parts = [button(page - 1, "previous", page <= 1)];
-  for (const item of pageNumbers(page, pages)) {
+  const tone = kind === "open" ? "warning" : "danger";
+  const parts = [
+    `<button type="button" class="btn btn-outline-${tone} btn-sm" data-page="${page.page - 1}" ${page.hasPrev ? "" : "disabled"} aria-label="Previous page"><i class="bi bi-chevron-left"></i></button>`,
+  ];
+  for (const item of pageNumbers(page.page, page.pages)) {
     if (item === "ellipsis") {
-      parts.push('<span class="btn btn-outline-secondary btn-sm disabled">\u2026</span>');
-    } else if (item === page) {
-      parts.push(`<button type="button" class="btn ${fill} ${icon} btn-sm" aria-current="page">${item}</button>`);
+      parts.push('<span class="btn btn-outline-secondary btn-sm disabled">...</span>');
+    } else if (item === page.page) {
+      parts.push(`<button type="button" class="btn btn-${tone} btn-sm" aria-current="page">${item}</button>`);
     } else {
-      parts.push(button(item, `page ${item}`, false));
+      parts.push(`<button type="button" class="btn btn-outline-${tone} btn-sm" data-page="${item}" aria-label="Page ${item}">${item}</button>`);
     }
   }
-  parts.push(button(page + 1, "next", page >= pages));
+  parts.push(
+    `<button type="button" class="btn btn-outline-${tone} btn-sm" data-page="${page.page + 1}" ${page.hasNext ? "" : "disabled"} aria-label="Next page"><i class="bi bi-chevron-right"></i></button>`
+  );
   return parts.join("");
 }
 
-function mergedBase(window) {
-  return mergedInWindow(state.trend.npu_prs, window.from, window.to).filter((pr) =>
-    inSection(pr, state.section)
-  );
-}
-
-function renderMergedList(window) {
+function renderMergedList() {
   const loading = el("prs-loading");
   const empty = el("prs-empty");
   const table = el("prs-table");
   const pagination = el("prs-pagination");
   const info = el("prs-filter-info");
-  const rows = el("prs-rows");
+  const tbody = el("prs-rows");
   const badge = el("merged-count");
-  if (!loading || !empty || !table || !pagination || !info || !rows || !badge) {
+  if (!loading || !empty || !table || !pagination || !info || !tbody || !badge) {
+    return;
+  }
+  if (state.mergedStatus === "loading") {
+    show(loading);
+    hide(empty);
+    hide(table);
+    pagination.innerHTML = "";
+    badge.innerHTML = "&hellip;";
+    info.innerHTML = '<small><i class="bi bi-funnel"></i> Showing PRs with <strong>label:npu</strong></small>';
+    return;
+  }
+  if (state.mergedStatus === "error") {
+    hide(loading);
+    hide(table);
+    pagination.innerHTML = "";
+    badge.textContent = DASH;
+    show(empty);
+    empty.innerHTML = `<div class="alert alert-danger mb-0"><i class="bi bi-exclamation-triangle"></i> Data unavailable: ${escapeHtml(state.mergedError)}</div>`;
+    info.innerHTML = '<small><i class="bi bi-funnel"></i> Showing PRs with <strong>label:npu</strong></small>';
     return;
   }
   hide(loading);
-  const base = mergedBase(window);
-  const filtered = filterPrs(base, state.mergedQuery);
-  const page = paginate(filtered, state.mergedPage, PAGE_SIZE);
+  const win = currentMergedWindow();
+  if (!win) {
+    return;
+  }
+  state.mergedWindowKey = win.key;
+  const trend = state.trend;
+  const base = mergedInWindow(trend.npu_prs, win.from, win.to).filter((pr) =>
+    inSection(pr, state.section)
+  );
+  const page = paginate(base, state.mergedPage, PAGE_SIZE);
   state.mergedPage = page.page;
+  const label = escapeHtml(sectionLabel(trend, state.section));
   badge.textContent = formatCount(base.length);
-  const range = `${window.from} \u2192 ${window.to} Asia/Shanghai`;
-  const label = sectionPrLabel(state.section);
-  const query = state.mergedQuery.trim();
 
   if (!base.length) {
     hide(table);
     pagination.innerHTML = "";
     show(empty);
-    const extra = window.limited
-      ? ` (coverage-limited: ${window.days} of ${window.requestedDays} days available)`
-      : window.gapDays.length
-        ? ` (${window.gapDays.length} day${window.gapDays.length === 1 ? "" : "s"} not collected)`
-        : "";
-    empty.innerHTML = `<div class="alert alert-info mb-0"><i class="bi bi-info-circle"></i> No NPU PRs merged in ${escapeHtml(windowLabelForWindow(window))} (${escapeHtml(range)})${escapeHtml(extra)}.</div>`;
-    info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>0</strong> merged ${escapeHtml(label)} PRs in ${escapeHtml(windowLabelForWindow(window))} <span class="text-muted">| <i class="bi bi-calendar-range"></i> ${escapeHtml(range)}</span></small>`;
+    empty.innerHTML = `<div class="alert alert-info mb-0"><i class="bi bi-info-circle"></i> No merged ${label} PRs in the last ${win.days} days.</div>`;
+    info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>0</strong> merged ${label} PRs in the last ${win.days} days</small>`;
     return;
   }
-  if (!filtered.length) {
-    hide(table);
-    pagination.innerHTML = "";
-    show(empty);
-    empty.innerHTML = `<div class="alert alert-info mb-0 d-flex align-items-center justify-content-between gap-2 flex-wrap"><span><i class="bi bi-search"></i> No merged PRs match \u201c${escapeHtml(query)}\u201d in this window.</span><button type="button" class="btn btn-sm btn-outline-danger" data-clear-merged>Clear search</button></div>`;
-    info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>0</strong> of ${formatCount(base.length)} merged ${escapeHtml(label)} PRs match \u201c${escapeHtml(query)}\u201d in ${escapeHtml(windowLabelForWindow(window))}</small>`;
-    return;
-  }
-
   hide(empty);
-  show(table);
-  pagination.innerHTML = paginationHtml(page.page, page.pages, "merged");
-  const showing = page.total > PAGE_SIZE ? `${page.showingFrom}\u2013${page.showingTo} of ${formatCount(page.total)}` : formatCount(page.total);
-  const searched = query ? ` matching \u201c${escapeHtml(query)}\u201d` : "";
-  const coverage = window.coverageLimited
-    ? ` \u00b7 coverage ${window.coveredDays}/${window.days} days`
-    : "";
-  info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>${showing}</strong> merged ${escapeHtml(label)} PRs in ${escapeHtml(windowLabelForWindow(window))}${searched}${coverage} <span class="text-muted">| <i class="bi bi-calendar-range"></i> ${escapeHtml(range)}</span></small>`;
+  show(table, "block");
+  pagination.innerHTML = paginationHtml(page, "merged");
+  const showing = page.total > PAGE_SIZE ? `${page.showingFrom}-${page.showingTo} of ${page.total}` : `${page.total}`;
+  const first = base[0];
+  const last = base[base.length - 1];
+  const dateRange = ` | <i class="bi bi-calendar-range"></i> ${escapeHtml(formatDate(last.merged_at))} - ${escapeHtml(formatDate(first.merged_at))}`;
+  const coverage = win.coverageLimited ? ` \u00b7 coverage ${win.coveredDays}/${win.days} days` : "";
+  info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>${showing}</strong> merged ${label} PRs in the last ${win.days} days${coverage}${dateRange}</small>`;
 
-  rows.innerHTML = page.items
+  const repo = repoName();
+  tbody.innerHTML = page.items
     .map((pr) => {
-      const url = safeUrl(pr.url) || githubPullUrl(repoName(), pr.number);
+      const url = safeUrl(pr.url) || githubPullUrl(repo, pr.number);
       return `<tr>
-        <td class="pr-number-cell"><a href="${escapeHtml(url)}" target="_blank" rel="noopener">#${pr.number}</a></td>
-        <td class="pr-title-cell"><a href="${escapeHtml(url)}" target="_blank" rel="noopener" class="pr-title-link">${escapeHtml(pr.title)}</a></td>
-        <td class="pr-section-cell">${sectionBadges(pr, state.trend)}</td>
-        <td><span class="pr-author-cell d-inline-block" title="${escapeHtml(pr.author)}">${escapeHtml(pr.author)}</span></td>
+        <td><a href="${escapeHtml(url)}" target="_blank" rel="noopener">#${pr.number}</a></td>
+        <td><a href="${escapeHtml(url)}" target="_blank" rel="noopener" class="text-decoration-none text-dark">${escapeHtml(pr.title)}</a></td>
+        <td class="section-cell">${sectionBadges(pr, trend)}</td>
+        <td><small>${escapeHtml(pr.author)}</small></td>
         <td><small>${escapeHtml(formatDate(pr.merged_at))}</small></td>
-        <td><div class="pr-labels">${labelBadges(pr.labels)}</div></td>
+        <td><div class="label-scroll">${labelBadges(pr.labels)}</div></td>
       </tr>`;
     })
     .join("");
 }
-
-/* --- open PR list ---------------------------------------------------------- */
 
 function renderOpenList() {
   const loading = el("open-prs-loading");
@@ -1010,117 +873,102 @@ function renderOpenList() {
   const table = el("open-prs-table");
   const pagination = el("open-prs-pagination");
   const info = el("open-prs-filter-info");
-  const rows = el("open-prs-rows");
+  const tbody = el("open-prs-rows");
   const badge = el("open-count");
-  if (!loading || !empty || !table || !pagination || !info || !rows || !badge) {
+  if (!loading || !empty || !table || !pagination || !info || !tbody || !badge) {
     return;
   }
-  if (state.openLoading) {
+  if (state.openStatus === "loading") {
     show(loading);
     hide(empty);
     hide(table);
     pagination.innerHTML = "";
-    badge.textContent = "\u2026";
-    info.innerHTML = '<small><i class="bi bi-funnel"></i> Loading open PRs\u2026</small>';
+    badge.innerHTML = "&hellip;";
+    info.innerHTML = '<small><i class="bi bi-funnel"></i> Showing open PRs with <strong>label:npu</strong></small>';
     return;
   }
-  hide(loading);
-  const errorMessage = state.openError
-    ? state.openError
-    : state.open && state.open.available === false
-      ? (state.open.warnings && state.open.warnings[0] && state.open.warnings[0].message) ||
-        "The collector could not complete the open PR snapshot."
-      : "";
+  let errorMessage = "";
+  if (state.openStatus === "error") {
+    errorMessage = state.openError;
+  } else if (state.open && state.open.available === false) {
+    errorMessage =
+      (state.open.warnings && state.open.warnings[0] && state.open.warnings[0].message) ||
+      "The collector could not complete the open PR snapshot.";
+  }
   if (errorMessage) {
-    badge.textContent = DASH;
+    hide(loading);
     hide(table);
     pagination.innerHTML = "";
+    badge.textContent = DASH;
     show(empty);
-    empty.innerHTML = `<div class="alert alert-danger mb-0 d-flex align-items-start justify-content-between gap-2 flex-wrap">
-      <span><i class="bi bi-exclamation-triangle"></i> <strong>Open PR snapshot unavailable.</strong> ${escapeHtml(errorMessage)} Open PR counts are shown as \u2014, not 0.</span>
-      <button type="button" class="btn btn-sm btn-outline-danger" data-retry-open><i class="bi bi-arrow-clockwise"></i> Retry</button>
-    </div>`;
+    empty.innerHTML = `<div class="alert alert-danger mb-0"><i class="bi bi-exclamation-triangle"></i> <strong>Open PR snapshot unavailable.</strong> ${escapeHtml(errorMessage)}</div>`;
     info.innerHTML = '<small><i class="bi bi-funnel"></i> Open PR snapshot unavailable</small>';
     return;
   }
-
+  hide(loading);
   const openDoc = state.open;
   const base = (Array.isArray(openDoc.open_prs) ? openDoc.open_prs : []).filter((pr) =>
     inSection(pr, state.section)
   );
-  const label = sectionPrLabel(state.section);
-  badge.textContent = formatCount(base.length);
-  const snapshot = `${formatDateTime(openDoc.generated_at)} Asia/Shanghai`;
-  const query = state.openQuery.trim();
-  const filtered = filterPrs(base, state.openQuery);
-  const page = paginate(filtered, state.openPage, PAGE_SIZE);
+  const page = paginate(base, state.openPage, PAGE_SIZE);
   state.openPage = page.page;
+  const label = escapeHtml(sectionLabel(state.trend, state.section));
+  badge.textContent = formatCount(base.length);
 
   if (!base.length) {
     hide(table);
     pagination.innerHTML = "";
     show(empty);
-    empty.innerHTML = `<div class="alert alert-info mb-0"><i class="bi bi-info-circle"></i> No open ${escapeHtml(label)} PRs in the current snapshot.</div>`;
-    info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>0</strong> open ${escapeHtml(label)} PRs <span class="text-muted">| snapshot ${escapeHtml(snapshot)}</span></small>`;
+    empty.innerHTML = `<div class="alert alert-info mb-0"><i class="bi bi-info-circle"></i> No open ${label} PRs.</div>`;
+    info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>0</strong> open ${label} PRs | <i class="bi bi-calendar-range"></i> Updated: ${DASH}</small>`;
     return;
   }
-  if (!filtered.length) {
-    hide(table);
-    pagination.innerHTML = "";
-    show(empty);
-    empty.innerHTML = `<div class="alert alert-info mb-0 d-flex align-items-center justify-content-between gap-2 flex-wrap"><span><i class="bi bi-search"></i> No open PRs match \u201c${escapeHtml(query)}\u201d.</span><button type="button" class="btn btn-sm btn-outline-danger" data-clear-open>Clear search</button></div>`;
-    info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>0</strong> of ${formatCount(base.length)} open ${escapeHtml(label)} PRs match \u201c${escapeHtml(query)}\u201d</small>`;
-    return;
-  }
-
   hide(empty);
-  show(table);
-  pagination.innerHTML = paginationHtml(page.page, page.pages, "open");
-  const showing = page.total > PAGE_SIZE ? `${page.showingFrom}\u2013${page.showingTo} of ${formatCount(page.total)}` : formatCount(page.total);
-  const searched = query ? ` matching \u201c${escapeHtml(query)}\u201d` : "";
-  info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>${showing}</strong> open ${escapeHtml(label)} PRs${searched} <span class="text-muted">| <i class="bi bi-calendar-range"></i> snapshot ${escapeHtml(snapshot)}</span></small>`;
+  show(table, "block");
+  pagination.innerHTML = paginationHtml(page, "open");
+  const showing = page.total > PAGE_SIZE ? `${page.showingFrom}-${page.showingTo} of ${page.total}` : `${page.total}`;
+  info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>${showing}</strong> open ${label} PRs | <i class="bi bi-calendar-range"></i> Updated: ${DASH}</small>`;
+  info.title = "updated_at is not collected for NPU PRs; see the Created column";
 
-  rows.innerHTML = page.items
+  const repo = repoName();
+  tbody.innerHTML = page.items
     .map((pr) => {
-      const url = safeUrl(pr.url) || githubPullUrl(repoName(), pr.number);
+      const url = safeUrl(pr.url) || githubPullUrl(repo, pr.number);
       return `<tr>
-        <td class="pr-number-cell"><a href="${escapeHtml(url)}" target="_blank" rel="noopener">#${pr.number}</a></td>
-        <td class="pr-title-cell">${draftBadge(pr)}<a href="${escapeHtml(url)}" target="_blank" rel="noopener" class="pr-title-link">${escapeHtml(pr.title)}</a></td>
-        <td class="pr-section-cell">${sectionBadges(pr, state.trend)}</td>
-        <td><span class="pr-author-cell d-inline-block" title="${escapeHtml(pr.author)}">${escapeHtml(pr.author)}</span></td>
+        <td><a href="${escapeHtml(url)}" target="_blank" rel="noopener">#${pr.number}</a></td>
+        <td><a href="${escapeHtml(url)}" target="_blank" rel="noopener" class="text-decoration-none text-dark">${escapeHtml(pr.title)}</a></td>
+        <td class="section-cell">${sectionBadges(pr, state.trend)}</td>
+        <td><small>${escapeHtml(pr.author)}</small></td>
         <td><small>${escapeHtml(formatDate(pr.created_at))}</small></td>
-        <td><div class="pr-labels">${labelBadges(pr.labels)}</div></td>
+        <td><small class="text-muted" title="updated_at is not collected for NPU PRs">${DASH}</small></td>
+        <td><div class="label-scroll open-labels">${labelBadges(pr.labels)}</div></td>
+        <td><button type="button" class="btn btn-outline-info btn-sm py-0 px-1 pr-review-btn" disabled title="AI Review is not available for NPU PRs (out of scope; Q-B2)"><i class="bi bi-robot"></i> Review</button></td>
       </tr>`;
     })
     .join("");
 }
 
-/* --- timestamps ------------------------------------------------------------ */
-
-function updateUpdatedTime() {
-  const generated = state.trend && typeof state.trend.generated_at === "string" ? state.trend.generated_at : "";
-  if (shell.setUpdatedAt) {
-    shell.setUpdatedAt(generated);
-  }
-  const label = el("prs-updated-time");
-  if (label) {
-    const text = generated ? formatDateTime(generated) : DASH;
-    label.innerHTML = `<i class="bi bi-cloud-check"></i> Snapshot: ${escapeHtml(text)}`;
-    label.title = generated
-      ? `Published snapshot generated at ${generated} (shown in Asia/Shanghai)`
-      : "Snapshot timestamp unavailable";
-  }
-}
-
 /* --- interactions ---------------------------------------------------------- */
 
-function setWindow(key) {
-  if (!WINDOW_KEYS.includes(key) || key === state.windowKey) {
+function setTrendWindow(key) {
+  if (!TREND_WINDOW_KEYS.includes(key) || key === state.trendWindowKey) {
     return;
   }
-  state.windowKey = key;
+  state.trendWindowKey = key;
+  renderTrendButtons();
+  renderTrend();
+  renderAuthors();
+}
+
+function setMergedWindow(key) {
+  if (!MERGED_WINDOW_KEYS.includes(key) || key === state.mergedWindowKey) {
+    return;
+  }
+  state.mergedWindowKey = key;
   state.mergedPage = 1;
-  renderAll();
+  renderMergedRangeButtons();
+  renderTiles();
+  renderMergedList();
 }
 
 function selectSection(section) {
@@ -1133,70 +981,81 @@ function selectSection(section) {
   } catch (error) {
     /* history is optional; the selection still applies */
   }
-  renderAll();
+  renderTiles();
+  renderTrend();
+  renderAuthors();
+  renderMergedList();
+  renderOpenList();
+}
+
+function setRank(rank) {
+  if (!AUTHOR_SUPPORTED_RANKS.includes(rank) || rank === state.authorRank) {
+    return;
+  }
+  state.authorRank = rank;
+  renderAuthors();
+}
+
+function toggleAuthor(login) {
+  if (!login) {
+    return;
+  }
+  const key = login.toLowerCase();
+  if (state.expandedAuthors.has(key)) {
+    state.expandedAuthors.delete(key);
+  } else {
+    state.expandedAuthors.add(key);
+  }
+  renderAuthors();
 }
 
 function goToPage(kind, page) {
-  const window = currentWindow();
   if (kind === "merged") {
-    if (!window) {
+    if (state.mergedStatus !== "ok") {
       return;
     }
     state.mergedPage = Math.max(1, page);
-    renderMergedList(window);
+    renderMergedList();
   } else {
+    if (state.openStatus !== "ok") {
+      return;
+    }
     state.openPage = Math.max(1, page);
     renderOpenList();
   }
 }
 
-function setRank(rank) {
-  if (!["merged", "open", "total"].includes(rank) || rank === state.authorRank) {
-    return;
-  }
-  state.authorRank = rank;
-  const window = currentWindow();
-  if (window) {
-    renderAuthors(window);
-  }
-}
-
 function bindEvents() {
-  const ranges = el("trend-ranges");
-  if (ranges) {
-    ranges.addEventListener("click", (event) => {
+  const trendRanges = el("trend-ranges");
+  if (trendRanges) {
+    trendRanges.addEventListener("click", (event) => {
       const button = event.target.closest("[data-window]");
       if (button) {
-        setWindow(button.getAttribute("data-window"));
+        setTrendWindow(button.getAttribute("data-window"));
+      }
+    });
+  }
+  const mergedRanges = el("merged-ranges");
+  if (mergedRanges) {
+    mergedRanges.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-window]");
+      if (button) {
+        setMergedWindow(button.getAttribute("data-window"));
       }
     });
   }
   const tiles = el("section-tiles");
   if (tiles) {
     tiles.addEventListener("click", (event) => {
-      const button = event.target.closest("[data-section]");
-      if (button) {
-        selectSection(button.getAttribute("data-section"));
+      const link = event.target.closest("a.section-tile");
+      if (!link) {
+        return;
       }
-    });
-  }
-  const mergedSearch = el("merged-search");
-  if (mergedSearch) {
-    mergedSearch.addEventListener("input", () => {
-      state.mergedQuery = mergedSearch.value || "";
-      state.mergedPage = 1;
-      const window = currentWindow();
-      if (window) {
-        renderMergedList(window);
+      const match = /^#section=([\w-]+)$/.exec(link.getAttribute("href") || "");
+      event.preventDefault();
+      if (match) {
+        selectSection(match[1]);
       }
-    });
-  }
-  const openSearch = el("open-search");
-  if (openSearch) {
-    openSearch.addEventListener("input", () => {
-      state.openQuery = openSearch.value || "";
-      state.openPage = 1;
-      renderOpenList();
     });
   }
   const mergedPagination = el("prs-pagination");
@@ -1222,7 +1081,9 @@ function bindEvents() {
     authorCard.addEventListener("click", (event) => {
       const rankHeader = event.target.closest("th.rank-col");
       if (rankHeader) {
-        setRank(rankHeader.getAttribute("data-rank"));
+        if (!rankHeader.classList.contains("rank-unavailable")) {
+          setRank(rankHeader.getAttribute("data-rank"));
+        }
         return;
       }
       const row = event.target.closest("tr.author-row");
@@ -1250,65 +1111,41 @@ function bindEvents() {
       loadAll();
     });
   }
-  document.addEventListener("click", (event) => {
-    const retry = event.target.closest("[data-retry-merged],[data-retry-open]");
-    if (retry) {
-      loadAll();
-      return;
-    }
-    const clearMerged = event.target.closest("[data-clear-merged]");
-    if (clearMerged) {
-      state.mergedQuery = "";
-      state.mergedPage = 1;
-      if (mergedSearch) {
-        mergedSearch.value = "";
-      }
-      const window = currentWindow();
-      if (window) {
-        renderMergedList(window);
-      }
-      return;
-    }
-    const clearOpen = event.target.closest("[data-clear-open]");
-    if (clearOpen) {
-      state.openQuery = "";
-      state.openPage = 1;
-      if (openSearch) {
-        openSearch.value = "";
-      }
-      renderOpenList();
-    }
-  });
   window.addEventListener("hashchange", () => {
     const wanted = normalizeSection(sectionFromHash());
     if (wanted !== state.section) {
       state.section = wanted;
       state.mergedPage = 1;
       state.openPage = 1;
-      renderAll();
+      renderTiles();
+      renderTrend();
+      renderAuthors();
+      renderMergedList();
+      renderOpenList();
     }
   });
   window.addEventListener("resize", () => {
     window.clearTimeout(state.resizeTimer);
     state.resizeTimer = window.setTimeout(() => {
-      if (!state.trend) {
+      if (state.mergedStatus !== "ok") {
         return;
       }
-      const window = currentWindow();
+      const trendWin = currentTrendWindow();
       const box = el("trend-chart-box");
-      if (!window || !box) {
+      if (!trendWin || !box) {
         return;
       }
-      const weekly = wantsWeekly(window, box.clientWidth || window.innerWidth);
+      const weekly = wantsWeekly(trendWin, box.clientWidth || globalThis.innerWidth);
       if (weekly !== state.chartWeekly) {
-        renderTrend(window);
+        renderTrend();
       }
     }, 200);
   });
 }
 
 function init() {
-  state.windowKey = DEFAULT_WINDOW;
+  state.trendWindowKey = DEFAULT_TREND_WINDOW;
+  state.mergedWindowKey = DEFAULT_MERGED_WINDOW;
   state.section = normalizeSection(sectionFromHash());
   bindEvents();
   loadAll();

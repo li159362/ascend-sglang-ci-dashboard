@@ -1,44 +1,81 @@
-/* Pure data/rendering helpers for the NPU PRs page.
+/* Pure helpers for the NPU PRs page (AMD PR Tracker mirror).
  *
  * No DOM or network access: every function returns a string or plain data so
- * the same code runs under Node tests and in npu-prs.js. Contract shapes come
- * from docs/design/02-data-contracts.md §5 + §8.2.
+ * the same code runs under Node tests and in npu-prs.js. Shapes come from
+ * docs/design/02-data-contracts.md §5 + §8.2; the layout, controls and labels
+ * mirror AMD's PR Tracker (https://rocm.github.io/sglang-ci/amd-pr-tracker/).
  *
- * Confirmed rules encoded here:
- *   - Merged PRs are counted on the Asia/Shanghai date of merged_at; windows
- *     are 7d/30d/90d/1y/2y/YTD where YTD starts on January 1 (Asia/Shanghai)
- *     and 1y/2y request 365/730 days. The window is clamped to the published
- *     coverage (`covered_from` / by_day keys); uncovered days are gaps, never
- *     zeros. A 2y request therefore shows the available 1y coverage and says
- *     so explicitly.
- *   - The merged list, cards, chart and author table share one window; open
- *     PRs are a current snapshot and are not windowed.
- *   - By Section is pending (NQ-13): every PR is Uncategorized and the page
- *     never invents AMD-style sections.
- *   - The chart stacks NPU (red) over all other upstream merges (grey); both
- *     series are per Asia/Shanghai day (or per Monday-based week when a day
- *     bar would be too narrow). Days without data are null, not 0.
- *   - All upstream strings (titles, authors, labels, warnings) are escaped;
- *     only http(s) URLs become links.
+ * Option A (2026-12-25): the page mirrors AMD's structure 1:1 with NPU data.
+ *   - Two independent windows like AMD: the chart + PRs-by-Author range is
+ *     7d/30d/90d/1y/2y/YTD (default 30d); the By Section tiles + merged list
+ *     range is 7d/14d (default 14d). Windows are inclusive local days in
+ *     Asia/Shanghai (AMD uses a now-N cutoff; the confirmed NPU window rule is
+ *     kept). A 2y request is clamped to the available 1y coverage.
+ *   - By Section mirrors AMD's 14 slots: All NPU PRs (real counts) + AMD's 12
+ *     section names as Pending placeholders (no counts, never 0; P-05/NQ-13)
+ *     + Unassigned (real counts; every PR is unassigned while rules are
+ *     pending). The data keeps `uncategorized`; the page uses AMD's
+ *     "Unassigned" slot name and `#section=none`.
+ *   - Merged PRs: label:npu only, merged_at != null (closed-unmerged excluded),
+ *     Shanghai merged date, one PR per (repo, number).
+ *   - Open PRs: current snapshot, open + draft + bot, label:npu, not windowed.
+ *   - Upstream background line: all upstream merged PRs re-bucketed to
+ *     Asia/Shanghai days; NPU red stacked on grey "Other upstream".
+ *   - By Author mirrors AMD's columns: Total, Author, Co-auth, Review, Merged.
+ *     NPU data has only authored counts, so Co-auth/Review/Merged are
+ *     unavailable placeholders ("—", never 0) and Total equals Author; the
+ *     page states that. Open PRs do not count in the author table.
+ *   - Row labels: AMD highlights labels containing AMD/ROCm; the NPU analogue
+ *     highlights labels containing "npu" or "ascend" (incl. run-ci-npu-extra).
+ *   - All upstream strings are escaped; only http(s) URLs become links.
  */
 
 export const DISPLAY_TIMEZONE = "Asia/Shanghai";
 export const DAY_MS = 86400000;
-export const DEFAULT_WINDOW = "30d";
-export const PAGE_SIZE = 20;
-export const WINDOW_KEYS = ["7d", "30d", "90d", "1y", "2y", "ytd"];
+export const DEFAULT_TREND_WINDOW = "30d";
+export const DEFAULT_MERGED_WINDOW = "14d";
+export const PAGE_SIZE = 50;
+export const TREND_WINDOW_KEYS = ["7d", "30d", "90d", "1y", "2y", "ytd"];
+export const MERGED_WINDOW_KEYS = ["7d", "14d"];
 export const WINDOW_LABELS = {
   "7d": "7d",
+  "14d": "14d",
   "30d": "30d",
   "90d": "90d",
   "1y": "1y",
   "2y": "2y",
   ytd: "YTD",
 };
-export const WINDOW_SPANS = { "7d": 7, "30d": 30, "90d": 90, "1y": 365, "2y": 730 };
-export const AUTHOR_RANKS = ["merged", "open", "total"];
+export const WINDOW_SPANS = { "7d": 7, "14d": 14, "30d": 30, "90d": 90, "1y": 365, "2y": 730 };
 export const NPU_COLOR = "#dc3545";
 export const OTHER_UPSTREAM_COLOR = "#ced4da";
+export const AUTHOR_COLUMNS = ["total", "authored", "coauthored", "reviewed", "merger"];
+export const AUTHOR_SUPPORTED_RANKS = ["total", "authored"];
+export const AUTHOR_SUMMARY = {
+  total: (people, total) =>
+    `<strong>${people}</strong> people &middot; <strong>${total}</strong> authored merged PRs`,
+  authored: (people, total) =>
+    `<strong>${people}</strong> people &middot; <strong>${total}</strong> authored merged PRs`,
+};
+
+/* AMD's 12 section slots, kept only as pending layout placeholders. NPU
+ * section rules are pending business confirmation (P-05 / NQ-13); no NPU PR is
+ * classified into these slots and their counts are never rendered. */
+export const PENDING_SECTION_SLOTS = [
+  { id: "npi", name: "NPI" },
+  { id: "di", name: "DI | Rack Scaling" },
+  { id: "perf", name: "Performance" },
+  { id: "ci", name: "CI/CD" },
+  { id: "kernels", name: "Kernels" },
+  { id: "comm", name: "Comm | Parallelism" },
+  { id: "models", name: "Models | Day-0" },
+  { id: "quant", name: "Quantization" },
+  { id: "spec", name: "Speculative Decoding" },
+  { id: "kv-cache", name: "KV Cache | HiCache" },
+  { id: "miles", name: "Miles | RL" },
+  { id: "diffusion", name: "Diffusion" },
+];
+
 const DASH = "\u2014";
 
 /* --- escaping / formatting ------------------------------------------------ */
@@ -69,8 +106,10 @@ export function githubPullUrl(repo, number) {
   return `https://github.com/${repo}/pull/${number}`;
 }
 
+/* AMD's person link searches merged PRs by author; NPU adds label:npu so the
+ * search matches the PRs counted in the table. */
 export function authorSearchUrl(repo, login) {
-  const query = encodeURIComponent(`is:pr author:${login} label:npu`);
+  const query = encodeURIComponent(`is:pr is:merged author:${login} label:npu`);
   return `https://github.com/${repo}/pulls?q=${query}`;
 }
 
@@ -179,9 +218,10 @@ export function localDateOf(iso) {
   return date.toISOString().slice(0, 10);
 }
 
+/* AMD table/date-range format: YYYY/MM/DD in Asia/Shanghai. */
 export function formatDate(iso) {
   const day = localDateOf(iso);
-  return day || DASH;
+  return day ? day.replaceAll("-", "/") : DASH;
 }
 
 export function formatDateTime(iso) {
@@ -222,11 +262,20 @@ export function formatDateTime(iso) {
   }
 }
 
+/* AMD's PR-card timestamp: "GMT+8 HH:MM" (fixed Asia/Shanghai, UTC+8). */
+export function formatClock(iso) {
+  const text = formatDateTime(iso);
+  if (text === DASH) {
+    return DASH;
+  }
+  return `GMT+8 ${text.slice(11, 16)}`;
+}
+
 /* --- windows --------------------------------------------------------------- */
 
 export function dayWindow(endDay, key) {
   const endMs = parseDay(endDay);
-  if (Number.isNaN(endMs) || !WINDOW_KEYS.includes(key)) {
+  if (Number.isNaN(endMs) || (key !== "ytd" && !(key in WINDOW_SPANS))) {
     return null;
   }
   if (key === "ytd") {
@@ -266,12 +315,12 @@ function numeric(map, key) {
 
 /* Resolve a requested window against the published coverage.
  *
- * Requested window: `dayWindow(trend.end, key)`. Available coverage starts at
- * `trend.covered_from` (or the earliest by_day key). The effective window is
- * [max(requested.from, coverage start), requested.to]; `gapDays` are the
- * effective-window days without a by_day key. `limited` means the requested
- * window began before the available coverage (the 2y case); `coverageLimited`
- * also covers gaps inside the window. Uncovered days are never zeroed.
+ * Requested window: `dayWindow(trend.end, key)` (inclusive N local days).
+ * Available coverage starts at `trend.covered_from` (or the earliest by_day
+ * key); the effective window is [max(requested.from, coverage start),
+ * requested.to]. `gapDays` are days inside the effective window without a
+ * by_day key. `limited` means the requested window began before coverage (the
+ * 2y case); uncovered days are never zero-filled.
  */
 export function resolveWindow(trend, key) {
   const end = trend && typeof trend.end === "string" ? trend.end : "";
@@ -315,6 +364,14 @@ export function resolveWindow(trend, key) {
   };
 }
 
+/* AMD's range label: "7d", "14d", "30d", "1y", "2y", "YTD". */
+export function rangeLabel(window) {
+  if (!window) {
+    return "";
+  }
+  return window.ytd ? "YTD" : window.label;
+}
+
 export function windowTitle(window) {
   if (!window) {
     return "";
@@ -324,51 +381,6 @@ export function windowTitle(window) {
     return `Year to date, ${window.days} days (${range})`;
   }
   return `Last ${window.days} days (${range})`;
-}
-
-function summarizeDays(days, max = 3) {
-  const list = Array.isArray(days) ? days : [];
-  if (list.length <= max) {
-    return list.join(", ");
-  }
-  return `${list.slice(0, max).join(", ")} \u2026 ${list[list.length - 1]}`;
-}
-
-/* Human-readable coverage note for the selected window, or "" when complete.
- * Mentions 2y/YTD clamping, merged-coverage gaps and upstream coverage gaps.
- */
-export function coverageNote(trend, window, upstream) {
-  const notes = [];
-  if (!window) {
-    return "";
-  }
-  if (window.limited) {
-    notes.push(
-      `Coverage-limited: ${window.label} requests ${window.requestedDays} days, but NPU PR data starts ${window.covered_from || window.from}; showing ${window.days} covered day${window.days === 1 ? "" : "s"} from ${window.from}.`
-    );
-  }
-  if (window.gapDays.length) {
-    notes.push(
-      `NPU merged coverage is missing ${window.gapDays.length} day${window.gapDays.length === 1 ? "" : "s"} in this window (${summarizeDays(window.gapDays)}); those days are shown as gaps, not zeros.`
-    );
-  }
-  const upCoverage = upstream && upstream.coverage ? upstream.coverage : null;
-  if (upCoverage && Array.isArray(upCoverage.gap_dates) && upCoverage.gap_dates.length) {
-    const inWindow = upCoverage.gap_dates.filter(
-      (day) => day >= window.from && day <= window.to
-    );
-    if (inWindow.length) {
-      notes.push(
-        `Upstream background coverage is missing ${inWindow.length} local day${inWindow.length === 1 ? "" : "s"} in this window (${summarizeDays(inWindow)}); no upstream bar is drawn for those days.`
-      );
-    }
-  }
-  if (!upstream && trend && trend.config && trend.config.upstream_enabled) {
-    notes.push(
-      "Upstream background data is unavailable; the chart shows NPU merges only."
-    );
-  }
-  return notes.join(" ");
 }
 
 /* --- PR selection / sections ----------------------------------------------- */
@@ -396,111 +408,97 @@ export function prSectionIds(pr) {
     .filter((id) => typeof id === "string" && id !== "");
 }
 
+/* Section ids mirror AMD: "all" (every PR), "none" (unassigned; legacy
+ * "uncategorized" is accepted), or a configured section id. While section
+ * rules are pending every PR is unassigned, so "all" and "none" select the
+ * same PRs; both remain distinct AMD slots/links. */
 export function inSection(pr, section) {
   if (!section || section === "all") {
     return true;
   }
   const ids = prSectionIds(pr);
-  if (section === "uncategorized") {
+  if (section === "none" || section === "uncategorized") {
     return ids.length === 0;
   }
   return ids.includes(section);
 }
 
-export function uncategorizedLabel(trend) {
-  const buckets =
-    (trend && trend.stats && Array.isArray(trend.stats.by_section) && trend.stats.by_section) ||
-    [];
-  const match = buckets.find((entry) => entry && entry.id === "uncategorized");
-  return match && typeof match.label === "string" && match.label
-    ? match.label
-    : "Uncategorized";
-}
-
+/* AMD-style label: All -> "NPU", Unassigned -> "unassigned", configured section
+ * -> its label. Used in "merged NPU PRs", "30d · NPU", "NPU · unassigned". */
 export function sectionLabel(trend, section) {
   if (!section || section === "all") {
-    return "All NPU PRs";
+    return "NPU";
   }
-  if (section === "uncategorized") {
-    return uncategorizedLabel(trend);
+  if (section === "none" || section === "uncategorized") {
+    return "unassigned";
   }
   const sections = (trend && Array.isArray(trend.sections) && trend.sections) || [];
   const match = sections.find((entry) => entry && entry.id === section);
   return match && match.label ? match.label : String(section);
 }
 
-export function sectionTiles(trend, openDoc, window, selectedSection) {
-  const pending =
-    !!(trend && trend.rules && trend.rules.sections && trend.rules.sections.status === "pending") ||
-    !!(trend && trend.config && trend.config.sections_version === "pending");
-  const configured =
-    (trend && Array.isArray(trend.sections) && trend.sections) || [];
-  const tiles = [
-    {
-      id: "all",
-      name: "All NPU PRs",
-      note: "every PR on this page",
-      tooltip: "Every NPU PR on this page (label:npu)",
-    },
-    ...configured.map((section) => ({
-      id: section.id,
-      name: section.label || section.id,
-      note: "section match",
-      tooltip: section.pending_reason || `PRs in section ${section.label || section.id}`,
-    })),
-    {
-      id: "uncategorized",
-      name: uncategorizedLabel(trend),
-      note: pending ? "section rules pending (NQ-13)" : "no section matched",
-      tooltip:
-        pending && trend.rules && trend.rules.sections && trend.rules.sections.pending_reason
-          ? trend.rules.sections.pending_reason
-          : "PRs no section claims",
-    },
-  ];
-  const mergedPrs = window ? mergedInWindow(trend && trend.npu_prs, window.from, window.to) : [];
+/* Build AMD's 14-slot By Section grid for NPU data.
+ *
+ * Tiles: All NPU PRs (real merged/open counts), AMD's 12 section names as
+ * Pending placeholders (pending: true, merged/open null -> the page renders a
+ * Pending badge, never 0), Unassigned (real counts; every PR while rules are
+ * pending). `mergedKnown`/`openKnown` let the page show "…" while loading and
+ * "—" when a source failed; pending tiles never show counts.
+ */
+export function sectionTiles(
+  trend,
+  mergedWindow,
+  openDoc,
+  selectedSection,
+  { mergedKnown = true, openKnown = true } = {}
+) {
+  const mergedPrs =
+    mergedKnown && trend && mergedWindow
+      ? mergedInWindow(trend.npu_prs, mergedWindow.from, mergedWindow.to)
+      : null;
   const openPrs =
-    openDoc && openDoc.available && Array.isArray(openDoc.open_prs) ? openDoc.open_prs : null;
-  return tiles.map((tile) => ({
-    ...tile,
-    merged: mergedPrs.filter((pr) => inSection(pr, tile.id)).length,
-    open: openPrs ? openPrs.filter((pr) => inSection(pr, tile.id)).length : null,
-    active: tile.id === selectedSection,
-  }));
-}
-
-/* --- summary cards --------------------------------------------------------- */
-
-export function windowStats(trend, openDoc, window, section) {
-  const mergedPrs = window
-    ? mergedInWindow(trend && trend.npu_prs, window.from, window.to).filter((pr) =>
-        inSection(pr, section)
-      )
-    : [];
-  const openAvailable = !!(openDoc && openDoc.available);
-  const openPrs =
-    openAvailable && Array.isArray(openDoc.open_prs)
-      ? openDoc.open_prs.filter((pr) => inSection(pr, section))
-      : [];
-  const byDay = (trend && trend.stats && trend.stats.by_day) || {};
-  const mergedCoveredDays = window
-    ? eachDay(window.from, window.to).filter((day) => own(byDay, day)).length
-    : 0;
-  const authors = new Set();
-  mergedPrs.forEach((pr) => {
-    const login = typeof pr.author === "string" ? pr.author.trim() : "";
-    authors.add((login || "ghost").toLowerCase());
-  });
-  return {
-    merged: mergedPrs.length,
-    contributors: authors.size,
-    avgPerDay: mergedCoveredDays > 0 ? mergedPrs.length / mergedCoveredDays : null,
-    mergedCoveredDays,
-    open: openAvailable ? openPrs.length : null,
-    openAvailable,
-    mergedPrs,
-    openPrs,
+    openKnown && openDoc && openDoc.available && Array.isArray(openDoc.open_prs)
+      ? openDoc.open_prs
+      : null;
+  const countMerged = (tileId) =>
+    mergedPrs ? mergedPrs.filter((pr) => inSection(pr, tileId)).length : null;
+  const countOpen = (tileId) =>
+    openPrs ? openPrs.filter((pr) => inSection(pr, tileId)).length : null;
+  const all = {
+    id: "all",
+    name: "All NPU PRs",
+    note: "every PR on this page",
+    tooltip: "Every NPU PR on this page (label:npu)",
+    link: true,
+    pending: false,
+    merged: countMerged("all"),
+    open: countOpen("all"),
+    active: selectedSection === "all",
   };
+  const pending = PENDING_SECTION_SLOTS.map((slot) => ({
+    id: slot.id,
+    name: slot.name,
+    note: "section rules pending (P-05)",
+    tooltip: `Pending business confirmation (P-05/NQ-13): the "${slot.name}" slot is an AMD-layout placeholder only; no NPU section rules are configured and no NPU PR is classified here.`,
+    link: false,
+    pending: true,
+    merged: null,
+    open: null,
+    active: false,
+  }));
+  const unassigned = {
+    id: "none",
+    name: "Unassigned",
+    note: "no section rules yet (P-05)",
+    tooltip:
+      "Every NPU PR is Unassigned while section rules are pending (P-05/NQ-13); no NPU PR is classified into a section yet.",
+    link: true,
+    pending: false,
+    merged: countMerged("none"),
+    open: countOpen("none"),
+    active: selectedSection === "none",
+  };
+  return [all, ...pending, unassigned];
 }
 
 /* --- merged-per-day chart series ------------------------------------------ */
@@ -523,14 +521,13 @@ export function bucketTitle(bucket, window) {
   return span;
 }
 
-/* Build the stacked series for the selected window.
+/* Build the stacked series for the selected chart window.
  *
- * `weekly` buckets days by their Monday (UTC calendar arithmetic on local
- * dates) so a year-range chart stays readable. A bucket's NPU/upstream totals
- * are sums over the covered days only; a bucket with no covered NPU days (or
- * no covered upstream days) gets null for that series so gaps stay visible.
- * `totals` sums only known days; the share ratio uses days where both series
- * are known.
+ * `weekly` buckets days by their Monday so long ranges stay readable. A
+ * bucket's NPU/upstream totals sum only covered days; a bucket with no covered
+ * NPU days (or no covered upstream days) gets null for that series so gaps
+ * stay visible. `totals` sums known days; the share ratio uses days where both
+ * series are known.
  */
 export function buildTrendSeries({ trend, upstream, window, weekly = false }) {
   if (!window || !trend) {
@@ -650,119 +647,58 @@ export function wantsWeekly(window, boxWidth) {
   return window.days * 4 > width - 60;
 }
 
-/* --- authors --------------------------------------------------------------- */
+/* --- authors (AMD columns) ------------------------------------------------- */
 
-export function buildAuthorRows({ mergedPrs, openPrs, rank = "merged" }) {
+/* AMD's By Author table over the merged PRs in the chart range. NPU data only
+ * carries the PR author, so each person has authored PRs (and Total, which is
+ * authored because co-authors are not collected); coauthored/reviewed/merger
+ * stay null (rendered as "—", never 0). Ranking is by Total or Author (the
+ * same numbers); the unavailable roles are not rankable. */
+export function buildAuthorRows({ mergedPrs, rank = "total" }) {
   const people = new Map();
-  const person = (raw) => {
-    const login = typeof raw === "string" && raw.trim() ? raw.trim() : "ghost";
-    const key = login.toLowerCase();
+  for (const pr of Array.isArray(mergedPrs) ? mergedPrs : []) {
+    const raw = pr && typeof pr.author === "string" && pr.author.trim() ? pr.author.trim() : "ghost";
+    const key = raw.toLowerCase();
     if (!people.has(key)) {
       people.set(key, {
-        login,
+        login: raw,
         logins: new Set(),
         mergedPrs: [],
-        openPrs: [],
-        merged: 0,
-        open: 0,
         total: 0,
+        authored: 0,
+        coauthored: null,
+        reviewed: null,
+        merger: null,
       });
     }
     const entry = people.get(key);
-    entry.logins.add(login);
-    return entry;
-  };
-  for (const pr of Array.isArray(mergedPrs) ? mergedPrs : []) {
-    const entry = person(pr && pr.author);
+    entry.logins.add(raw);
     entry.mergedPrs.push(pr);
-    entry.merged += 1;
+    entry.authored += 1;
+    entry.total = entry.authored;
   }
-  for (const pr of Array.isArray(openPrs) ? openPrs : []) {
-    const entry = person(pr && pr.author);
-    entry.openPrs.push(pr);
-    entry.open += 1;
-  }
-  const rows = [...people.values()].map((entry) => ({
-    login: entry.login,
-    logins: [...entry.logins],
-    mergedPrs: entry.mergedPrs,
-    openPrs: entry.openPrs,
-    merged: entry.merged,
-    open: entry.open,
-    total: entry.merged + entry.open,
-  }));
-  const sortRank = AUTHOR_RANKS.includes(rank) ? rank : "merged";
-  const ordered = rows
+  const sortRank = AUTHOR_SUPPORTED_RANKS.includes(rank) ? rank : "total";
+  const rows = [...people.values()]
+    .map((entry) => ({ ...entry, logins: [...entry.logins] }))
     .filter((row) => row[sortRank] > 0)
     .sort(
       (a, b) =>
         b[sortRank] - a[sortRank] ||
         b.total - a.total ||
-        b.merged - a.merged ||
+        b.authored - a.authored ||
         a.login.localeCompare(b.login, "en", { sensitivity: "base" })
     );
-  return { rows: ordered, rank: sortRank };
+  return { rows, rank: sortRank };
 }
 
-export function authorSummary(rows, rank, mergedTotal, openTotal, openAvailable = true) {
-  // Without the open snapshot the total ranking only knows merged PRs, and
-  // "open now" is unknown: do not claim a merged + open total or a zero count.
-  const effectiveRank = !openAvailable && rank === "total" ? "merged" : rank;
-  const rankLabel =
-    effectiveRank === "open" ? "open" : effectiveRank === "total" ? "merged + open" : "merged";
-  const total = rows.reduce((sum, row) => sum + row[effectiveRank], 0);
-  const parts = [
-    `<strong>${formatCount(rows.length)}</strong> people`,
-    `<strong>${formatCount(total)}</strong> ${rankLabel} PR${total === 1 ? "" : "s"}`,
-  ];
-  if (effectiveRank !== "merged" && mergedTotal > 0) {
-    parts.push(`<strong>${formatCount(mergedTotal)}</strong> merged in range`);
-  }
-  if (effectiveRank !== "open" && openAvailable) {
-    parts.push(`<strong>${formatCount(openTotal)}</strong> open now`);
-  }
-  return parts.join(" &middot; ");
+export function authorSummary(rows, rank, mergedTotal) {
+  const sortRank = AUTHOR_SUPPORTED_RANKS.includes(rank) ? rank : "total";
+  const total = rows.reduce((sum, row) => sum + row[sortRank], 0);
+  const builder = AUTHOR_SUMMARY[sortRank] || AUTHOR_SUMMARY.total;
+  return builder(formatCount(rows.length), formatCount(total || mergedTotal));
 }
 
-/* --- PR list search / pagination ------------------------------------------ */
-
-export function prSearchText(pr) {
-  if (!pr) {
-    return "";
-  }
-  const labels = Array.isArray(pr.labels) ? pr.labels.join(" ") : "";
-  const criteria = Array.isArray(pr.criteria) ? pr.criteria.join(" ") : "";
-  const sections = prSectionIds(pr).join(" ");
-  return [
-    `#${pr.number}`,
-    pr.number,
-    pr.title || "",
-    pr.author || "",
-    pr.repo || "",
-    labels,
-    criteria,
-    sections,
-    pr.state || "",
-    pr.draft ? "draft" : "",
-  ]
-    .join(" ")
-    .toLowerCase();
-}
-
-export function filterPrs(prs, query) {
-  const list = Array.isArray(prs) ? prs : [];
-  const tokens = String(query == null ? "" : query)
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (!tokens.length) {
-    return list.slice();
-  }
-  return list.filter((pr) => {
-    const haystack = prSearchText(pr);
-    return tokens.every((token) => haystack.includes(token));
-  });
-}
+/* --- PR list pagination ---------------------------------------------------- */
 
 export function paginate(items, page, pageSize = PAGE_SIZE) {
   const list = Array.isArray(items) ? items : [];
@@ -810,6 +746,12 @@ export function pageNumbers(page, pages) {
 
 /* --- small HTML fragments -------------------------------------------------- */
 
+/* AMD highlights AMD/ROCm labels red; the NPU analogue highlights NPU/Ascend
+ * labels (including run-ci-npu-extra) red and shows every other label grey. */
+export function isNpuRelatedLabel(label) {
+  return /(npu|ascend)/i.test(String(label));
+}
+
 export function labelBadges(labels) {
   const list = Array.isArray(labels) ? labels : [];
   if (!list.length) {
@@ -818,8 +760,7 @@ export function labelBadges(labels) {
   return list
     .map((label) => {
       const name = String(label);
-      const lower = name.toLowerCase();
-      const cls = lower === "npu" ? "bg-danger" : "bg-secondary";
+      const cls = isNpuRelatedLabel(name) ? "bg-danger" : "bg-secondary";
       return `<span class="badge ${cls} bg-opacity-75 me-1 pr-label-badge">${escapeHtml(
         name
       )}</span>`;
@@ -827,19 +768,14 @@ export function labelBadges(labels) {
     .join("");
 }
 
+/* AMD shows section badges on classified PRs and "-" when unassigned. For NPU
+ * every PR is unassigned while rules are pending (P-05), so the slot is a
+ * light "Unassigned" badge (the pending state stays visible per row) with the
+ * pending explanation in its tooltip; configured sections render as badges. */
 export function sectionBadges(pr, trend) {
   const ids = prSectionIds(pr);
   if (!ids.length) {
-    const pending =
-      !!(trend && trend.rules && trend.rules.sections && trend.rules.sections.status === "pending") ||
-      !!(trend && trend.config && trend.config.sections_version === "pending");
-    const reason =
-      pending && trend.rules && trend.rules.sections && trend.rules.sections.pending_reason
-        ? trend.rules.sections.pending_reason
-        : "PR section rules are pending business confirmation";
-    return `<span class="badge rounded-pill text-bg-light border section-badge" title="${escapeHtml(
-      reason
-    )}">${escapeHtml(uncategorizedLabel(trend))}</span>`;
+    return `<span class="badge rounded-pill text-bg-light border section-badge" title="Section rules pending (P-05/NQ-13); every NPU PR is Unassigned">Unassigned</span>`;
   }
   const configured = (trend && Array.isArray(trend.sections) && trend.sections) || [];
   return ids
@@ -851,10 +787,4 @@ export function sectionBadges(pr, trend) {
       )}</span>`;
     })
     .join("");
-}
-
-export function draftBadge(pr) {
-  return pr && pr.draft
-    ? '<span class="badge bg-info bg-opacity-75 me-1 pr-draft-badge" title="Draft PR">Draft</span>'
-    : "";
 }
