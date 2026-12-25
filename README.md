@@ -119,7 +119,7 @@ vendor's pipelines are configured, collected, or rendered.
   `sgl-project/sglang` only, `label:npu`, 1 year, `merged_at` in Asia/Shanghai, open snapshot includes
   draft/bot, closed-unmerged excluded, `run-ci-npu-extra` not included, Upstream = all upstream merged
   background line (NQ-11 A). Real data: **1,541 merged** PRs (331 contributors, 365/365 days),
-  **616 open**, **18,572 upstream** merged PRs across 365 days; full run 415 Search requests, 2227 s.
+  **616 open**, **18,572 upstream** merged PRs across 365 days; initial cold run 415 Search requests, 2227 s; incremental warm run (2026-12-25) **14 requests / 64.5 s**.
   `site/api/npu-prs/`: `merged-trend.json`, `open.json`, `upstream.json`. **Pending**: other repos (P-04) and
   PR sections (P-05, multi-select confirmed, rules still need business) → every PR is `Uncategorized`.
 - **Day-0** (`/day0/`): AMD-Day-0-shaped page. **Pending business**: model list (P-01), workflow list (P-02),
@@ -239,8 +239,11 @@ python -m collector.cli collect day0 --site site --data data
   clone has 4,980 commits since 2026-09-01). The collector reuses the clone and never invents missing
   history; a failed blob fetch degrades honestly. `--history-days` overrides the history window.
 - **NPU PRs** uses `GITHUB_TOKEN`/`GH_TOKEN`/`gh auth token`; Search is rate-limited (authenticated
-  30/min). The 1-year full run (merged + open + 365 daily upstream counts) took ~37 min and 415 Search
-  requests; upstream daily counts are cached under `data/cache/npu-prs` (12 h TTL). `--no-upstream` skips
+  30/min). The initial cold backfill (merged 1y + open + 366 upstream daily counts) took ~37 min and 415 Search
+  requests. After the first run, collection is incremental: upstream historical UTC days are cached permanently
+  (only the two most recent UTC days are refreshed), and merged PRs are cached in
+  `data/cache/npu-prs/merged-cache.json` with a 30-day recheck window (config `recheck_days`); a warm run on
+  2026-12-25 took **14 requests / 64.5 s** (4 merged recheck pages + 7 open + 3 upstream). `--no-upstream` skips
   the upstream background for a faster merged/open-only run; missing day buckets become warnings/gaps,
   never zero-filled.
 - **Day-0** needs no token; it parses `data/cache/sglang/docs/src/snippets/configs/**/*.jsx` statically
@@ -476,9 +479,10 @@ site/                 generated static site + API JSON (gitignored)
 - **NPU PRs pending/limits**: only the main repo and `label:npu` are active; other repos (P-04) and
   sections (P-05) are pending. Sections show Uncategorized until rules arrive; a PR may belong to
   multiple sections once configured. Real PR titles/labels mention NVIDIA/AMD/ROCm and are kept verbatim
-  (label-only inclusion). The 1-year upstream background needs 365 daily Search calls (~37 min full run,
-  cached 12 h); `--no-upstream` runs faster with an explicit gap. 2y is clamped to the available 1y and
-  labelled.
+  (label-only inclusion). The first full backfill needs 366 daily Search calls (~37 min); historical days are then
+  cached permanently and only the last two UTC days refresh. Merged PRs use a cache with a 30-day recheck
+  window; a warm run is 14 requests / 64.5 s. The open snapshot (7 pages) now dominates warm cost.
+  `--no-upstream` runs faster with an explicit gap. 2y is clamped to the available 1y and labelled.
 - **Day-0 pending**: model list (P-01), workflow list (P-02) and checkpoint list/source (P-03) are pending;
   the page is an intentional pending/empty state (no models, summary `—`). Recipe parser stats are
   readiness-only; 66 dynamic `supportedHardware` configs, 4 dynamic `cells`, 6 A3/A5 recipes without static

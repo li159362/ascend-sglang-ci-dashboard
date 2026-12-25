@@ -617,6 +617,7 @@ bucket: "month"
 - **Upstream**：NQ-11 选 A。`Merged per Day` 展示全部 upstream merged 背景线（无过滤），NPU PR 高亮/叠加；`upstream` 可作为 `api/npu-prs/upstream.json` 的 `{by_day: {date: count}, covered_from, ...}`，或在 `merged-trend.json` 的 `upstream.by_day` 中提供，页面必须能区分「全部 upstream」与「NPU 命中」。
 - **sections**：`rules.sections.status = "pending"`（NQ-13 确认多选但规则待业务）；`sections = []` / 页面显示 `uncategorized` 或 pending，不照搬 AMD 分类。
 - **文件**：`merged-trend.json`、`open.json`、`upstream.json`（可选/若采集）；页面缺文件时显示空/错误态，不伪造。
+- **增量缓存（2026-12-25，`e5d2f27`）**：upstream 历史 UTC 日缓存永久（最近 2 天不缓存、每次刷新）；merged 原始 items 缓存于 `data/cache/npu-prs/merged-cache.json`（含 `covered_from/to/dates`、`complete`、repo/labels/version），有可用完整缓存时只重拉最近 `recheck_days`（默认 30）至 `end`，再合并/按当前配置 normalize；`history_days` 扩大或缓存缺失/损坏时回退全量；只有 merged 完整时才重写缓存，失败保留旧缓存并保留 warnings/gaps。`use_cache=False` 同时禁用两类缓存。
 - 页面指标卡/作者/趋势/列表按 7d/30d/90d/1y/2y/YTD 窗口；窗口口径与 `merged_at`/Asia-Shanghai 一致。
 
 ### 8.3 Day-0（`api/day0/status.json`）

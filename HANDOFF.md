@@ -211,7 +211,7 @@ http://127.0.0.1:8899/sglang-ci/
 - 共享壳与路由（`a89d3c1`）：`/coverage/`、`/nightly-ci/`、`/day0/`、`/npu-prs/`；AMD 顺序导航（4 个 enabled 链接 + 4 个 disabled tab）；`home_page=nightly-ci`；Bootstrap/图标/AMD 样式本地化。
 - 业务确认（`7ff9f18`、`2beea0c`）：`补充确认事项` 21 项已回答并记录到 `docs/design/05-decisions.md` §7；`待业务确认` sheet 8 项（P-01~P-08）列明「当前先行处理 / 确认后落地」。
 - Coverage（`abbd5df`）：collector + 页面 + 30/90 天历史 + Recently Added。真实 sglang `85f2e2f…`：NPU 272 enabled（297 registered/352 regs/21 disabled），NVIDIA 2,030 enabled，文件路径可比 1 → headline 0.05%，NPU-only 271；CUDA tiers core 554 / extra 280 / kernel 704 / unknown 492；90 天 91 点、30 天 31 点，Recently Added 1,369 changes。`npu_excluded`/`npu_gap` 与 NPU tiers pending，headline 带「excluded 未扣」说明。
-- NPU PRs（`c01e02c`、`94ae006`）：1 年 `label:npu` merged 1,541（331 贡献者、365/365 天）、open 616、upstream 18,572（上海日，365 天）；full run 415 Search requests / 2227 s；upstream 日缓存 `data/cache/npu-prs`；页面按 AMD PR Tracker 布局（By Section 为 Uncategorized/pending；2y 截断到 1y 并标注）。
+- NPU PRs（`c01e02c`、`94ae006`、`e5d2f27`）：1 年 `label:npu` merged、open、upstream 背景线；初始冷跑 415 Search requests / 2227 s；**增量改造后（`e5d2f27`）**：upstream 历史 UTC 日缓存永久（仅最近 2 天刷新），merged 缓存 `data/cache/npu-prs/merged-cache.json`（30 天 recheck）；真实 warm run **14 requests / 64.5 s**（4 merged recheck + 7 open + 3 upstream），冷跑（upstream 已缓存、merged 首次）148 s / 35 requests；页面按 AMD PR Tracker 布局（By Section 为 Uncategorized/pending；2y 截断到 1y 并标注）。
 - Day-0（`c533526`）：cookbook recipe 静态解析器（240/240 文件 → 185 configs、14 recipes/40 NPU cells、36 verified；A3 image 11/14、A5 2/7；219 unverified checkpoint candidates；动态字段不猜）+ AMD Day0 形状 pending 页面；API `available:false`、`models:[]`、`pending:[model_list, workflows, checkpoint_source]`，无假 0。
 - CLI（`f5ee26e`）：`collect coverage|npu-prs|day0` 已接入；保留 nightly；`--history-days`/`--no-upstream`；`pyproject` 用 `--import-mode=importlib` 解决同名测试文件。
 - 测试：`pytest -q` → **945 passed, 4 skipped**（页面实现提交时；CLI 新增 6 项后见最新）；Node 两套 → **73 passed**。页面冒烟：Coverage 111/111、NPU PRs 123/123、Day-0 pending 77/77 + fixture 22/22；截图与报告在 `.superpowers/sdd/2026-12-24-nightly-ci/`（`coverage-*.png`、`npu-prs-*.png`、`day0-*.png`、`*-report.md`）。
@@ -221,7 +221,7 @@ http://127.0.0.1:8899/sglang-ci/
 
 **已知限制 / 下一步**
 - Coverage 按文件路径匹配导致 headline 0.05%（1/2,030）仅代表文件交集，不是整体 NPU 覆盖率；NPU-Excluded 未扣、NPU tiers pending；cold 历史回填约 268 s，首次会批量拉 ~18k blob；`recently-added.json` 为带 `changes` 的 envelope。
-- NPU PRs 仅主仓 `label:npu`；其他仓库/PR sections 待 P-04/P-05；完整 1 年 upstream 采集约 37 min（Search 限速），`--no-upstream` 可快速出 merged/open；真实 PR 标题/labels 中原有的 NVIDIA/AMD/ROCm 文本按 label 规则原样保留。
+- NPU PRs 仅主仓 `label:npu`；其他仓库/PR sections 待 P-04/P-05；首次全量回填约 37 min（366 个 upstream 日查询），之后历史 upstream 永久缓存、merged 只回看 30 天，warm run 约 65 s；`--no-upstream` 可更快；真实 PR 标题/labels 中原有的 NVIDIA/AMD/ROCm 文本按 label 规则原样保留。
 - Day-0 等 P-01/P-02/P-03；当前无法算模型状态/CI/checkpoint；recipe parser 仅 readiness 统计。
 - Nightly 仍为 3 NPU 线路、bounded 14 天日志快照（11 parsed、1 fetch failed）；完整 14 天全量日志回填、部署/定时/专用 token 后置。
 - 未做：AI/报告区、Summary/Benchmarks/Docker Images/Runner Health、Copy/CSV、时区切换、run 搜索/状态筛选等（见 README）。

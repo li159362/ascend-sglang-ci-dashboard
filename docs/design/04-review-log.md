@@ -310,3 +310,11 @@ $ python -m http.server 8000 --bind 127.0.0.1 --directory site
 - NPU PRs：其他仓库（P-04）、PR sections（P-05）pending；1 年 upstream 约 37 min，`--no-upstream` 可缩短；2y 截断到 1y 并标注；真实 PR 标题/labels 中的 NVIDIA/AMD/ROCm 文本按 `label:npu` 规则保留。
 - Day-0：模型名单（P-01）、workflows（P-02）、checkpoint 清单/来源（P-03）pending；页面空态；recipe parser 仅 readiness 统计；动态字段不猜。
 - 规则 owner（P-08）待指定；AI/报告区不做；Summary/Benchmarks/Docker Images/Runner Health 未做；Copy/CSV、时区切换、部署/定时/专用 token 后置。
+
+### 4.4 NPU PRs 增量采集（2026-12-25，e5d2f27）
+
+- upstream 历史 UTC 日缓存改为永久（最近 2 天仍每次刷新）；merged 增加原始 items 缓存 data/cache/npu-prs/merged-cache.json（covered_from/to/dates、complete、repo/labels/version），可用缓存时只回看最近 
+echeck_days=30 天并合并/重新 normalize；缺失/损坏/更早历史回退全量；失败不覆盖缓存。
+- 真实测量：首次（merged 冷、upstream 已缓存）**148.0s / 35 请求**；第二次 warm **64.5s / 14 请求**（4 merged recheck + 7 open + 3 upstream；upstream 364/366 命中、merged 复用 1,237 条）；相对最初冷跑 415 请求 / 2227s，约 34× 请求减少、约 34× 提速。
+- 测试：NPU PRs 140 passed/1 skipped；全量 **980 passed, 4 skipped**；页面 smoke 124/0。
+- 20 分钟部署方案见 docs/design/06-deployment-plan.md（Cloudflare Worker Cron → workflow_dispatch；公开单仓 + Actions + Pages；warm 目标 3–5min）。
