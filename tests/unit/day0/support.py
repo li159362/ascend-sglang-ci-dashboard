@@ -132,3 +132,77 @@ def ci_job(
         "html_url": html_url or f"https://github.com/sgl-project/sglang/actions/runs/{run_id}/job/{job_id}",
         "name": name or suite,
     }
+
+def pr_item(
+    number: int,
+    title: str,
+    *,
+    state: str = "merged",
+    author: str = "tester",
+    merged_at: str | None = "2026-12-20T10:00:00Z",
+    created_at: str = "2026-12-19T10:00:00Z",
+    url: str | None = None,
+    repo: str = "sgl-project/sglang",
+    labels: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build one NPU PR snapshot row (already identity=label:npu)."""
+    data: dict[str, Any] = {
+        "number": number,
+        "repo": repo,
+        "title": title,
+        "author": author,
+        "url": url or f"https://github.com/{repo}/pull/{number}",
+        "state": state,
+        "created_at": created_at,
+        "merged_at": merged_at if state == "merged" else None,
+        "closed_at": merged_at if state == "merged" else None,
+        "labels": labels if labels is not None else ["npu"],
+        "criteria": ["label:npu"],
+    }
+    return data
+
+
+def write_prs_snapshot(
+    site_dir: Path,
+    *,
+    merged: list[dict[str, Any]] | None = None,
+    open_prs: list[dict[str, Any]] | None = None,
+    start: str = "2025-12-26",
+    end: str = "2026-12-25",
+    generated_at: str = "2026-12-25T02:51:28Z",
+    open_available: bool = True,
+) -> None:
+    """Write minimal NPU PR snapshots under ``site_dir/api/npu-prs``."""
+    import json
+
+    target = site_dir / "api" / "npu-prs"
+    target.mkdir(parents=True, exist_ok=True)
+    merged_doc = {
+        "schema_version": "0.1",
+        "generated_at": generated_at,
+        "start": start,
+        "end": end,
+        "base": "main",
+        "covered_from": start,
+        "degraded": False,
+        "warnings": [],
+        "stats": {"total": len(merged or [])},
+        "rules": {"sections": {"status": "pending"}},
+        "npu_prs": list(merged or []),
+    }
+    open_doc = {
+        "schema_version": "0.1",
+        "generated_at": generated_at,
+        "available": open_available,
+        "degraded": False,
+        "warnings": [],
+        "stats": {"total": len(open_prs or [])},
+        "rules": {"sections": {"status": "pending"}},
+        "open_prs": list(open_prs or []),
+    }
+    (target / "merged-trend.json").write_text(
+        json.dumps(merged_doc, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (target / "open.json").write_text(
+        json.dumps(open_doc, ensure_ascii=False, indent=2), encoding="utf-8"
+    )

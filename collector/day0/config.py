@@ -54,6 +54,20 @@ DEFAULT_WORKFLOW_ALIASES: dict[str, str] = {
     "npu_nightly_pr": "nightly-pr-test-npu.yml",
 }
 
+# Confirmed Day-0 NPU PR attribution policy (2026-12-26): identity is label:npu
+# only; attribution is by PR title aliases stored per model under
+# ``models[].prs``; no all-PR denominator, no title-tag/author/deepseek-label
+# identity, no sections, no day0 metric; revert is a badge only.
+DEFAULT_PRS_POLICY: dict[str, Any] = {
+    "source": "npu-prs",
+    "identity": "label:npu",
+    "merged_snapshot": "api/npu-prs/merged-trend.json",
+    "open_snapshot": "api/npu-prs/open.json",
+    "window_days": 365,
+    "day0_flag": "skip",
+    "revert_badge": True,
+}
+
 # Current Day-0 pending keys, in stable contract order: P-01 model list,
 # P-09 required recipe cells, P-03 checkpoint list/source. P-02 (workflows) is
 # answered (2026-12-25) and is no longer a pending key.
@@ -131,6 +145,7 @@ class Day0Config:
     prs_source: str = "npu-prs"
     image_policy: dict[str, Any] = field(default_factory=dict)
     checkpoint_policy: dict[str, Any] = field(default_factory=dict)
+    prs_policy: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_PRS_POLICY))
     pending_items: tuple[dict[str, Any], ...] = ()
     source_path: str | None = None
 
@@ -272,6 +287,28 @@ def _parse_models(raw: Any, source: str) -> tuple[dict[str, Any], ...]:
                             )
         if "checkpoints" in model:
             _require_list(model["checkpoints"], source, f"{where}.checkpoints")
+        if "prs" in model:
+            prs = _require_mapping(model["prs"], source, f"{where}.prs")
+            for prs_list_field in (
+                "aliases",
+                "variant_aliases",
+                "base_aliases",
+                "variant_tokens",
+                "sibling_tokens",
+                "exclude_after",
+            ):
+                if prs_list_field in prs:
+                    _string_list(prs[prs_list_field], source, f"{where}.prs.{prs_list_field}")
+            if "context_aliases" in prs:
+                contexts = _require_list(
+                    prs["context_aliases"], source, f"{where}.prs.context_aliases"
+                )
+                for context_index, context in enumerate(contexts):
+                    context_where = f"{where}.prs.context_aliases[{context_index}]"
+                    context_map = _require_mapping(context, source, context_where)
+                    _string(context_map.get("alias"), source, f"{context_where}.alias")
+                    if "requires" in context_map:
+                        _string_list(context_map["requires"], source, f"{context_where}.requires")
         models.append(dict(model))
     return tuple(models)
 
@@ -295,6 +332,33 @@ def _parse_pending_items(
         entry["key"] = key
         items.append(entry)
     return tuple(items)
+
+
+def _parse_prs_policy(raw: Any, source: str) -> dict[str, Any]:
+    mapping = _require_mapping(raw, source, "prs") if raw is not None else {}
+    policy = dict(DEFAULT_PRS_POLICY)
+    policy.update(mapping)
+    policy["source"] = _string(policy.get("source"), source, "prs.source")
+    identity = _string(policy.get("identity"), source, "prs.identity")
+    if identity != "label:npu":
+        raise _config_error(
+            source,
+            "prs.identity must be 'label:npu' (confirmed: no title-tag/author/deepseek-label identity)",
+        )
+    policy["identity"] = identity
+    policy["merged_snapshot"] = _string(
+        policy.get("merged_snapshot"), source, "prs.merged_snapshot"
+    )
+    policy["open_snapshot"] = _string(policy.get("open_snapshot"), source, "prs.open_snapshot")
+    policy["window_days"] = _positive_int(
+        policy.get("window_days"), source, "prs.window_days"
+    )
+    day0_flag = _string(policy.get("day0_flag"), source, "prs.day0_flag")
+    if day0_flag != "skip":
+        raise _config_error(source, "prs.day0_flag must be 'skip' (day0 flag is not used)")
+    policy["day0_flag"] = day0_flag
+    policy["revert_badge"] = _bool(policy.get("revert_badge"), source, "prs.revert_badge")
+    return policy
 
 
 def parse_config_dict(raw: Any, *, source: str = "<config>") -> Day0Config:
@@ -410,6 +474,7 @@ def parse_config_dict(raw: Any, *, source: str = "<config>") -> Day0Config:
         source,
         "checkpoint_policy.source_pending",
     )
+    prs_policy = _parse_prs_policy(root.get("prs"), source)
     pending_items = _parse_pending_items(root.get("pending"), source)
 
     return Day0Config(
@@ -436,6 +501,7 @@ def parse_config_dict(raw: Any, *, source: str = "<config>") -> Day0Config:
         prs_source=prs_source,
         image_policy=dict(image_policy),
         checkpoint_policy=dict(checkpoint_policy),
+        prs_policy=prs_policy,
         pending_items=pending_items,
         source_path=source,
     )
@@ -462,6 +528,7 @@ __all__ = [
     "PENDING_DEFAULT_CURRENT_HANDLING",
     "PENDING_DEFAULT_DESCRIPTIONS",
     "PENDING_DEFAULT_IDS",
+    "DEFAULT_PRS_POLICY",
     "PENDING_KEYS",
     "PENDING_LABELS",
     "load_config",

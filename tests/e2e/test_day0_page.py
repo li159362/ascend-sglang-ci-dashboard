@@ -31,7 +31,9 @@ from tests.unit.day0.support import (
     REAL_CONFIG_PATH,
     REPO_ROOT,
     ci_job,
+    pr_item,
     write_fixture_data,
+    write_prs_snapshot,
 )
 
 WEB_DIR = REPO_ROOT / "web"
@@ -95,6 +97,32 @@ def _fixture_jobs() -> list[dict]:
     ]
 
 
+def _fixture_prs() -> tuple[list[dict], list[dict]]:
+    """Deterministic NPU PR snapshot rows (already identity=label:npu)."""
+    merged = [
+        pr_item(100, "[Feat] [NPU] deepseek-v4: support BF16 rollouts", labels=["deepseek"]),
+        pr_item(101, "[Feat] [NPU] deepseek-v4.1: interleaved prefill", labels=["deepseek"]),
+        pr_item(102, "[Feat] [NPU] GLM-5.3-Flash: route DSA attention", merged_at="2026-12-21T10:00:00Z"),
+        pr_item(103, "[Test] [NPU] glm5.3: update GLM-5.3 and GLM-5.3-Flash cases", merged_at="2026-12-20T10:00:00Z"),
+        pr_item(104, 'Revert "[NPU] Kimi-K3: use pod-local cache"', merged_at="2026-12-19T10:00:00Z"),
+        pr_item(105, "[Feat] [NPU] Qwen3.6-27B/35B: tune perf", merged_at="2026-12-18T10:00:00Z"),
+        pr_item(106, "[Test] [NPU] Moonlight GSM8K baseline", merged_at="2026-12-17T10:00:00Z"),
+        pr_item(107, "[Feat] [NPU] GLM-5.2: DSpark support", merged_at="2026-12-16T10:00:00Z"),
+    ]
+    open_prs = [
+        pr_item(201, "[Fix] [NPU] dsv41: metadata buffers", state="open", created_at="2026-12-24T10:00:00Z"),
+        pr_item(202, "[Perf] [NPU] Qwen3.5/Qwen3.6 models", state="open", created_at="2026-12-23T10:00:00Z"),
+        pr_item(203, "[CI] [NPU] GLM-5.3 PCP accuracy", state="open", created_at="2026-12-22T10:00:00Z"),
+        pr_item(204, "[Fix] [NPU] Qwen3-32B and Qwen3-8B docs", state="open", created_at="2026-12-21T10:00:00Z"),
+        pr_item(205, "[Feat] [NPU] Qwen-Image 2.1 on Ascend", state="open", created_at="2026-12-20T10:00:00Z"),
+        pr_item(206, "[Feat] [NPU] GLM-5.4 support", state="open", created_at="2026-12-19T10:00:00Z"),
+        pr_item(207, "[Feat] [NPU] DeepSeek-V4.1-Flash: fix", state="open", created_at="2026-12-18T10:00:00Z"),
+        pr_item(208, "[Fix] [NPU] qwen3.6-35b: fix", state="open", created_at="2026-12-17T10:00:00Z"),
+        pr_item(209, "[Test] [NPU] glm5.3-flash: drop env", state="open", created_at="2026-12-16T10:00:00Z"),
+    ]
+    return merged, open_prs
+
+
 def _build_day0_site(base: Path, *, base_path: str = "") -> tuple[Path, Path]:
     data_dir = write_fixture_data(base)
     site_dir = base / "site"
@@ -108,6 +136,8 @@ def _build_day0_site(base: Path, *, base_path: str = "") -> tuple[Path, Path]:
         recipe_root="docs/src/snippets/configs",
         recipe_commit=FIXTURE_COMMIT,
     )
+    merged, open_prs = _fixture_prs()
+    write_prs_snapshot(site_dir, merged=merged, open_prs=open_prs)
     collect_day0(None, day0_config, site_dir, data_dir, NOW, ci_jobs=_fixture_jobs())
     return site_dir, data_dir
 
@@ -197,6 +227,7 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
         'id="day0-parser-note"',
         'id="day0-required-cells-note"',
         'id="day0-provisional-note"',
+        'id="day0-prs-note"',
         'id="day0-ci-scope-note"',
         'id="day0-legend"',
     ):
@@ -221,6 +252,20 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
     assert "extra-*" in html and "pr-test-npu" in html
     assert "per-PR run data is not in the Nightly snapshot" in html
     assert "multi-node cases are matched by exact suite + case" in html
+    # NPU PR attribution copy: label:npu only, title aliases, 1y merged+open.
+    assert "PR attribution (approved 2026-12-26)" in html
+    assert "label:npu" in html
+    assert "no all-PR/non-NPU denominator" in html
+    assert "X merged &middot; Y open" in html
+    assert "N NPU PRs naming it" in html
+    assert "no <code>[NPU]</code>/<code>[Ascend]</code> title-tag identity" in html
+    assert "no author matching" in html and "no <code>deepseek</code> label" in html
+    assert "no sections" in html and "no day0 metric" in html
+    assert "base-only titles count for all variants" in html
+    assert "variant-specific titles only that variant" in html
+    assert "multi-model titles count for each" in html
+    assert "2025-12-26..2026-12-25" in html
+    assert "missing snapshot stays pending with a warning, never 0" in html
 
     # Models table mirrors AMD columns (NPU mapping) + chevron.
     for header in (
@@ -259,6 +304,9 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
         "job → suite → case → model",
         "multi-node jobs match by exact case",
         "Provisional model list (P-01 final + P-10 pending)",
+        "PR attribution (approved 2026-12-26)",
+        "no all-PR/non-NPU denominator",
+        "label:npu",
         "recipe 未声明",
         "non-blocking (NQ-07 A)",
         "never a CI default image",
@@ -297,7 +345,7 @@ def test_day0_assets_are_local_and_reference_status_endpoint(served_day0):
     assert "recipe 未声明" in js
     assert "copyDay0Image" in js
     assert "NPU tests: not collected" in js
-    assert "NPU PRs not connected" in js
+    assert "NPU PR snapshot unavailable" in js
     assert "Cause/Fix PRs: not collected" in js
     assert "Required-cell coverage pending (P-09)" in js
     assert "Pending required-cell rules (P-09)" in js
@@ -311,6 +359,14 @@ def test_day0_assets_are_local_and_reference_status_endpoint(served_day0):
     assert "day0-provisional-note" in js
     assert "P-10" in js
     assert "Recipe parser readiness (not model coverage)" in js
+    assert "function prsDetailHtml" in js
+    assert "day0-prs-note" in js
+    assert "NPU PRs naming it" in js
+    assert "label:npu" in js
+    assert "matched_alias" in js
+    assert "revert" in js
+    assert "day0-pr-list" in js
+    assert "No merged/open" in js
     # The only fetch target is the same-origin Day-0 status JSON.
     assert re.findall(r"fetch\(([^;]+)\);", js) == [
         'apiUrl("/api/day0/status.json"), { cache: "no-store" }'
@@ -438,7 +494,6 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
     assert document["sources"]["ci_source_pending"] is False
     assert document["sources"]["ci_data_loaded"] is True
     assert document["sources"]["required_cells_pending"] is True
-    assert document["sources"]["prs_source"] == "pending"
     modules = document["modules"]
     assert modules["models"] == {"status": "pending", "pending": ["P-01"]}
     assert modules["ci"] == {"status": "ready", "pending": []}
@@ -463,6 +518,33 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
     }
     assert document["rules"]["image"]["missing_label"] == "recipe 未声明"
 
+    # NPU PR attribution: label:npu only + title aliases, 1y merged+open.
+    assert document["rules"]["prs"] == {
+        "source": "npu-prs",
+        "identity": "label:npu",
+        "attribution": "title_aliases",
+        "window": {"start": "2025-12-26", "end": "2026-12-25", "days": 365},
+        "states": ["merged", "open"],
+        "denominator": None,
+        "all_pr_denominator": False,
+        "title_tag_identity": False,
+        "author_matching": False,
+        "labels_for_identity": ["npu"],
+        "deepseek_label_used": False,
+        "sections": False,
+        "day0_flag": "skip",
+        "revert": "badge_only",
+        "missing_snapshot": "pending_with_warning",
+        "base_only_rule": True,
+        "multi_model_titles": True,
+    }
+    assert document["sources"]["prs_source"] == "npu-prs"
+    assert document["sources"]["prs_source_pending"] is False
+    assert document["sources"]["prs_data_loaded"] is True
+    assert document["sources"]["prs_window_start"] == "2025-12-26"
+    assert document["sources"]["prs_window_end"] == "2026-12-25"
+    assert document["modules"]["prs"] == {"status": "ready", "pending": []}
+
     by_key = {model["key"]: model for model in document["models"]}
     assert by_key["deepseek-v4-flash"]["status"] == "failing"
     assert by_key["deepseek-v4.1-flash"]["status"] == "passing"
@@ -480,6 +562,49 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
     assert [(job["case"], job["verdict"]) for job in flash_jobs] == [
         ("glm_5_3_flash_w8a8_1p1d_16p_gpqa", "passing")
     ]
+    # PR attribution: base-only vs variant, multi-model, revert, zero, hidden leak.
+    def prs_of(key: str) -> dict:
+        block = by_key[key]["prs"]
+        assert {"total", "merged", "open", "items", "available", "pending"} <= set(block)
+        assert block["available"] is True and block["pending"] is False
+        assert block["total"] == block["merged"] + block["open"] == len(block["items"])
+        assert "denominator" not in block and "day0" not in block
+        for item in block["items"]:
+            assert set(item) == {
+                "number", "title", "url", "state", "author", "merged_at",
+                "created_at", "revert", "match", "matched_alias",
+            }
+        return block
+
+    assert prs_of("deepseek-v4-flash")["items"][0]["number"] == 100
+    assert {i["match"] for i in prs_of("deepseek-v4-flash")["items"]} == {"base"}
+    assert prs_of("deepseek-v4-pro")["total"] == 1
+    ds41 = prs_of("deepseek-v4.1-flash")
+    assert (ds41["merged"], ds41["open"], ds41["total"]) == (1, 2, 3)
+    assert {i["number"] for i in ds41["items"]} == {101, 201, 207}
+    glm = prs_of("glm-5.3")
+    assert {i["number"] for i in glm["items"]} == {103, 203}
+    glm_flash = prs_of("glm-5.3-flash")
+    assert {i["number"] for i in glm_flash["items"]} == {102, 103, 209}
+    assert all(i["match"] == "variant" for i in glm_flash["items"])
+    top64 = prs_of("glm-5-top64-pruned")
+    assert (top64["merged"], top64["open"], top64["total"], top64["items"]) == (0, 0, 0, [])
+    kimi = prs_of("kimi-k3")
+    assert kimi["items"][0]["number"] == 104 and kimi["items"][0]["revert"] is True
+    qwen27 = prs_of("qwen3.6-27b")
+    assert {(i["number"], i["match"]) for i in qwen27["items"]} == {(105, "variant"), (202, "base")}
+    qwen35b = prs_of("qwen3.6-35b-a3b")
+    assert {(i["number"], i["match"]) for i in qwen35b["items"]} == {
+        (105, "variant"), (202, "base"), (208, "variant"),
+    }
+    assert prs_of("qwen3.5-397b")["items"][0]["number"] == 202
+    assert prs_of("qwen3-8b")["items"][0]["number"] == 204
+    assert prs_of("moonshotai-moonlight-16b-a3b")["items"][0]["number"] == 106
+    all_pr_numbers = {i["number"] for m in document["models"] for i in m["prs"]["items"]}
+    assert 205 not in all_pr_numbers and 206 not in all_pr_numbers  # diffusion/hidden
+    assert 101 not in {i["number"] for i in by_key["deepseek-v4-flash"]["prs"]["items"]}
+    assert all(m["fields_status"]["prs"] == "confirmed" for m in document["models"])
+
     # All required cells stay pending under P-09; recipes are matched only where
     # the fixture source exists, otherwise recipe-missing is shown honestly.
     assert all(

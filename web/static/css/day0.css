@@ -176,3 +176,17 @@
     margin: 1.25rem 0.75rem;
   }
 }
+
+.day0-pr-list {
+  max-height: 380px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.day0-pr-list li {
+  line-height: 1.35;
+}
+
+.day0-pr-list code {
+  word-break: break-all;
+}

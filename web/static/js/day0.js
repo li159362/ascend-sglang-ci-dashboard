@@ -905,13 +905,44 @@ function recipeNpuCell(m) {
 function prCell(m) {
   const prs = m.prs || {};
   const total = intOrNull(prs.total);
-  if (prs.pending !== true && total != null) {
-    const merged = intOrNull(prs.merged) || 0;
-    const items = Array.isArray(prs.items) ? prs.items : [];
-    const open = items.filter((item) => item && item.state === "open").length;
-    return `<div><span class="text-success">${escapeHtml(String(merged))} merged</span> &middot; <span class="text-primary">${escapeHtml(String(open))} open</span></div><div class="small text-muted">${escapeHtml(String(total))} naming it</div>`;
+  if (prs.available === true && prs.pending !== true && total != null) {
+    const merged = intOrNull(prs.merged);
+    const open = intOrNull(prs.open);
+    return `<div><span class="text-success fw-bold">${escapeHtml(String(merged == null ? 0 : merged))} merged</span> &middot; <span class="text-primary fw-bold">${escapeHtml(String(open == null ? 0 : open))} open</span></div><div class="small text-muted">${escapeHtml(String(total))} NPU PRs naming it</div>`;
   }
-  return '<span class="badge bg-light text-dark border" title="NPU PR data is pending (repo scope/sections); no counts are inferred"><i class="bi bi-dash-circle"></i> Pending</span><div class="small text-muted mt-1">NPU PRs not connected</div>';
+  const note = prs.note || "NPU PR snapshot unavailable";
+  return `<span class="badge bg-light text-dark border" title="${escapeHtml(note)}"><i class="bi bi-hourglass"></i> Pending</span><div class="small text-muted mt-1">${escapeHtml(note)}</div>`;
+}
+
+function prsDetailHtml(m) {
+  const prs = m.prs || {};
+  if (prs.available !== true || prs.pending === true || intOrNull(prs.total) == null) {
+    const note = prs.note || "NPU PR snapshot unavailable";
+    return `<div class="text-muted small">NPU PRs pending — ${escapeHtml(note)}. Counts are not shown as 0.</div>`;
+  }
+  const items = Array.isArray(prs.items) ? prs.items : [];
+  const merged = intOrNull(prs.merged);
+  const open = intOrNull(prs.open);
+  const total = intOrNull(prs.total);
+  const windowText = prs.window_start && prs.window_end ? `${prs.window_start}..${prs.window_end}` : "the 1-year window";
+  const head = `<div class="small fw-bold mb-1">${escapeHtml(String(merged == null ? 0 : merged))} merged &middot; ${escapeHtml(String(open == null ? 0 : open))} open <span class="fw-normal text-muted">&middot; ${escapeHtml(String(total == null ? 0 : total))} NPU PRs naming it</span></div>`;
+  if (!items.length) {
+    return `${head}<div class="text-muted small">No merged/open <code>label:npu</code> PR titles name this model in ${escapeHtml(windowText)}.</div>`;
+  }
+  const rows = items.map((item) => {
+    const state = item.state === "open" ? "open" : "merged";
+    const stateBadge = `<span class="badge ${state === "open" ? "bg-primary" : "bg-success"}">${escapeHtml(state)}</span>`;
+    const revertBadge = item.revert ? ' <span class="badge bg-warning text-dark" title="Title starts with Revert; badge only, no count impact">revert</span>' : "";
+    const matchBadge = `<span class="badge bg-light text-dark border" title="Title alias match: ${escapeHtml(item.match || "base")}">${escapeHtml(item.match || "base")}</span>`;
+    const alias = item.matched_alias ? ` <code class="small">${escapeHtml(item.matched_alias)}</code>` : "";
+    const title = item.url ? linkHtml(item.url, escapeHtml(item.title || "PR")) : escapeHtml(item.title || "PR");
+    const number = item.number != null ? `#${escapeHtml(String(item.number))} ` : "";
+    const stamp = typeof (item.merged_at || item.created_at) === "string" ? (item.merged_at || item.created_at) : "";
+    const date = stamp.length >= 10 ? stamp.slice(0, 10) : "";
+    const meta = [item.author ? `@${item.author}` : "", state === "open" ? "opened" : "merged", date].filter(Boolean).join(" &middot; ");
+    return `<li class="mb-1">${stateBadge} ${number}${title}${revertBadge} ${matchBadge}${alias}<div class="small text-muted">${meta}</div></li>`;
+  }).join("");
+  return `${head}<ul class="list-unstyled mb-1 small day0-pr-list">${rows}</ul><div class="small text-muted">Identity: <code>label:npu</code> only; title aliases (base-only counts for variants; multi-model titles count for each); <code>Revert</code> badge only; day0 flag not used; ${escapeHtml(windowText)} merged+open; no all-PR denominator.</div>`;
 }
 
 /* --- expanded detail (AMD section order) ---------------------------------- */
@@ -1087,13 +1118,13 @@ function detailHtml(m) {
       ${ciJobsTable(m)}
       <div class="small text-muted mt-1">Pass rate counts model-dedicated jobs only; shared/generic jobs count as coverage only. Manual full-test runs are kept separate (not counted).</div>
     </div>
-    <div class="col-xl-6">
+    <div class="col-xl-4">
       <div class="fw-bold mb-1">NPU tests <span class="text-muted fw-normal">not collected</span></div>
       <div class="text-muted small">Registered NPU tests are not part of Day-0 v1; this slot is kept as an AMD-style empty placeholder.</div>
     </div>
-    <div class="col-xl-6">
-      <div class="fw-bold mb-1">NPU PRs <span class="text-muted fw-normal">pending</span></div>
-      <div class="text-muted small">NPU PR data is pending connection (repo scope and sections); no PR counts are inferred.</div>
+    <div class="col-xl-8">
+      <div class="fw-bold mb-1">NPU PRs <span class="text-muted fw-normal">label:npu &middot; title aliases</span></div>
+      ${prsDetailHtml(m)}
     </div>
   </div>`;
 }
@@ -1111,6 +1142,14 @@ function recipeUrl(file) {
 function renderFootnote(doc) {
   const note = el("day0-parser-note");
   if (note) note.textContent = parserFootnoteText(doc);
+  const prsNote = el("day0-prs-note");
+  if (prsNote) {
+    const src = doc.sources || {};
+    const start = src.prs_window_start || "2025-12-26";
+    const end = src.prs_window_end || "2026-12-25";
+    const loaded = src.prs_data_loaded === true;
+    prsNote.textContent = `PR attribution (approved 2026-12-26): identity is label:npu only (no [NPU]/[Ascend] title-tag identity, no author matching, no deepseek label, no sections, no day0 metric). Titles are matched case-insensitively on normalized tokens (-/_/space/dot equivalent, word boundaries); base-only titles count for all variants, variant-specific titles only that variant, multi-model titles count for each; 1-year window ${start}..${end}, merged+open; no all-PR/non-NPU denominator; missing snapshot stays pending with a warning, never 0.${loaded ? "" : " Current snapshot: unavailable/pending."}`;
+  }
   const provisional = doc.models_provisional === true;
   const provisionalNote = el("day0-provisional-note");
   if (provisionalNote) {

@@ -196,6 +196,53 @@ def test_shipped_config_is_provisional_and_pending():
     ]
     assert not any(suite.startswith("full-") for suite in all_suites)
 
+    # Day-0 NPU PR attribution policy (approved 2026-12-26).
+    assert config.prs_policy == {
+        "source": "npu-prs",
+        "identity": "label:npu",
+        "merged_snapshot": "api/npu-prs/merged-trend.json",
+        "open_snapshot": "api/npu-prs/open.json",
+        "window_days": 365,
+        "day0_flag": "skip",
+        "revert_badge": True,
+    }
+    # Every provisional model carries title-alias config; hidden/extra models have
+    # no rows or aliases (diffusion/hidden titles cannot leak into these 13).
+    assert all(m.get("prs") for m in config.models)
+    prs_by_key = {m["key"]: m["prs"] for m in config.models}
+    assert prs_by_key["deepseek-v4-flash"] == {
+        "base_aliases": ["deepseek-v4", "dsv4"],
+        "variant_tokens": ["flash"],
+        "sibling_tokens": ["pro"],
+    }
+    assert prs_by_key["deepseek-v4-pro"]["variant_tokens"] == ["pro"]
+    assert prs_by_key["deepseek-v4.1-flash"]["aliases"] == [
+        "deepseek-v4.1",
+        "deepseek-v4_1",
+        "dsv4.1",
+        "dsv41",
+        "v4.1",
+    ]
+    assert prs_by_key["glm-5.3"]["exclude_after"] == ["flash"]
+    assert prs_by_key["glm-5.3-flash"]["variant_aliases"] == ["glm-5.3-flash", "glm5.3-flash"]
+    assert prs_by_key["glm-5-top64-pruned"]["aliases"] == [
+        "glm-5-top64",
+        "glm5-top64",
+        "glm-5 top64",
+        "glm5 top64",
+    ]
+    assert "top64" not in prs_by_key["glm-5-top64-pruned"]["aliases"]
+    assert prs_by_key["kimi-k3"]["aliases"][0] == "kimi"
+    assert prs_by_key["kimi-k3"]["context_aliases"] == [{"alias": "k3.1", "requires": ["kimi"]}]
+    assert prs_by_key["qwen3.6-27b"]["variant_tokens"] == ["27b"]
+    assert prs_by_key["qwen3.6-27b"]["sibling_tokens"] == ["35b", "a3b"]
+    assert prs_by_key["qwen3.6-35b-a3b"]["sibling_tokens"] == ["27b"]
+    assert prs_by_key["qwen3-8b"]["aliases"] == ["qwen3-8b", "qwen3_8b", "qwen3 8b"]
+    assert prs_by_key["moonshotai-moonlight-16b-a3b"]["aliases"] == [
+        "moonlight",
+        "moonlight-16b-a3b",
+    ]
+
     assert config.workflow_groups["nightly-test-npu.yml"] == "nightly"
     assert config.workflow_groups["pr-test-npu.yml"] == "pr"
     assert config.workflow_aliases["npu_nightly"] == "nightly-test-npu.yml"
@@ -363,6 +410,33 @@ def test_models_schema_accepts_explicit_recipes_and_ci_mapping():
         ({"version": 1, "status": {"workflows_pending": "yes"}}, "workflows_pending"),
         ({"version": 1, "required_cells_pending": "yes"}, "required_cells_pending"),
         ({"version": 1, "models_provisional": "yes"}, "models_provisional"),
+        ({"version": 1, "prs": {"identity": "title-tag"}}, "prs.identity"),
+        ({"version": 1, "prs": {"day0_flag": "count"}}, "prs.day0_flag"),
+        ({"version": 1, "prs": {"revert_badge": "yes"}}, "prs.revert_badge"),
+        ({"version": 1, "prs": {"window_days": 0}}, "prs.window_days"),
+        (
+            {
+                "version": 1,
+                "models": [
+                    {"key": "k", "name": "N", "family": "F", "prs": {"aliases": [1]}}
+                ],
+            },
+            "prs.aliases",
+        ),
+        (
+            {
+                "version": 1,
+                "models": [
+                    {
+                        "key": "k",
+                        "name": "N",
+                        "family": "F",
+                        "prs": {"context_aliases": [{"alias": "k3.1", "requires": "kimi"}]},
+                    }
+                ],
+            },
+            "prs.context_aliases[0].requires",
+        ),
         ({"version": 1, "pending": [{"id": "P-01"}]}, "pending[0].key"),
         (
             {

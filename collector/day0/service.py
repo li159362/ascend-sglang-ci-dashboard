@@ -55,6 +55,12 @@ using these rules (NQ-04 / NQ-05/06 / NQ-07 / NQ-08/09):
 * **Checkpoints**: only displayed when the checkpoint source is no longer
   pending; links only, no download/availability verification, no NPU Model
   Inventory gate, runner weight caches are not shown.
+* **NPU PRs** (approved 2026-12-26): identity is ``label:npu`` only, using the
+  NPU PRs page snapshots (``npu_prs`` merged + ``open_prs`` open, 1-year
+  window). Attribution is by PR title aliases from ``models[].prs`` (tokens,
+  base-only vs variant, multi-model, revert badge); no title-tag/author/
+  deepseek-label identity, no sections, no all-PR denominator and no day0
+  metric. Missing snapshot keeps PR blocks pending with a warning (never 0).
 * **Signals** are deterministic rule output (missing recipe image, failing CI,
   coverage gaps); they never claim an AI/root-cause conclusion. While the model
   list is pending, ``signals`` is empty and the Signals module is pending.
@@ -88,6 +94,7 @@ from collector.day0.config import (
     parse_config_dict,
 )
 from collector.day0.export import SCHEMA_VERSION, write_status
+from collector.day0.prs import build_prs_block, load_prs_snapshot
 from collector.day0.recipes import (
     CELL_DIMENSIONS,
     MISSING_IMAGE_NOTE,
@@ -1146,6 +1153,7 @@ def _build_model_record(
     now: datetime,
     ci_jobs: Sequence[Mapping[str, Any]] | None,
     ci_available: bool,
+    prs_snapshot: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     key = str(model["key"]).strip()
     name = str(model["name"]).strip()
@@ -1168,6 +1176,12 @@ def _build_model_record(
     )
     recipe["required_cells"] = cells
     checkpoints, checkpoint_field = _checkpoint_block(model, config)
+    prs_block, prs_field = build_prs_block(
+        model,
+        prs_snapshot,
+        source=str(config.prs_policy.get("source", "npu-prs")),
+        revert_badge=bool(config.prs_policy.get("revert_badge", True)),
+    )
 
     record: dict[str, Any] = {
         "key": key,
@@ -1182,13 +1196,13 @@ def _build_model_record(
             "recipe": recipe_field,
             "checkpoints": checkpoint_field,
             "deployment": "pending",
-            "prs": "pending",
+            "prs": prs_field,
         },
         "ci": ci,
         "checkpoints": checkpoints,
         "recipe": recipe,
         "deployment": {"kinds": [], "status": "pending", "pending": True},
-        "prs": {"total": None, "merged": None, "items": [], "pending": True},
+        "prs": prs_block,
     }
     record["signals"] = _model_signals(record)
     return record
@@ -1394,6 +1408,7 @@ def _modules_block(
     *,
     recipe_status: str,
     ci_available: bool,
+    prs_available: bool,
 ) -> dict[str, Any]:
     pending_ids = {item["key"]: item.get("id") for item in config.pending_details()}
 
@@ -1409,7 +1424,11 @@ def _modules_block(
     signals_status = (
         "pending"
         if not has_models
-        else ("partial" if (required_pending or model_pending or not ci_available) else "ready")
+        else (
+            "partial"
+            if (required_pending or model_pending or not ci_available or not prs_available)
+            else "ready"
+        )
     )
     required_state = {
         "status": "pending" if required_pending else "ready",
@@ -1434,7 +1453,11 @@ def _modules_block(
         ),
         "signals": {"status": signals_status, "pending": []},
         "deployment": {"status": "pending", "pending": []},
-        "prs": {"status": "pending", "pending": []},
+        # Confirmed PR attribution is main-repo label:npu + title aliases; it is
+        # ready when the NPU PR snapshot is loaded, pending while the snapshot is
+        # missing (or there is no model list). P-04/P-05 (other repos/sections)
+        # remain separate NPU PRs page inputs, not Day-0 attribution inputs.
+        "prs": {"status": "ready" if (has_models and prs_available) else "pending", "pending": []},
     }
 
 
@@ -1444,8 +1467,11 @@ def _source_block(
     recipe_commit: str | None,
     stats: Mapping[str, Any] | None,
     ci_available: bool,
+    prs_snapshot: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     tree_ref = recipe_commit or "main"
+    has_models = bool(config.models)
+    prs_available = prs_snapshot is not None
     return {
         "models_config_version": config.version,
         "models_config_path": (
@@ -1460,8 +1486,16 @@ def _source_block(
         "recipes_parsed": stats.get("recipes_parsed") if stats else None,
         "recipe_configs": stats.get("recipe_configs") if stats else None,
         "npu_cells": stats.get("npu_cells") if stats else None,
-        "prs_source": "pending",
-        "prs_source_pending": True,
+        "prs_source": (
+            str(config.prs_policy.get("source", "npu-prs")) if has_models else "pending"
+        ),
+        "prs_source_pending": (not prs_available) if has_models else True,
+        "prs_data_loaded": prs_available,
+        "prs_identity": "label:npu",
+        "prs_attribution": "title_aliases",
+        "prs_window_start": prs_snapshot.get("window_start") if prs_snapshot else None,
+        "prs_window_end": prs_snapshot.get("window_end") if prs_snapshot else None,
+        "prs_snapshot_generated_at": prs_snapshot.get("generated_at") if prs_snapshot else None,
         "ci_source": config.ci_source,
         "ci_source_pending": False,
         "ci_data_loaded": bool(ci_available),
@@ -1530,7 +1564,10 @@ def collect_day0(
     when omitted and a model list is configured, jobs are read from the
     published Nightly run details under ``site_dir/api/nightly-ci/runs``
     (P-02 workflows are confirmed). With no model list, no CI data is loaded and
-    no CI-source warning is raised. ``required_cells_pending`` (P-09) keeps
+    no CI-source warning is raised. When a model list is configured, NPU PR
+    attribution reads ``site_dir/api/npu-prs/merged-trend.json`` and ``open.json``;
+    a missing snapshot yields ``PRS_SOURCE_MISSING`` and pending PR blocks
+    (null counts, never 0). ``required_cells_pending`` (P-09) keeps
     required-cell coverage/statuses and the summary required-cell block pending
     even when CI pass-rate/status is computed. ``client`` is accepted for
     interface symmetry and is unused.
@@ -1670,6 +1707,20 @@ def collect_day0(
         if not ci_available:
             degraded = True
 
+    # NPU PR attribution (label:npu + title aliases) is loaded once a model list
+    # exists. A missing/invalid snapshot leaves every model's prs block pending
+    # (counts null, never 0) with a warning.
+    prs_snapshot: dict[str, Any] | None = None
+    prs_warnings: list[dict[str, str]] = []
+    if resolved_config.models:
+        prs_snapshot, prs_warnings = load_prs_snapshot(
+            site_path, resolved_config.prs_policy, at=generated_at
+        )
+        warnings.extend(prs_warnings)
+        if prs_warnings:
+            degraded = True
+    prs_available = prs_snapshot is not None
+
     recipe_entries: list[Mapping[str, Any]] = (
         list(catalog.get("recipes", [])) if catalog is not None else []
     )
@@ -1686,6 +1737,7 @@ def collect_day0(
                 now=now,
                 ci_jobs=ci_observations,
                 ci_available=ci_available,
+                prs_snapshot=prs_snapshot,
             )
             records.append(record)
             signals.extend(record["signals"])
@@ -1710,6 +1762,7 @@ def collect_day0(
         recipe_commit=recipe_commit,
         stats=stats,
         ci_available=ci_available,
+        prs_snapshot=prs_snapshot,
     )
     rules = {
         "status": {
@@ -1740,6 +1793,29 @@ def collect_day0(
             ),
             "provisional_pending_id": "P-10",
         },
+        "prs": {
+            "source": resolved_config.prs_policy.get("source", "npu-prs"),
+            "identity": "label:npu",
+            "attribution": "title_aliases",
+            "window": {
+                "start": prs_snapshot.get("window_start") if prs_snapshot else None,
+                "end": prs_snapshot.get("window_end") if prs_snapshot else None,
+                "days": resolved_config.prs_policy.get("window_days", 365),
+            },
+            "states": ["merged", "open"],
+            "denominator": None,
+            "all_pr_denominator": False,
+            "title_tag_identity": False,
+            "author_matching": False,
+            "labels_for_identity": ["npu"],
+            "deepseek_label_used": False,
+            "sections": False,
+            "day0_flag": resolved_config.prs_policy.get("day0_flag", "skip"),
+            "revert": "badge_only",
+            "missing_snapshot": "pending_with_warning",
+            "base_only_rule": True,
+            "multi_model_titles": True,
+        },
         "image": dict(resolved_config.image_policy),
         "checkpoint": dict(resolved_config.checkpoint_policy),
     }
@@ -1769,6 +1845,7 @@ def collect_day0(
             resolved_config,
             recipe_status=recipe_parser["status"],
             ci_available=ci_available,
+            prs_available=prs_available,
         ),
         "rules": rules,
         "recipe_parser": recipe_parser,

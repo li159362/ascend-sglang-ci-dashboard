@@ -51,6 +51,19 @@ timezone: Asia/Shanghai
 #       - {source: "huggingface", id: "deepseek-ai/DeepSeek-V4.1-Flash",
 #          url: "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
 #          status: "unverified"}
+#     prs:                              # optional; NPU PR title-alias attribution (approved 2026-12-26)
+#       aliases: ["..."]                # explicit title aliases -> match=base
+#       variant_aliases: ["..."]        # explicit variant aliases -> match=variant
+#       base_aliases: ["..."]           # base-only family aliases (base-only titles count for variants)
+#       variant_tokens: ["..."]         # variant tokens matched together with a base alias
+#       sibling_tokens: ["..."]         # sibling tokens suppress base-only attribution
+#       exclude_after: ["..."]          # skip alias occurrences followed by these tokens
+#       context_aliases: [{alias: "...", requires: ["..."]}]
+#
+# PR identity is `label:npu` only (the npu_prs/open_prs snapshots); no title-tag/
+# author/deepseek-label identity, no sections, no day0 metric. Attribution is by
+# title aliases (case-insensitive, -/_/space/dot equivalent tokens, word
+# boundaries; base-only vs variant rules). See collector/day0/prs.py.
 #
 # If `recipes` is omitted, the collector auto-matches exact normalised names
 # (model name/key/aliases against recipe modelName, github.cookbookModel or the
@@ -78,6 +91,10 @@ models:
         - extra-c-acc-test-16-npu-a3
         - {suite: multi-node-poc, case: deepseek_v4_flash_w8a8_1p1d_16p_in128k_out1k_prefix90_20ms}
         - {suite: multi-node-poc, case: deepseek_v4_flash_0731_w8a8_1p1d_16p_gpqa}
+    prs:
+      base_aliases: ["deepseek-v4", "dsv4"]
+      variant_tokens: ["flash"]
+      sibling_tokens: ["pro"]
   - key: deepseek-v4-pro
     name: "DeepSeek-V4 Pro"
     family: "DeepSeek"
@@ -86,6 +103,10 @@ models:
     ci:
       suites:
         - {suite: multi-node-poc, case: deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa}
+    prs:
+      base_aliases: ["deepseek-v4", "dsv4"]
+      variant_tokens: ["pro"]
+      sibling_tokens: ["flash"]
   - key: deepseek-v4.1-flash
     name: "DeepSeek-V4.1 Flash"
     family: "DeepSeek"
@@ -95,6 +116,8 @@ models:
       suites:
         - extra-a-test-npu
         - {suite: multi-node-poc-hicache, case: test_npu_deepseek_v4_1_flash_1017_w4a8_1p1d_16p_mooncake}
+    prs:
+      aliases: ["deepseek-v4.1", "deepseek-v4_1", "dsv4.1", "dsv41", "v4.1"]
   - key: glm-5.3
     name: "GLM-5.3"
     family: "GLM"
@@ -106,6 +129,9 @@ models:
         - {suite: multi-node-poc-accuracy-odd-day, case: glm_5_3_w8a8_1p1d_32p_dcp_gpqa}
         - {suite: multi-node-poc-accuracy-even-day, case: glm_5_3_w8a8_1p1d_32p_pcp_gpqa}
         - {suite: multi-node-poc-hicache, case: test_npu_glm_5_3_1p1d_16p_dcp_mooncake_dummy}
+    prs:
+      aliases: ["glm-5.3", "glm5.3"]
+      exclude_after: ["flash"]
   - key: glm-5.3-flash
     name: "GLM-5.3 Flash"
     family: "GLM"
@@ -116,6 +142,8 @@ models:
         - {suite: multi-node-poc, case: glm_5_3_flash_w8a8_1p1d_16p_in128k_out1k_prefix100_20ms}
         - {suite: multi-node-poc, case: glm_5_3_flash_w8a8_1p1d_16p_gpqa}
         - {suite: multi-node-poc-hicache, case: test_npu_glm_5_3_flash_w8a8_1p1d_16p_mooncake}
+    prs:
+      variant_aliases: ["glm-5.3-flash", "glm5.3-flash"]
   - key: glm-5-top64-pruned
     name: "GLM-5 Top64 pruned"
     family: "GLM"
@@ -123,6 +151,8 @@ models:
       suites:
         - nightly-acc-test-16-npu-a3
         - extra-c-acc-test-16-npu-a3
+    prs:
+      aliases: ["glm-5-top64", "glm5-top64", "glm-5 top64", "glm5 top64"]
   - key: glm-5.2
     name: "GLM-5.2"
     family: "GLM"
@@ -132,6 +162,8 @@ models:
       suites:
         - nightly-test-2-npu-a3
         - extra-b-test-2-npu-a3
+    prs:
+      aliases: ["glm-5.2", "glm5.2"]
   - key: kimi-k3
     name: "Kimi-K3"
     family: "Kimi"
@@ -143,6 +175,10 @@ models:
         - {suite: multi-node-mix-poc, case: kimi_k3_w4a8_32p_mix_in128k_out1_prefill}
         - {suite: multi-node-mix-poc, case: kimi_k3_w4a8_32p_mix_in128k_out1k_decode_prefix}
         - {suite: multi-node-poc-hicache, case: test_npu_kimi_k3_1p1d_mooncake_dummy}
+    prs:
+      aliases: ["kimi", "kimi-k3", "kimi_k3", "kimi k3", "kimi-k3.1", "kimi_k3.1"]
+      context_aliases:
+        - {alias: "k3.1", requires: ["kimi"]}
   - key: qwen3.6-27b
     name: "Qwen3.6-27B"
     family: "Qwen"
@@ -152,6 +188,10 @@ models:
         - nightly-perf-test-4-npu-a3
         - nightly-acc-test-2-npu-a3
         - extra-c-perf-test-2-npu-a3
+    prs:
+      base_aliases: ["qwen3.6", "qwen-3.6", "qwen3_6", "qwen3.5/3.6", "qwen3.5/qwen3.6"]
+      variant_tokens: ["27b"]
+      sibling_tokens: ["35b", "a3b"]
   - key: qwen3.6-35b-a3b
     name: "Qwen3.6-35B-A3B"
     family: "Qwen"
@@ -160,6 +200,10 @@ models:
         - nightly-perf-test-2-npu-a3
         - nightly-acc-test-2-npu-a3
         - extra-c-perf-test-2-npu-a3
+    prs:
+      base_aliases: ["qwen3.6", "qwen-3.6", "qwen3_6", "qwen3.5/3.6", "qwen3.5/qwen3.6"]
+      variant_tokens: ["35b-a3b", "35b", "a3b"]
+      sibling_tokens: ["27b"]
   - key: qwen3.5-397b
     name: "Qwen3.5-397B"
     family: "Qwen"
@@ -168,6 +212,8 @@ models:
         - nightly-perf-test-16-npu-a3
         - extra-c-perf-test-16-npu-a3
         - {suite: multi-node-poc-hicache, case: test_npu_qwen3_5_397b_w4a8_1p1d_16p_mooncake}
+    prs:
+      aliases: ["qwen3.5", "qwen-3.5", "qwen3_5", "qwen3.5/3.6", "qwen3.5/qwen3.6"]
   - key: qwen3-8b
     name: "Qwen3-8B"
     family: "Qwen"
@@ -175,6 +221,8 @@ models:
       suites:
         - nightly-test-8-npu-a3
         - extra-b-test-8-npu-a3
+    prs:
+      aliases: ["qwen3-8b", "qwen3_8b", "qwen3 8b"]
   - key: moonshotai-moonlight-16b-a3b
     name: "MoonshotAI Moonlight-16B-A3B"
     family: "MoonshotAI"
@@ -182,12 +230,29 @@ models:
       suites:
         - nightly-acc-test-2-npu-a3
         - extra-c-acc-test-2-npu-a3
+    prs:
+      aliases: ["moonlight", "moonlight-16b-a3b"]
 
 # P-10 provisional model list (2026-12-25): the list above is TEMPORARY. Final
 # P-01 and P-10 still need business confirmation; the page/API show P-01 pending
 # and "P-01 + P-10" provisional copy while rows render. Set false only when the
 # final P-01 list is confirmed; then P-01 leaves `pending`.
 models_provisional: true
+
+# Day-0 NPU PR attribution policy (approved 2026-12-26; workbook/docs by root).
+# Identity = label:npu only; source snapshots are the NPU PRs page 1-year merged
+# list (npu_prs) + open snapshot (open_prs), 2025-12-26..2026-12-25. No all-PR /
+# non-NPU denominator; no [NPU]/[Ascend] title-tag identity, author or deepseek
+# label matching, no sections; day0 title flag is skipped; Revert titles get a
+# badge only. Missing snapshot => pending with warning, never 0.
+prs:
+  source: npu-prs
+  identity: label:npu
+  merged_snapshot: api/npu-prs/merged-trend.json
+  open_snapshot: api/npu-prs/open.json
+  window_days: 365
+  day0_flag: skip
+  revert_badge: true
 
 # P-09 pending. Required recipe cells are currently derived provisionally as ALL
 # static A3/A5 cells from all matched recipes (14 recipes / 40 NPU cells, 36

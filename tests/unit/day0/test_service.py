@@ -26,6 +26,7 @@ from tests.unit.day0.support import (
     model,
     pending_config,
     write_fixture_data,
+    write_prs_snapshot,
 )
 
 DEEPSEEK_MODEL = {
@@ -50,9 +51,23 @@ def _run(
     jobs: list[dict[str, Any]] | None = None,
     data_dir: Path | None = None,
     site_dir: Path | None = None,
+    prs: Any = None,
 ):
     data = data_dir if data_dir is not None else write_fixture_data(tmp_path)
     site = site_dir if site_dir is not None else tmp_path / "site"
+    # Default: an available empty NPU PR snapshot (no warning). Tests for the
+    # missing-snapshot path pass prs=False; PR tests pass {"merged":..., "open":...}.
+    if prs is not False and not (site / "api" / "npu-prs").is_dir():
+        if isinstance(prs, dict):
+            write_prs_snapshot(
+                site,
+                merged=prs.get("merged", []),
+                open_prs=prs.get("open", []),
+                start=prs.get("start", "2025-12-26"),
+                end=prs.get("end", "2026-12-25"),
+            )
+        else:
+            write_prs_snapshot(site)
     document = collect_day0(None, config, site, data, NOW, ci_jobs=jobs)
     return document, site, data
 
@@ -228,11 +243,25 @@ def test_real_run_provisional_models_recipe_readiness_and_missing_ci_source(tmp_
         "pending_ids": ["P-01", "P-10"],
         "provisional_pending_id": "P-10",
     }
-    # No Nightly run details in the temp site: CI source warning, statuses none
-    # (not pending for P-02), and no fake zeros.
+    # No Nightly run details and no NPU PR snapshot in the temp site: CI + PR
+    # source warnings, statuses none (not pending for P-02), PR blocks pending
+    # (never 0), and no fake zeros.
     assert document["degraded"] is True
-    assert [warning["code"] for warning in document["warnings"]] == ["CI_SOURCE_MISSING"]
+    assert [warning["code"] for warning in document["warnings"]] == [
+        "CI_SOURCE_MISSING",
+        "PRS_SOURCE_MISSING",
+    ]
     assert {record["status"] for record in document["models"]} == {"none"}
+    assert document["modules"]["prs"] == {"status": "pending", "pending": []}
+    assert document["sources"]["prs_source"] == "npu-prs"
+    assert document["sources"]["prs_source_pending"] is True
+    assert document["sources"]["prs_data_loaded"] is False
+    assert all(record["prs"]["pending"] is True for record in document["models"])
+    assert all(record["prs"]["total"] is None for record in document["models"])
+    assert all(record["prs"]["merged"] is None for record in document["models"])
+    assert all(record["prs"]["open"] is None for record in document["models"])
+    assert all(record["prs"]["items"] == [] for record in document["models"])
+    assert all(record["fields_status"]["prs"] == "pending" for record in document["models"])
     summary = document["summary"]
     assert summary["models"] == 13
     assert summary["by_status"]["none"] == 13
@@ -1089,6 +1118,7 @@ def test_ci_observations_are_loaded_from_nightly_run_details(tmp_path: Path):
         "npu_nightly_pr": "nightly-pr-test-npu.yml",
         "npu_manual": "full-test-npu.yml",
     }
+    write_prs_snapshot(site)
     document = collect_day0(None, config, site, data_dir, NOW)
     record = _model(document, "deepseek-v4.1")
     assert record["status"] == "passing"
