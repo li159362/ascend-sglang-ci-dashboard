@@ -508,7 +508,7 @@ function renderBackendSummary(data) {
         ? pctCell(
             row.nightly,
             cudaRow.nightly,
-            "NVIDIA nightly registrations = 0 (upstream flags 0 CUDA registrations as nightly); nightly ratio is undefined"
+            cudaRow.nightly ? "" : "NVIDIA nightly target is 0; nightly ratio is undefined"
           )
         : na;
       const nvOnlyCell = isCuda
@@ -565,7 +565,7 @@ function renderBackendSummary(data) {
     <b>Test registration coverage, not code coverage.</b> &nbsp;
     <b>NPU vs NVIDIA Coverage</b> = <code>NPU comparable enabled files ÷ NVIDIA enabled files</code> (enabled-only, unique files, matching key = file path). &nbsp;
     <b>PR %</b> / <b>Nightly %</b> split the <em>registration</em> ratio by cadence, taking the NVIDIA row's counts as the target
-    (<code>NPU Per-Commit ÷ NVIDIA Per-Commit</code>, same for Nightly); the NPU nightly ratio shows <code>—</code> because upstream currently flags 0 CUDA registrations as nightly. &nbsp;
+    (<code>NPU Per-Commit ÷ NVIDIA Per-Commit</code>, same for Nightly);${cudaRow.nightly ? "" : " the NPU nightly ratio shows <code>—</code> because the NVIDIA nightly target is 0."} &nbsp;
     The file-path headline on the NPU row is <b>Coverage vs NVIDIA</b> = ${fmtInt(comparable)} ÷ ${fmtInt(cudaEnabled)} = <b>${escHtml(fmtPct(coverage))}</b>.
     <b>Low comparability:</b> only ${fmtInt(comparable)} of ${fmtInt(npuEnabled)} NPU enabled files${sharePct ? ` (${sharePct}%)` : ""} share a path with an NVIDIA enabled file; ${fmtInt(npuOnly)} are NPU-only
     (listed under <a href="#npu-only">NPU-only Tests</a>), so the headline is <em>not</em> an overall measure of NPU test coverage. &nbsp;

@@ -245,3 +245,19 @@ def test_registration_helpers_flag_manual_and_headline_eligibility(tmp_path: Pat
 
     assert Registration.from_compact(full.path, full.compact()) == full
 
+def test_stage_nightly_implies_nightly_without_legacy_flag(tmp_path: Path) -> None:
+    clone = _clone_with(
+        tmp_path,
+        {
+            "test/registered/attention/test_cuda_nightly.py": (
+                "from sglang.test.ci.ci_register import register_cuda_ci\n"
+                "register_cuda_ci(est_time=9, stage='nightly', runner_config='1-gpu-small')\n"
+            ),
+        },
+    )
+    config = write_coverage_config(tmp_path, clone)
+    parser = RegistrationParser(open_source(config.source))
+    snapshot = parser.parse_snapshot()
+    reg = next(r for r in snapshot.registrations if r.path.endswith("test_cuda_nightly.py"))
+    assert reg.suite == "nightly-test-1-gpu-small"
+    assert reg.nightly is True

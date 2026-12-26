@@ -291,7 +291,11 @@ class RegistrationParser:
                     backend=raw.backend.name,
                     suite="" if suite is None else str(suite),
                     est_time=float(raw.est_time),
-                    nightly=bool(raw.nightly),
+                    nightly=(
+                        bool(raw.nightly)
+                        or getattr(raw, "stage", None) == "nightly"
+                        or str(suite or "").startswith("nightly-")
+                    ),
                     disabled=None if raw.disabled is None else str(raw.disabled),
                     has_main_entry=has_main,
                 )
