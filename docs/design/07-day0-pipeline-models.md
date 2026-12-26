@@ -107,3 +107,10 @@
 - Cookbook：docs.sglang.io 页面（DeepSeek-V4/V4_1、GLM-5.3/5.3-Flash/5/5.2、Kimi-K3、Qwen3.6/Qwen3.5/Qwen3）；Moonlight 无页面；GitHub recipe 单独为 Recipe source。
 - NPU tests：47 unique files / 49 model-file attributions，43 scheduled / 6 not；模型计数：Flash 7/6、Pro 4/3、V4.1 1/1、GLM-5.3 5/4、Flash 3/3、Top64 1/1、5.2 1/1、Kimi 4/4、Qwen3.6-27B 9/9、35B 7/7、Qwen3.5 2/2、Qwen3-8B 4/1、Moonlight 1/1（total/scheduled）。
 - 定义/排除见 `05-decisions.md` §10；完整报告 `.superpowers/sdd/2026-12-25-amd-parity/day0-cookbook-tests-report.md`。
+
+## 9. 2026-12-26 P-11 实现（`cca5bda` + `cb06699`，本地未 push）
+
+- Nightly：per-line `multi_node_hardware: a3`；199 runs jobs + 36 matrix rows 归 A3；extra-a unknown；不全局默认。
+- Day0 CI：22 dedicated / 14 shared；20/22=90.9%；8 passing / 2 failing（Flash、GLM-5.3）/ 3 shared_only（GLM-5.2、Qwen3.6-35B、Qwen3-8B）。
+- 矩阵：A2/A3/A5 hardware cells；required 13（covered 8 / missing 5 / shared_only 2 / passing 4 / failing 2 / not_required 26）；DeepSeek-V4 Flash/Pro variant filter（Pro A5 filtered_out）；A2 empty；6 models No recipe；4 unverified cells not in current 13。
+- 详细结果/语义见 `05-decisions.md` §12/§12.1；报告 `.superpowers/sdd/2026-12-25-amd-parity/day0-p11-report.md`。

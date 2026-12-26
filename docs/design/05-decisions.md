@@ -160,3 +160,13 @@
 6. **前提**：补 multi-node job 的 hardware 归属。Nightly 里多机 job 跑在 CPU controller（`linux-amd64-cpu-4`），`hardware` 目前为 `null`；实际 NPU 节点由 test case 资源映射与 workflow image 决定，当前多机 workflow 全部传 `image_a3`，因此应归为 **A3**；无法归属则显示 `unknown`，不能默认 A3 或计入覆盖。
 7. **CI 语义（按 AMD）**：model-dedicated job 决定 pass/fail；shared job 只算 coverage；无 dedicated 的模型显示 `shared_only`（当前 GLM-5.2、Qwen3.6-35B-A3B、Qwen3-8B 属于此类）；required 但无 dedicated → `missing`。
 8. 该口径是对 §11 内容一致规则的 **NPU-specific exception**：矩阵仍用 AMD 风格布局/字段，但 Day-0 required/CI 匹配按 `模型 + 硬件`；业务正式确认 P-09 后替换。
+
+### 12.1 实现结果（2026-12-26，P-11；`cca5bda` + `cb06699`）
+
+- **Nightly multi-node hardware 归属**：`config/nightly_ci.yml` 增加 per-line `multi_node_hardware: a3`（仅 `npu_nightly`）；只对无 suite/label 硬件线索的 multi-node job 生效；当前本地快照 199 run jobs + 36 matrix rows → A3；`extra-a-test-npu` 是 CPU aggregator，保持 unknown。
+- **dedicated / shared**：`suites` = dedicated，`shared_suites` = coverage only。真实 36 jobs → **22 dedicated / 14 shared**；dedicated pass **20/22 = 90.9%**；**8 passing / 2 failing（DeepSeek-V4 Flash、GLM-5.3）/ 3 shared_only（GLM-5.2、Qwen3.6-35B-A3B、Qwen3-8B）**；shared-only 不再显示 pass rate。
+- **矩阵/required（P-11）**：矩阵改为模型/A2-A5 硬件 cells（A2 空、A3/A5；recipe metadata 保留 quant/strategy/nodes/variant/verified）；required = 模型/子模型 + 硬件（DeepSeek-V4 Flash 只取 `flash-official`，Pro 只取 `pro-official`；Pro A5 为 `not_required`/filtered_out）；未验证计入；无 recipe `No recipe`；动态/无静态排除。
+- **真实结果**：required units **13**（covered 8 / missing 5 / shared_only 2 / passing 4 / failing 2 / not_required 26）；`summary.required_cells = 13`（provisional，P-09 formal pending）；`required_rule: model_hw_p11`、`required_cells_provisional: true`；P-01/P-09/P-03 仍 pending。
+- **状态语义**：required 无 dedicated 且有 shared 覆盖 → `shared_only`（如 GLM-5.2 A3、DeepSeek-V4 Flash A5）；required 且无任何覆盖 → `missing`（5 个 A5/Pro 无覆盖）；有 dedicated + shared → dedicated 决定 pass/fail。此语义替换 §12 第 7 条“required 但无 dedicated → missing”的简单表述。
+- **页面**：行显示 required units covered/gaps/shared-only、model job/shared job 计数、failing 提示；detail 改为 A2/A3/A5 hardware matrix（recipe metadata、required、dedicated/shared jobs、cell tests、status）；footnote 记录 P-11/P-09；PRs、NPU tests、cookbook 不变。
+- **验证**：全量 **1046 passed, 4 skipped**（含并发 Coverage 未提交编辑的 1 个测试）；Node 68；Day-0 110 passed/1 skipped；Nightly 576 passed/2 skipped；真实 smoke 146/146；fixture 33/33；P-09 22/22。

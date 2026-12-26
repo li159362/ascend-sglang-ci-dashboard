@@ -634,3 +634,5 @@ bucket: "month"
 见 `待业务确认` sheet 的 P-01~P-08；框架先按「当前先行处理」列实现，答案回来后按「确认后落地」补齐并更新本契约。
 
 - **2026-12-26 Cookbook/NPU tests/PRs 追加**：`recipe.cookbook_url`/`cookbook_urls` = docs.sglang.io cookbook 页面（12/13；Moonlight null），`recipe.source_url`/`source_urls` = GitHub recipe 文件（仅匹配到 recipe 时）；`model.tests` = 注册 NPU 测试文件列表 + `scheduled`（定义见 `05-decisions.md` §10）；`model.prs` = `{total, merged, open, items, available, pending}`，身份 `label:npu`、标题别名归属、base-only 多模型、1 年 merged+open（见 §9）；`modules.tests`/`modules.prs` ready/pending；缺失源 → warning + pending/null，不造假 0。
+
+- **2026-12-26 P-11 追加**：`ci.hardware_matrix` / `coverage_matrix` 为硬件 cells（有序 A2/A3/A5），字段含 `hardware/recipe/recipe_cells/recipe_cells_filtered_out/required/status/covered/dedicated/shared/tests/jobs/verified`；`required_rule=model_hw_p11`、`required_cells_provisional=true`；`summary.required_cells` 为整数 + `required_cells_detail`（covered/missing/shared_only/passing/failing/not_required）；`rules.required_cells.variant_filter` 记录 DeepSeek-V4 Flash/Pro 的 variant 过滤；Nightly `config/nightly_ci.yml` per-line `multi_node_hardware` 用于多机硬件归属。

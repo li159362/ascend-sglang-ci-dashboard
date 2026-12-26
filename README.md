@@ -47,7 +47,7 @@ NVIDIA test comparison and real PR/commit text remain.
   AMD models table, six-column footnote. **Provisional model list (P-10)** shows 13 models with dedicated CI in
   the 3 workflows (11 passing / 2 failing at 2026-12-25; CI 33/36 = 91.7%); `available:true`, `models_provisional:true`,
   `pending:[model_list, required_cells, checkpoint_source]` (final P-01/P-09/P-03 still pending).
-- **Verification**: `pytest` **1032 passed, 4 skipped**; Node **68 passed**; page smokes Coverage 164/164,
+- **Verification**: `pytest` **1046 passed, 4 skipped**; Node **68 passed**; page smokes Coverage 164/164,
   Nightly 60/60, NPU PRs 128/0, Day-0 90/90 + fixture 33/33; 1440/500 screenshots in
   `.superpowers/sdd/{2026-12-25-amd-parity,2026-12-24-nightly-ci}/`.
 
@@ -605,3 +605,5 @@ site/                 generated static site + API JSON (gitignored)
 - Other specs: `docs/specs/001-coverage/spec.md`, `003-day0/spec.md`, `004-npu-prs/spec.md`
 - Business confirmations: local-only `昇腾SGLang-CI看板-需业务确认事项.xlsx` (not committed)
 - Handoff: `HANDOFF.md`
+
+- **P-11 临时 required（2026-12-26，未 push）**：Day-0 required 暂按 模型/子模型 + 硬件（A3/A5；A2 不排除）；Nightly 多机 job 归 A3；Day-0 CI 分 22 dedicated / 14 shared，20/22=90.9%，8 passing / 2 failing / 3 shared_only；矩阵 A2/A3/A5；required 13（covered 8 / missing 5 / shared_only 2 / passing 4 / failing 2 / not_required 26）；P-09 正式仍待。确认粒度列表见根目录 `昇腾SGLang-CI看板-确认粒度列表.xlsx`（本地、不 push）。

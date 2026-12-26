@@ -530,3 +530,11 @@ NEXT_SESSION_PROMPT.md
 - 前提：补 multi-node hardware 归属——Nightly 多机 job 在 CPU controller 上运行，hardware 现为 null；当前多机 workflow 用 `image_a3`，应归 A3；否则 unknown、不计覆盖。
 - 同时需按 AMD 语义拆 dedicated/shared：dedicated 决定 pass/fail；shared 只 coverage；当前 GLM-5.2、Qwen3.6-35B-A3B、Qwen3-8B 无 dedicated，应 shared_only。
 - 记录位置：待业务确认表 P-11（工作表当前被 Excel 占用时，更新已备在 `C:/Users/lxb/.dsh/tmp/昇腾SGLang-CI看板-需业务确认事项-p11.xlsx`）；`docs/design/05-decisions.md` §12；`AGENTS.md` NPU-specific exception。
+
+**P-11 实现（2026-12-26，`cca5bda` + `cb06699`；本地 commit，未 push）**
+- required 临时按 模型/子模型 + 硬件（A3/A5 当前；A2 不排除；DeepSeek-V4 Flash/Pro 按 flash-official/pro-official 过滤；未验证计入；无 recipe 允许；动态/无静态排除）；P-09 formal pending。
+- Nightly：per-line `multi_node_hardware: a3`（199 runs jobs + 36 matrix rows → A3；extra-a unknown）。
+- Day0：dedicated/shared 拆分 → 22 dedicated / 14 shared；20/22=90.9%；8 passing / 2 failing（Flash、GLM-5.3）/ 3 shared_only（GLM-5.2、Qwen3.6-35B、Qwen3-8B）；矩阵 A2/A3/A5；required 13（covered 8 / missing 5 / shared_only 2 / passing 4 / failing 2 / not_required 26）；`summary.required_cells=13` provisional；P-01/P-09/P-03 pending。
+- 验证：全量 **1046 passed, 4 skipped**（含并发 Coverage 未提交编辑的 1 个测试）；Node 68；Day0 110/1；Nightly 576/2；smoke 146/146；fixture 33/33；P-09 22/22。
+- 本地**未 push**；并发未提交 Coverage 编辑（`collector/coverage/parser.py`、`tests/unit/coverage/test_parser.py`、`web/static/js/coverage.js`）未纳入 P-11 commit。
+- **确认粒度列表**：`昇腾SGLang-CI看板-确认粒度列表.xlsx`（仓库根目录，本地保留/不 push；每个页面一个 sheet + 跨页通用/待业务确认/已知差距）。P-11 待业务确认表更新因 Excel 占用暂存 `C:/Users/lxb/.dsh/tmp/昇腾SGLang-CI看板-需业务确认事项-p11.xlsx`。

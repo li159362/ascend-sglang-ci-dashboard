@@ -357,3 +357,10 @@ echeck_days=30 天并合并/重新 normalize；缺失/损坏/更早历史回退�
 - NPU tests：注册文件 181/226 regs + 多机 matrix 16；47 unique files / 49 model-file attributions（43 scheduled/6 not）；模型级计数见 `07-day0-pipeline-models.md` §8；缺失源 pending、真实 0 不造假。
 - 测试：Day-0 101 passed/1 skipped；全量 **1032 passed, 4 skipped**；Node 68；真实 smoke 122/122，fixture 33/33，P-09 22/22。
 - 报告：`.superpowers/sdd/2026-12-25-amd-parity/day0-cookbook-tests-report.md`。
+
+### 5.5 P-11 Day-0 model+hardware required + multi-node A3（2026-12-26，`cca5bda`/`cb06699`）
+
+- 用户临时指示：required = 模型/子模型 + 硬件（A3/A5 当前；A2 不排除）；未验证计入；无 recipe 允许；动态/无静态排除；P-09 formal pending；补 multi-node hardware。
+- 实现：Nightly per-line `multi_node_hardware: a3`（199 jobs + 36 matrix rows → A3；extra-a unknown）；Day0 `suites`/`shared_suites` → 22 dedicated / 14 shared；8 passing / 2 failing / 3 shared_only；20/22=90.9%；矩阵 A2/A3/A5；required 13（covered 8 / missing 5 / shared_only 2 / passing 4 / failing 2 / not_required 26）；DeepSeek-V4 Flash/Pro variant filter（Pro A5 filtered_out）。
+- 测试：全量 **1046 passed, 4 skipped**（含未提交 Coverage 编辑的 1 个测试）；Node 68；Day-0 110/1；Nightly 576/2；smoke 146/146；fixture 33/33；P-09 22/22。报告 `.superpowers/sdd/2026-12-25-amd-parity/day0-p11-report.md`。
+- 本地 commit，**未 push**；并发未提交 Coverage 编辑未纳入。
