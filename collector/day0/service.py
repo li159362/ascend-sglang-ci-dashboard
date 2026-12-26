@@ -94,6 +94,7 @@ from collector.day0.config import (
     parse_config_dict,
 )
 from collector.day0.export import SCHEMA_VERSION, write_status
+from collector.day0.npu_tests import build_tests_block, load_npu_tests
 from collector.day0.prs import build_prs_block, load_prs_snapshot
 from collector.day0.recipes import (
     CELL_DIMENSIONS,
@@ -620,7 +621,15 @@ def _build_recipe_block(
     *,
     recipe_available: bool,
 ) -> tuple[dict[str, Any], list[str]]:
-    """Build the ``ModelRecord.recipe`` block and its field status."""
+    """Build the ``ModelRecord.recipe`` block and its field status.
+
+    ``cookbook_url``/``cookbook_urls`` are the model's docs.sglang.io cookbook
+    page(s) from config; ``source_url``/``source_urls`` are the GitHub recipe
+    files (only when a recipe matched). They are deliberately separate.
+    """
+    docs_url = model.get("cookbook_url") if isinstance(model.get("cookbook_url"), str) else None
+    docs_url = docs_url.strip() if isinstance(docs_url, str) and docs_url.strip() else None
+    docs_urls = [docs_url] if docs_url else []
     if not recipe_available:
         block = {
             "status": "pending",
@@ -632,8 +641,10 @@ def _build_recipe_block(
             "required_cells": [],
             "image": _image_block([], False, False),
             "run_mode": "unknown",
-            "cookbook_url": None,
-            "cookbook_urls": [],
+            "cookbook_url": docs_url,
+            "cookbook_urls": docs_urls,
+            "source_url": None,
+            "source_urls": [],
             "cookbook_paths": [],
         }
         return block, "pending"
@@ -645,7 +656,7 @@ def _build_recipe_block(
             if isinstance(hw, str) and hw not in hardware:
                 hardware.append(hw)
     cells, required = _dedupe_cells(matched_entries)
-    urls = [
+    source_urls = [
         entry.get("source_url")
         for entry in matched_entries
         if isinstance(entry.get("source_url"), str)
@@ -666,8 +677,10 @@ def _build_recipe_block(
         "required_cells": required,
         "image": images,
         "run_mode": _run_mode(matched_entries) if matched else "unknown",
-        "cookbook_url": urls[0] if urls else None,
-        "cookbook_urls": urls,
+        "cookbook_url": docs_url,
+        "cookbook_urls": docs_urls,
+        "source_url": source_urls[0] if source_urls else None,
+        "source_urls": source_urls,
         "cookbook_paths": cookbook_paths,
     }
     if not matched:
@@ -1154,6 +1167,8 @@ def _build_model_record(
     ci_jobs: Sequence[Mapping[str, Any]] | None,
     ci_available: bool,
     prs_snapshot: Mapping[str, Any] | None = None,
+    tests_snapshot: Mapping[str, Any] | None = None,
+    recipe_commit: str | None = None,
 ) -> dict[str, Any]:
     key = str(model["key"]).strip()
     name = str(model["name"]).strip()
@@ -1182,6 +1197,14 @@ def _build_model_record(
         source=str(config.prs_policy.get("source", "npu-prs")),
         revert_badge=bool(config.prs_policy.get("revert_badge", True)),
     )
+    tests_block = build_tests_block(
+        model,
+        tests_snapshot,
+        source_commit=(
+            tests_snapshot.get("source_commit") if isinstance(tests_snapshot, Mapping) else None
+        )
+        or recipe_commit,
+    )
 
     record: dict[str, Any] = {
         "key": key,
@@ -1203,6 +1226,7 @@ def _build_model_record(
         "recipe": recipe,
         "deployment": {"kinds": [], "status": "pending", "pending": True},
         "prs": prs_block,
+        "tests": tests_block,
     }
     record["signals"] = _model_signals(record)
     return record
@@ -1409,6 +1433,7 @@ def _modules_block(
     recipe_status: str,
     ci_available: bool,
     prs_available: bool,
+    tests_available: bool,
 ) -> dict[str, Any]:
     pending_ids = {item["key"]: item.get("id") for item in config.pending_details()}
 
@@ -1458,6 +1483,9 @@ def _modules_block(
         # missing (or there is no model list). P-04/P-05 (other repos/sections)
         # remain separate NPU PRs page inputs, not Day-0 attribution inputs.
         "prs": {"status": "ready" if (has_models and prs_available) else "pending", "pending": []},
+        # Registered NPU test attribution: ready when the local test inventory +
+        # multi-node workflow are loaded; pending on missing/parser failure.
+        "tests": {"status": "ready" if (has_models and tests_available) else "pending", "pending": []},
     }
 
 
@@ -1468,10 +1496,12 @@ def _source_block(
     stats: Mapping[str, Any] | None,
     ci_available: bool,
     prs_snapshot: Mapping[str, Any] | None = None,
+    tests_snapshot: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     tree_ref = recipe_commit or "main"
     has_models = bool(config.models)
     prs_available = prs_snapshot is not None
+    tests_available = tests_snapshot is not None
     return {
         "models_config_version": config.version,
         "models_config_path": (
@@ -1496,6 +1526,15 @@ def _source_block(
         "prs_window_start": prs_snapshot.get("window_start") if prs_snapshot else None,
         "prs_window_end": prs_snapshot.get("window_end") if prs_snapshot else None,
         "prs_snapshot_generated_at": prs_snapshot.get("generated_at") if prs_snapshot else None,
+        "tests_source": "registered-npu-tests" if has_models else "pending",
+        "tests_source_pending": (not tests_available) if has_models else True,
+        "tests_data_loaded": tests_available,
+        "tests_root": config.tests_policy.get("root"),
+        "tests_multi_node_workflow": config.tests_policy.get("multi_node_workflow"),
+        "tests_source_commit": recipe_commit,
+        "tests_multi_node_cases": (
+            tests_snapshot.get("multi_node_cases") if tests_snapshot else None
+        ),
         "ci_source": config.ci_source,
         "ci_source_pending": False,
         "ci_data_loaded": bool(ci_available),
@@ -1721,6 +1760,22 @@ def collect_day0(
             degraded = True
     prs_available = prs_snapshot is not None
 
+    # Registered NPU tests (local clone registry + nightly multi-node matrix) are
+    # loaded once a model list exists. Missing/parser failure => pending + warning.
+    tests_snapshot: dict[str, Any] | None = None
+    tests_warnings: list[dict[str, str]] = []
+    if resolved_config.models:
+        tests_snapshot, tests_warnings = load_npu_tests(
+            repo_dir,
+            resolved_config.tests_policy,
+            at=generated_at,
+            source_commit=recipe_commit,
+        )
+        warnings.extend(tests_warnings)
+        if tests_warnings:
+            degraded = True
+    tests_available = tests_snapshot is not None
+
     recipe_entries: list[Mapping[str, Any]] = (
         list(catalog.get("recipes", [])) if catalog is not None else []
     )
@@ -1738,6 +1793,8 @@ def collect_day0(
                 ci_jobs=ci_observations,
                 ci_available=ci_available,
                 prs_snapshot=prs_snapshot,
+                tests_snapshot=tests_snapshot,
+                recipe_commit=recipe_commit,
             )
             records.append(record)
             signals.extend(record["signals"])
@@ -1763,6 +1820,7 @@ def collect_day0(
         stats=stats,
         ci_available=ci_available,
         prs_snapshot=prs_snapshot,
+        tests_snapshot=tests_snapshot,
     )
     rules = {
         "status": {
@@ -1816,6 +1874,27 @@ def collect_day0(
             "base_only_rule": True,
             "multi_model_titles": True,
         },
+        "tests": {
+            "definition": "unique registered NPU test files attributable to the model",
+            "sources": [
+                "test/registered/npu/**/*.py register_npu_ci(...) registrations",
+                "nightly-test-npu.yml multi-node matrix test_config cases",
+            ],
+            "root": resolved_config.tests_policy.get("root"),
+            "multi_node_workflow": resolved_config.tests_policy.get("multi_node_workflow"),
+            "scheduled": "suite in nightly-*/extra-* (Day-0 workflows) or nightly multi-node matrix",
+            "kind": "multi-node for matrix cases; otherwise suite-derived accuracy/perf/test (path fallback for empty-suite non-matrix)",
+            "scheduled_prefixes": list(resolved_config.tests_policy.get("scheduled_prefixes", [])),
+            "manual_prefixes": list(resolved_config.tests_policy.get("manual_prefixes", [])),
+            "include_full_manual": bool(
+                resolved_config.tests_policy.get("include_full_manual", True)
+            ),
+            "disabled": "register_npu_ci marker only; multi-node matrix cases still scheduled",
+            "attribution": "model test path aliases (basename tokens, base-only/sibling/variant)",
+            "excluded": ["diffusion (Qwen-Image/Wan/FLUX)", "generic/infra", "other models"],
+            "missing_source": "pending_with_warning",
+            "source_commit": recipe_commit,
+        },
         "image": dict(resolved_config.image_policy),
         "checkpoint": dict(resolved_config.checkpoint_policy),
     }
@@ -1846,6 +1925,7 @@ def collect_day0(
             recipe_status=recipe_parser["status"],
             ci_available=ci_available,
             prs_available=prs_available,
+            tests_available=tests_available,
         ),
         "rules": rules,
         "recipe_parser": recipe_parser,

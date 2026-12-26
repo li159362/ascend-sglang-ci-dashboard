@@ -196,6 +196,62 @@ def test_shipped_config_is_provisional_and_pending():
     ]
     assert not any(suite.startswith("full-") for suite in all_suites)
 
+    # Cookbook page URLs (docs.sglang.io) vs GitHub recipe source; Moonlight has
+    # no cookbook page (null).
+    expected_cookbook = {
+        "deepseek-v4-flash": "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4",
+        "deepseek-v4-pro": "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4",
+        "deepseek-v4.1-flash": "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1",
+        "glm-5.3": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.3",
+        "glm-5.3-flash": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.3-Flash",
+        "glm-5-top64-pruned": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5",
+        "glm-5.2": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.2",
+        "kimi-k3": "https://docs.sglang.io/cookbook/autoregressive/Moonshotai/Kimi-K3",
+        "qwen3.6-27b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.6",
+        "qwen3.6-35b-a3b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.6",
+        "qwen3.5-397b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.5",
+        "qwen3-8b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3",
+        "moonshotai-moonlight-16b-a3b": None,
+    }
+    assert {m["key"]: m.get("cookbook_url") for m in config.models} == expected_cookbook
+    assert all(
+        m.get("cookbook_url") is None or m["cookbook_url"].startswith("https://docs.sglang.io/cookbook/")
+        for m in config.models
+    )
+    # Registered NPU tests policy + per-model path aliases (basename tokens).
+    assert config.tests_policy == {
+        "root": "test/registered/npu",
+        "multi_node_workflow": ".github/workflows/nightly-test-npu.yml",
+        "scheduled_prefixes": ["nightly-", "extra-"],
+        "manual_prefixes": ["full-"],
+        "include_full_manual": True,
+    }
+    assert all(m.get("tests") for m in config.models)
+    tests_by_key = {m["key"]: m["tests"] for m in config.models}
+    assert tests_by_key["deepseek-v4-flash"] == {
+        "base_aliases": ["deepseek-v4", "dsv4"],
+        "variant_tokens": ["flash"],
+        "sibling_tokens": ["pro"],
+    }
+    assert tests_by_key["glm-5.3"]["exclude_after"] == ["flash"]
+    assert tests_by_key["glm-5.3-flash"]["variant_aliases"] == ["glm-5.3-flash", "glm5.3-flash"]
+    assert tests_by_key["glm-5.2"]["aliases"] == ["glm-5.2", "glm5.2", "glm52"]
+    assert tests_by_key["kimi-k3"]["aliases"] == [
+        "kimi-k3",
+        "kimi_k3",
+        "kimi k3",
+        "kimi-k3.1",
+        "kimi_k3.1",
+    ]
+    assert "kimi" not in tests_by_key["kimi-k3"]["aliases"]  # K2.6/VL tests excluded
+    assert tests_by_key["qwen3.5-397b"]["aliases"] == ["qwen3_5_397b", "qwen3-5-397b", "qwen3.5-397b"]
+    assert "qwen3_5" not in tests_by_key["qwen3.5-397b"]["aliases"]  # Qwen3.5-9B excluded
+    assert "qwen3_ffn_prefetch" in tests_by_key["qwen3-8b"]["aliases"]
+    assert tests_by_key["qwen3.6-27b"]["base_aliases"] == ["qwen3.6", "qwen-3.6", "qwen3_6"]
+    assert tests_by_key["qwen3.6-27b"]["variant_tokens"] == ["27b"]
+    assert tests_by_key["qwen3.6-27b"]["sibling_tokens"] == ["35b", "a3b"]
+    assert tests_by_key["qwen3.6-35b-a3b"]["sibling_tokens"] == ["27b"]
+
     # Day-0 NPU PR attribution policy (approved 2026-12-26).
     assert config.prs_policy == {
         "source": "npu-prs",
@@ -411,6 +467,15 @@ def test_models_schema_accepts_explicit_recipes_and_ci_mapping():
         ({"version": 1, "required_cells_pending": "yes"}, "required_cells_pending"),
         ({"version": 1, "models_provisional": "yes"}, "models_provisional"),
         ({"version": 1, "prs": {"identity": "title-tag"}}, "prs.identity"),
+        (
+            {"version": 1, "models": [{"key": "k", "name": "N", "family": "F", "cookbook_url": "ftp://x"}]},
+            "cookbook_url",
+        ),
+        ({"version": 1, "tests": {"root": ""}}, "tests.root"),
+        (
+            {"version": 1, "models": [{"key": "k", "name": "N", "family": "F", "tests": {"base_aliases": [1]}}]},
+            "tests.base_aliases",
+        ),
         ({"version": 1, "prs": {"day0_flag": "count"}}, "prs.day0_flag"),
         ({"version": 1, "prs": {"revert_badge": "yes"}}, "prs.revert_badge"),
         ({"version": 1, "prs": {"window_days": 0}}, "prs.window_days"),

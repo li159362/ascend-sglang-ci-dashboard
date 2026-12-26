@@ -32,6 +32,10 @@ timezone: Asia/Shanghai
 #     name: "DeepSeek-V4.1"
 #     family: "DeepSeek"
 #     variants: "Flash"                 # string, or list of strings
+#     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4"
+#                                       # docs.sglang.io cookbook page (null = no cookbook page;
+#                                       # e.g. Moonlight-16B-A3B). Separate from the GitHub
+#                                       # recipe source (derived from matched recipe files).
 #     aliases: ["DeepSeek-V4.1-Flash"]  # optional
 #     recipes:                          # optional; explicit recipe paths win
 #       - "docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx"
@@ -65,6 +69,13 @@ timezone: Asia/Shanghai
 # title aliases (case-insensitive, -/_/space/dot equivalent tokens, word
 # boundaries; base-only vs variant rules). See collector/day0/prs.py.
 #
+#     tests:                            # optional; registered NPU test path aliases (same shape as prs)
+#       aliases: [...] / base_aliases / variant_tokens / sibling_tokens /
+#       variant_aliases / exclude_after / context_aliases
+#       # Matched against test/registered/npu/**/*.py paths and nightly multi-node
+#       # test_case paths; base-only same-family rule where relevant. Diffusion/
+#       # generic/infra files are not attributed. See collector/day0/npu_tests.py.
+#
 # If `recipes` is omitted, the collector auto-matches exact normalised names
 # (model name/key/aliases against recipe modelName, github.cookbookModel or the
 # recipe filename stem). No fuzzy/substring matching is performed.
@@ -83,6 +94,7 @@ models:
   - key: deepseek-v4-flash
     name: "DeepSeek-V4 Flash"
     family: "DeepSeek"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4"
     recipes:
       - docs/src/snippets/configs/deepseek-ai/deepseek-v4.jsx
     ci:
@@ -95,9 +107,14 @@ models:
       base_aliases: ["deepseek-v4", "dsv4"]
       variant_tokens: ["flash"]
       sibling_tokens: ["pro"]
+    tests:
+      base_aliases: ["deepseek-v4", "dsv4"]
+      variant_tokens: ["flash"]
+      sibling_tokens: ["pro"]
   - key: deepseek-v4-pro
     name: "DeepSeek-V4 Pro"
     family: "DeepSeek"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4"
     recipes:
       - docs/src/snippets/configs/deepseek-ai/deepseek-v4.jsx
     ci:
@@ -107,9 +124,14 @@ models:
       base_aliases: ["deepseek-v4", "dsv4"]
       variant_tokens: ["pro"]
       sibling_tokens: ["flash"]
+    tests:
+      base_aliases: ["deepseek-v4", "dsv4"]
+      variant_tokens: ["pro"]
+      sibling_tokens: ["flash"]
   - key: deepseek-v4.1-flash
     name: "DeepSeek-V4.1 Flash"
     family: "DeepSeek"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1"
     recipes:
       - docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx
     ci:
@@ -118,9 +140,12 @@ models:
         - {suite: multi-node-poc-hicache, case: test_npu_deepseek_v4_1_flash_1017_w4a8_1p1d_16p_mooncake}
     prs:
       aliases: ["deepseek-v4.1", "deepseek-v4_1", "dsv4.1", "dsv41", "v4.1"]
+    tests:
+      aliases: ["deepseek-v4.1", "deepseek-v4_1", "dsv4.1", "dsv41", "v4.1"]
   - key: glm-5.3
     name: "GLM-5.3"
     family: "GLM"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.3"
     recipes:
       - docs/src/snippets/configs/zai-org/glm-5.3.jsx
     ci:
@@ -132,9 +157,13 @@ models:
     prs:
       aliases: ["glm-5.3", "glm5.3"]
       exclude_after: ["flash"]
+    tests:
+      aliases: ["glm-5.3", "glm5.3"]
+      exclude_after: ["flash"]
   - key: glm-5.3-flash
     name: "GLM-5.3 Flash"
     family: "GLM"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.3-Flash"
     recipes:
       - docs/src/snippets/configs/zai-org/glm-5.3-flash.jsx
     ci:
@@ -144,18 +173,24 @@ models:
         - {suite: multi-node-poc-hicache, case: test_npu_glm_5_3_flash_w8a8_1p1d_16p_mooncake}
     prs:
       variant_aliases: ["glm-5.3-flash", "glm5.3-flash"]
+    tests:
+      variant_aliases: ["glm-5.3-flash", "glm5.3-flash"]
   - key: glm-5-top64-pruned
     name: "GLM-5 Top64 pruned"
     family: "GLM"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5"
     ci:
       suites:
         - nightly-acc-test-16-npu-a3
         - extra-c-acc-test-16-npu-a3
     prs:
       aliases: ["glm-5-top64", "glm5-top64", "glm-5 top64", "glm5 top64"]
+    tests:
+      aliases: ["glm-5-top64", "glm5-top64", "glm-5 top64", "glm5 top64"]
   - key: glm-5.2
     name: "GLM-5.2"
     family: "GLM"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.2"
     recipes:
       - docs/src/snippets/configs/zai-org/glm-5.2.jsx
     ci:
@@ -164,9 +199,12 @@ models:
         - extra-b-test-2-npu-a3
     prs:
       aliases: ["glm-5.2", "glm5.2"]
+    tests:
+      aliases: ["glm-5.2", "glm5.2", "glm52"]
   - key: kimi-k3
     name: "Kimi-K3"
     family: "Kimi"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/Moonshotai/Kimi-K3"
     recipes:
       - docs/src/snippets/configs/moonshotai/kimi-k3.jsx
     ci:
@@ -179,9 +217,12 @@ models:
       aliases: ["kimi", "kimi-k3", "kimi_k3", "kimi k3", "kimi-k3.1", "kimi_k3.1"]
       context_aliases:
         - {alias: "k3.1", requires: ["kimi"]}
+    tests:
+      aliases: ["kimi-k3", "kimi_k3", "kimi k3", "kimi-k3.1", "kimi_k3.1"]
   - key: qwen3.6-27b
     name: "Qwen3.6-27B"
     family: "Qwen"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.6"
     ci:
       suites:
         - nightly-perf-test-2-npu-a3
@@ -192,9 +233,14 @@ models:
       base_aliases: ["qwen3.6", "qwen-3.6", "qwen3_6", "qwen3.5/3.6", "qwen3.5/qwen3.6"]
       variant_tokens: ["27b"]
       sibling_tokens: ["35b", "a3b"]
+    tests:
+      base_aliases: ["qwen3.6", "qwen-3.6", "qwen3_6"]
+      variant_tokens: ["27b"]
+      sibling_tokens: ["35b", "a3b"]
   - key: qwen3.6-35b-a3b
     name: "Qwen3.6-35B-A3B"
     family: "Qwen"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.6"
     ci:
       suites:
         - nightly-perf-test-2-npu-a3
@@ -204,9 +250,14 @@ models:
       base_aliases: ["qwen3.6", "qwen-3.6", "qwen3_6", "qwen3.5/3.6", "qwen3.5/qwen3.6"]
       variant_tokens: ["35b-a3b", "35b", "a3b"]
       sibling_tokens: ["27b"]
+    tests:
+      base_aliases: ["qwen3.6", "qwen-3.6", "qwen3_6"]
+      variant_tokens: ["35b-a3b", "35b", "a3b"]
+      sibling_tokens: ["27b"]
   - key: qwen3.5-397b
     name: "Qwen3.5-397B"
     family: "Qwen"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.5"
     ci:
       suites:
         - nightly-perf-test-16-npu-a3
@@ -214,23 +265,31 @@ models:
         - {suite: multi-node-poc-hicache, case: test_npu_qwen3_5_397b_w4a8_1p1d_16p_mooncake}
     prs:
       aliases: ["qwen3.5", "qwen-3.5", "qwen3_5", "qwen3.5/3.6", "qwen3.5/qwen3.6"]
+    tests:
+      aliases: ["qwen3_5_397b", "qwen3-5-397b", "qwen3.5-397b"]
   - key: qwen3-8b
     name: "Qwen3-8B"
     family: "Qwen"
+    cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3"
     ci:
       suites:
         - nightly-test-8-npu-a3
         - extra-b-test-8-npu-a3
     prs:
       aliases: ["qwen3-8b", "qwen3_8b", "qwen3 8b"]
+    tests:
+      aliases: ["qwen3-8b", "qwen3_8b", "qwen3 8b", "qwen3_ffn_prefetch"]
   - key: moonshotai-moonlight-16b-a3b
     name: "MoonshotAI Moonlight-16B-A3B"
     family: "MoonshotAI"
+    cookbook_url: null
     ci:
       suites:
         - nightly-acc-test-2-npu-a3
         - extra-c-acc-test-2-npu-a3
     prs:
+      aliases: ["moonlight", "moonlight-16b-a3b"]
+    tests:
       aliases: ["moonlight", "moonlight-16b-a3b"]
 
 # P-10 provisional model list (2026-12-25): the list above is TEMPORARY. Final
@@ -253,6 +312,20 @@ prs:
   window_days: 365
   day0_flag: skip
   revert_badge: true
+
+# Registered NPU test definition (approved 2026-12-26): unique registered test
+# files under the local sglang clone's test/registered/npu (register_npu_ci) plus
+# nightly-test-npu.yml multi-node matrix test_config cases. scheduled = runs in
+# the three Day-0 workflows (suite prefixes nightly-*/extra-*) or the nightly
+# multi-node matrix; full-* tests are included with scheduled=false; disabled is
+# the register_npu_ci marker (matrix cases still run/scheduled). Attribution is
+# by the model `tests` path aliases; diffusion/generic/infra files are excluded.
+tests:
+  root: test/registered/npu
+  multi_node_workflow: .github/workflows/nightly-test-npu.yml
+  scheduled_prefixes: ["nightly-", "extra-"]
+  manual_prefixes: ["full-"]
+  include_full_manual: true
 
 # P-09 pending. Required recipe cells are currently derived provisionally as ALL
 # static A3/A5 cells from all matched recipes (14 recipes / 40 NPU cells, 36

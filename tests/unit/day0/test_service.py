@@ -301,6 +301,40 @@ def test_real_run_provisional_models_recipe_readiness_and_missing_ci_source(tmp_
     assert document["sources"]["recipe_commit"] == document["source"]["commit"]
     assert "The model list is provisional (P-01 final / P-10 pending)" in parser["note"]
     assert "Required-cell rules are pending (P-09)" in parser["note"]
+    # Cookbook page URL vs GitHub recipe source, and registered NPU tests.
+    by_key_real = {record["key"]: record for record in document["models"]}
+    assert by_key_real["deepseek-v4-flash"]["recipe"]["cookbook_url"] == (
+        "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4"
+    )
+    assert by_key_real["deepseek-v4-flash"]["recipe"]["source_url"].startswith(
+        "https://github.com/sgl-project/sglang/blob/"
+    )
+    assert by_key_real["deepseek-v4-flash"]["recipe"]["cookbook_url"] != by_key_real["deepseek-v4-flash"]["recipe"]["source_url"]
+    assert by_key_real["glm-5-top64-pruned"]["recipe"]["cookbook_url"] == (
+        "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5"
+    )
+    assert by_key_real["glm-5-top64-pruned"]["recipe"]["source_url"] is None
+    assert by_key_real["glm-5-top64-pruned"]["recipe"]["source_urls"] == []
+    assert by_key_real["moonshotai-moonlight-16b-a3b"]["recipe"]["cookbook_url"] is None
+    assert by_key_real["moonshotai-moonlight-16b-a3b"]["recipe"]["cookbook_urls"] == []
+    assert document["modules"]["tests"] == {"status": "ready", "pending": []}
+    assert document["sources"]["tests_source"] == "registered-npu-tests"
+    assert document["sources"]["tests_source_pending"] is False
+    assert document["sources"]["tests_data_loaded"] is True
+    assert document["sources"]["tests_source_commit"] == document["source"]["commit"]
+    assert document["sources"]["tests_multi_node_cases"] >= 16
+    assert document["rules"]["tests"]["scheduled_prefixes"] == ["nightly-", "extra-"]
+    assert all(record["tests"]["available"] is True and record["tests"]["pending"] is False for record in document["models"])
+    all_test_paths = {item["path"] for record in document["models"] for item in record["tests"]["items"]}
+    assert "test/registered/npu/accuracy/kimi_k2_6/test_npu_kimi_k2_6_w4a8_16p_in64k_out1k_100ms_aime25.py" not in all_test_paths
+    assert "test/registered/npu/accuracy/qwen3_5_9b/test_npu_qwen3_5_9b_bf16_1p_gsm8k.py" not in all_test_paths
+    assert "test/registered/npu/accuracy/test_npu_wan_mxfp4_projection.py" not in all_test_paths
+    assert by_key_real["deepseek-v4-flash"]["tests"]["total"] >= 7
+    assert by_key_real["qwen3.6-27b"]["tests"]["total"] >= 9
+    assert by_key_real["qwen3-8b"]["tests"]["not_scheduled"] >= 3
+    assert by_key_real["glm-5.3"]["tests"]["total"] == 5
+    assert by_key_real["glm-5.3-flash"]["tests"]["total"] == 3
+
     # Seven models map an exact recipe; six have no exact recipe and honestly
     # report recipe missing (no guessed recipe).
     assert sum(1 for m in document["models"] if m["recipe"]["status"] == "matched") == 7
@@ -422,6 +456,92 @@ def test_multi_node_case_matching_is_exact_and_preserved(tmp_path: Path):
     failing_signals = [signal for signal in record["signals"] if signal["type"] == "ci_failing"]
     assert len(failing_signals) == 1
     assert failing_signals[0]["count"] == 1
+
+
+def test_cookbook_page_and_recipe_source_are_separate(tmp_path: Path):
+    docs_url = "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1"
+    models = [
+        {
+            **DEEPSEEK_MODEL,
+            "cookbook_url": docs_url,
+        },
+        {
+            **model("ghost", "Ghost", "Ghost"),
+            "cookbook_url": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5",
+        },
+        model("moonlight", "Moonnight", "MoonshotAI"),
+    ]
+    config = base_config(models, required_cells_pending=True)
+    document, _, _ = _run(tmp_path, config)
+    by_key = {record["key"]: record for record in document["models"]}
+    deep = by_key["deepseek-v4.1"]
+    assert deep["recipe"]["status"] == "matched"
+    assert deep["recipe"]["cookbook_url"] == docs_url
+    assert deep["recipe"]["cookbook_urls"] == [docs_url]
+    assert deep["recipe"]["source_url"] == deep["recipe"]["source_urls"][0]
+    assert deep["recipe"]["source_url"].startswith("https://github.com/sgl-project/sglang/blob/")
+    assert deep["recipe"]["source_url"].endswith("/docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx")
+    assert deep["recipe"]["cookbook_url"] != deep["recipe"]["source_url"]
+    assert deep["recipe"]["files"] == [DEEPSEEK_PATH]
+    # Recipe missing but cookbook page exists: docs link still shown, no source.
+    ghost = by_key["ghost"]
+    assert ghost["recipe"]["status"] == "missing"
+    assert ghost["recipe"]["cookbook_url"] == "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5"
+    assert ghost["recipe"]["cookbook_urls"] == [ghost["recipe"]["cookbook_url"]]
+    assert ghost["recipe"]["source_url"] is None and ghost["recipe"]["source_urls"] == []
+    # No cookbook page and no recipe: honest null/no cookbook page, no source.
+    moon = by_key["moonlight"]
+    assert moon["recipe"]["cookbook_url"] is None and moon["recipe"]["cookbook_urls"] == []
+    assert moon["recipe"]["source_url"] is None and moon["recipe"]["source_urls"] == []
+
+
+def test_missing_npu_tests_source_is_pending_with_warning_not_zero(tmp_path: Path):
+    data_dir = write_fixture_data(tmp_path, with_tests=False)
+    model_cfg = {
+        **DEEPSEEK_MODEL,
+        "ci": {"suites": ["ds-a3"]},
+        "tests": {"aliases": ["deepseek-v4.1"]},
+    }
+    config = base_config([model_cfg], required_cells_pending=True)
+    jobs = [ci_job("ds-a3", hardware="a3", job_id=1, conclusion="success")]
+    document, site, _ = _run(tmp_path, config, data_dir=data_dir, jobs=jobs)
+    assert document["available"] is True
+    assert document["degraded"] is True
+    codes = [warning["code"] for warning in document["warnings"]]
+    assert codes == ["TESTS_SOURCE_MISSING"]
+    record = _model(document, "deepseek-v4.1")
+    tests = record["tests"]
+    assert tests["available"] is False and tests["pending"] is True
+    assert (tests["total"], tests["scheduled"], tests["not_scheduled"]) == (None, None, None)
+    assert tests["items"] == []
+    assert tests["note"] == "registered NPU test data unavailable"
+    assert tests["source_commit"] == FIXTURE_COMMIT
+    assert document["modules"]["tests"] == {"status": "pending", "pending": []}
+    assert document["sources"]["tests_source"] == "registered-npu-tests"
+    assert document["sources"]["tests_source_pending"] is True
+    assert document["sources"]["tests_data_loaded"] is False
+    # CI and PR attribution still work; required cells remain P-09 pending.
+    assert record["status"] == "passing"
+    assert record["prs"]["pending"] is True  # no PR alias config on this fixture model
+    assert document["pending"] == ["required_cells"]
+    assert _read_published(site) == document
+
+
+def test_fixture_model_without_test_aliases_is_pending_not_zero(tmp_path: Path):
+    config = base_config(
+        [{**DEEPSEEK_MODEL, "ci": {"suites": ["ds-a3"]}}],
+        required_cells_pending=False,
+    )
+    jobs = [ci_job("ds-a3", hardware="a3", job_id=1, conclusion="success")]
+    document, _, _ = _run(tmp_path, config, jobs=jobs)
+    record = _model(document, "deepseek-v4.1")
+    tests = record["tests"]
+    assert tests["available"] is True and tests["pending"] is True
+    assert (tests["total"], tests["scheduled"], tests["not_scheduled"]) == (None, None, None)
+    assert tests["items"] == []
+    assert tests["note"] == "test path aliases are not configured for this model"
+    assert document["degraded"] is False
+    assert document["warnings"] == []
 
 
 # ---------------------------------------------------------------------------

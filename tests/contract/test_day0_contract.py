@@ -315,6 +315,100 @@ def test_provisional_model_list_contract(tmp_path: Path):
     assert "The model list is provisional (P-01 final / P-10 pending)" in document["recipe_parser"]["note"]
     assert "Required-cell rules are pending (P-09)" in document["recipe_parser"]["note"]
 
+    # ---- Cookbook page (docs) vs GitHub recipe source; registered NPU tests ----
+    expected_cookbook = {
+        "deepseek-v4-flash": "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4",
+        "deepseek-v4-pro": "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4",
+        "deepseek-v4.1-flash": "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1",
+        "glm-5.3": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.3",
+        "glm-5.3-flash": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.3-Flash",
+        "glm-5-top64-pruned": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5",
+        "glm-5.2": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.2",
+        "kimi-k3": "https://docs.sglang.io/cookbook/autoregressive/Moonshotai/Kimi-K3",
+        "qwen3.6-27b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.6",
+        "qwen3.6-35b-a3b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.6",
+        "qwen3.5-397b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.5",
+        "qwen3-8b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3",
+        "moonshotai-moonlight-16b-a3b": None,
+    }
+    for key, expected in expected_cookbook.items():
+        recipe = by_key[key]["recipe"]
+        assert recipe["cookbook_url"] == expected, key
+        assert recipe["cookbook_urls"] == ([expected] if expected else []), key
+        assert "cookbook_url" in recipe and "cookbook_urls" in recipe
+        assert "source_url" in recipe and "source_urls" in recipe
+        if expected:
+            assert "https://docs.sglang.io/cookbook/" in recipe["cookbook_url"]
+        if recipe["status"] == "matched":
+            assert recipe["source_url"].startswith("https://github.com/sgl-project/sglang/blob/")
+            assert recipe["source_urls"] and recipe["source_urls"][0] == recipe["source_url"]
+            assert recipe["cookbook_paths"]
+            assert recipe["cookbook_url"] != recipe["source_url"]
+        else:
+            assert recipe["status"] == "missing"
+            assert recipe["source_url"] is None and recipe["source_urls"] == []
+    assert by_key["deepseek-v4.1-flash"]["recipe"]["cookbook_url"].endswith("/DeepSeek-V4_1")
+    assert by_key["glm-5-top64-pruned"]["recipe"]["cookbook_url"].endswith("/GLM/GLM-5")
+    assert by_key["moonshotai-moonlight-16b-a3b"]["recipe"]["cookbook_url"] is None
+
+    tests_meta = document["rules"]["tests"]
+    assert tests_meta["definition"] == "unique registered NPU test files attributable to the model"
+    assert tests_meta["root"] == "test/registered/npu"
+    assert tests_meta["multi_node_workflow"] == ".github/workflows/nightly-test-npu.yml"
+    assert tests_meta["scheduled_prefixes"] == ["nightly-", "extra-"]
+    assert tests_meta["manual_prefixes"] == ["full-"]
+    assert tests_meta["include_full_manual"] is True
+    assert tests_meta["missing_source"] == "pending_with_warning"
+    assert document["modules"]["tests"] == {"status": "ready", "pending": []}
+    assert document["sources"]["tests_source"] == "registered-npu-tests"
+    assert document["sources"]["tests_source_pending"] is False
+    assert document["sources"]["tests_data_loaded"] is True
+    assert document["sources"]["tests_root"] == "test/registered/npu"
+    assert document["sources"]["tests_multi_node_workflow"] == ".github/workflows/nightly-test-npu.yml"
+    assert document["sources"]["tests_source_commit"] == FIXTURE_COMMIT
+    assert document["sources"]["tests_multi_node_cases"] == 1
+    expected_tests = {
+        "deepseek-v4-flash": 1,
+        "deepseek-v4-pro": 0,
+        "deepseek-v4.1-flash": 1,
+        "glm-5.3": 0,
+        "glm-5.3-flash": 0,
+        "glm-5-top64-pruned": 0,
+        "glm-5.2": 0,
+        "kimi-k3": 0,
+        "qwen3.6-27b": 1,
+        "qwen3.6-35b-a3b": 1,
+        "qwen3.5-397b": 0,
+        "qwen3-8b": 1,
+        "moonshotai-moonlight-16b-a3b": 0,
+    }
+    for key, expected_total in expected_tests.items():
+        tests = by_key[key]["tests"]
+        assert tests["available"] is True and tests["pending"] is False, key
+        assert tests["total"] == expected_total == tests["scheduled"] + tests["not_scheduled"], key
+        assert tests["source_commit"] == FIXTURE_COMMIT
+        for item in tests["items"]:
+            assert set(item) >= {
+                "path", "kind", "suite", "suites", "scheduled", "disabled",
+                "disabled_reason", "nightly", "multi_node", "case", "source",
+            }
+    flash_tests = by_key["deepseek-v4-flash"]["tests"]
+    assert (flash_tests["scheduled"], flash_tests["not_scheduled"]) == (1, 0)
+    flash_item = flash_tests["items"][0]
+    assert flash_item["kind"] == "multi-node" and flash_item["multi_node"] is True
+    assert flash_item["suite"] == "multi-node-poc" and flash_item["case"] == "deepseek_v4_flash_sample"
+    assert flash_item["scheduled"] is True and flash_item["disabled"] is False
+    assert flash_item["path"].endswith("test_npu_deepseek_v4_flash_sample.py")
+    v41_tests = by_key["deepseek-v4.1-flash"]["tests"]
+    assert v41_tests["items"][0]["kind"] == "accuracy" and v41_tests["items"][0]["scheduled"] is True
+    q8_tests = by_key["qwen3-8b"]["tests"]
+    assert (q8_tests["scheduled"], q8_tests["not_scheduled"]) == (0, 1)
+    assert q8_tests["items"][0]["kind"] == "accuracy" and q8_tests["items"][0]["scheduled"] is False
+    assert q8_tests["items"][0]["path"].endswith("test_npu_qwen3_8b_sample.py")
+    # Honest zero for models with no attributed registered files (fixture tree).
+    assert by_key["glm-5.3"]["tests"]["items"] == []
+    assert by_key["glm-5.3"]["tests"]["total"] == 0
+
     # ---- NPU PR attribution (label:npu + title aliases, 1y merged+open) ----
     prs_meta = {
         "source": "npu-prs",
@@ -428,6 +522,42 @@ def test_provisional_model_list_contract(tmp_path: Path):
     assert [i["number"] for i in ds41_prs["items"]] == [201, 101, 207]
     assert all(record["fields_status"]["prs"] == "confirmed" for record in document["models"])
     assert all(record["ci"]["required_cells_pending"] is True for record in document["models"])
+
+
+def test_missing_npu_tests_source_contract(tmp_path: Path):
+    """Missing registered-NPU-test inventory => pending blocks + warning, never 0."""
+    data_dir = write_fixture_data(tmp_path, with_tests=False)
+    models = [
+        {
+            **model("deepseek-v4.1", "DeepSeek-V4.1", "DeepSeek"),
+            "recipes": [DEEPSEEK_PATH],
+            "ci": {"suites": ["nightly-test-1-npu-a3"]},
+            "tests": {"aliases": ["deepseek-v4.1"]},
+        }
+    ]
+    config = base_config(models, required_cells_pending=True, checkpoint_source_pending=False)
+    jobs = [ci_job("nightly-test-1-npu-a3", hardware="a3", job_id=11, conclusion="success")]
+    document, site = _collect(tmp_path, config, jobs=jobs, data_dir=data_dir)
+    assert json.loads((site / "api" / "day0" / "status.json").read_text(encoding="utf-8")) == document
+    _assert_envelope(document)
+    assert document["available"] is True
+    assert document["degraded"] is True
+    assert [warning["code"] for warning in document["warnings"]] == ["TESTS_SOURCE_MISSING"]
+    assert "stays pending" in document["warnings"][0]["message"]
+    assert document["sources"]["tests_source"] == "registered-npu-tests"
+    assert document["sources"]["tests_source_pending"] is True
+    assert document["sources"]["tests_data_loaded"] is False
+    assert document["modules"]["tests"] == {"status": "pending", "pending": []}
+    record = document["models"][0]
+    tests = record["tests"]
+    assert tests["available"] is False and tests["pending"] is True
+    assert (tests["total"], tests["scheduled"], tests["not_scheduled"]) == (None, None, None)
+    assert tests["items"] == []
+    assert tests["note"] == "registered NPU test data unavailable"
+    assert tests["source_commit"] == FIXTURE_COMMIT
+    assert record["status"] == "passing"
+    assert record["prs"]["pending"] is True  # no PR alias config; snapshot available
+    assert document["summary"]["required_cells"] == {"covered": None, "missing": None, "total": None}
 
 
 def test_missing_prs_snapshot_contract(tmp_path: Path):

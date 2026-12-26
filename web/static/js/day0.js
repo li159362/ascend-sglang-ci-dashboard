@@ -807,7 +807,21 @@ function jobLabel(job) {
   return job.case ? `${suite} · ${job.case}` : suite;
 }
 
+function testsCellLine(m) {
+  const tests = m.tests || {};
+  if (tests.available !== true || tests.pending === true || intOrNull(tests.total) == null) {
+    return '<div class="small text-muted">NPU tests: pending</div>';
+  }
+  const total = intOrNull(tests.total) || 0;
+  const scheduled = intOrNull(tests.scheduled) || 0;
+  return `<div class="small text-muted">NPU tests: ${escapeHtml(String(total))} registered &middot; ${escapeHtml(String(scheduled))} scheduled</div>`;
+}
+
 function ciCell(m) {
+  return ciCoverageCell(m) + testsCellLine(m);
+}
+
+function ciCoverageCell(m) {
   const recipe = m.recipe || {};
   const cells = Array.isArray(recipe.required_cells) ? recipe.required_cells : [];
   const ci = m.ci || {};
@@ -861,7 +875,6 @@ function ciCell(m) {
   if (sharedJobs.length) {
     parts.push(`<div class="small text-muted" title="${escapeHtml(sharedJobs.map((job) => jobLabel(job)).join(", "))}">${escapeHtml(String(sharedJobs.length))} shared suite job${sharedJobs.length === 1 ? "" : "s"}</div>`);
   }
-  parts.push('<div class="small text-muted">NPU tests: not collected</div>');
   return parts.join("");
 }
 
@@ -899,7 +912,8 @@ function recipeNpuCell(m) {
     .filter((hw) => hws.has(hw))
     .map((hw) => `<span class="badge bg-danger-subtle text-danger-emphasis border me-1" title="Listed by the recipe; not a CI runner">${hw.toUpperCase()}</span>`)
     .join("");
-  return recipe.cookbook_url ? linkHtml(recipe.cookbook_url, badges, 'title="Open the recipe source"') : badges;
+  const href = recipe.cookbook_url || recipe.source_url;
+  return href ? linkHtml(href, badges, 'title="Open the cookbook page"') : badges;
 }
 
 function prCell(m) {
@@ -1075,30 +1089,74 @@ function checkpointsDetailHtml(m) {
 
 function recipeDetailHtml(m) {
   const recipe = m.recipe || {};
-  if (recipe.status === "missing") return '<span class="text-muted">No recipe matched</span>';
-  if (recipe.status === "pending") return '<span class="text-muted">Recipe parser unavailable</span>';
   const files = Array.isArray(recipe.files) ? recipe.files : [];
-  const fileLinks = files.length
-    ? files.map((file) => {
+  const sourceUrls = Array.isArray(recipe.source_urls) ? recipe.source_urls : [];
+  const cookbook = recipe.cookbook_url
+    ? linkHtml(recipe.cookbook_url, "cookbook page", 'title="Open the SGLang Cookbook page"')
+    : '<span class="text-muted">no cookbook page</span>';
+  const sourceLinks = (sourceUrls.length
+    ? sourceUrls.map((url, index) => {
+        const label = files[index] || url;
+        return url ? link(url, label) : escapeHtml(label);
+      })
+    : files.map((file) => {
         const url = recipeUrl(file);
         return url ? link(url, file) : escapeHtml(file);
-      }).join("<br>")
-    : '<span class="text-muted">none</span>';
-  const hardware = Array.isArray(recipe.supported_hardware) && recipe.supported_hardware.length
-    ? recipe.supported_hardware.map((hw) => `<span class="badge bg-light text-dark border fw-normal me-1">${escapeHtml(String(hw).toUpperCase())}</span>`).join("")
-    : '<span class="text-muted">—</span>';
-  const cookbook = recipe.cookbook_url ? link(recipe.cookbook_url, "cookbook recipe source") : '<span class="text-muted">—</span>';
-  const runMode = recipe.run_mode && recipe.run_mode !== "unknown" ? escapeHtml(recipe.run_mode) : '<span class="text-muted">unknown</span>';
-  const npuList = Array.from(new Set([
-    ...((recipe.required_cells || []).map((cell) => cell.hw).filter((hw) => hw === "a3" || hw === "a5")),
-    ...(["a3", "a5"].filter((hw) => (recipe.image || {})[hw] && (recipe.image || {})[hw].value)),
-  ])).map((hw) => hw.toUpperCase());
-  return `<div class="small">
-    <div><strong>Recipe source:</strong> ${fileLinks}</div>
-    <div class="mt-1"><strong>Cookbook:</strong> ${cookbook}</div>
-    <div class="mt-1"><strong>Recipe lists:</strong> ${npuList.length ? escapeHtml(npuList.join(", ")) : "no NPU listed"} <span class="text-muted">&middot; supported hardware:</span> ${hardware}</div>
-    <div class="mt-1"><strong>Run mode:</strong> ${runMode}</div>
-  </div>`;
+      })).join("<br>");
+  const lines = [
+    `<div><strong>Cookbook:</strong> ${cookbook}</div>`,
+    `<div class="mt-1"><strong>Recipe source:</strong> ${sourceLinks || '<span class="text-muted">' + (recipe.status === "matched" ? "no source link" : (recipe.status === "pending" ? "recipe parser unavailable" : "no recipe matched")) + "</span>"}</div>`,
+  ];
+  if (recipe.status === "missing") {
+    lines.push('<div class="mt-1 text-muted">No recipe matched; no recipe cells, NPUs or source listed.</div>');
+  } else if (recipe.status === "pending") {
+    lines.push('<div class="mt-1 text-muted">Recipe parser unavailable; recipe cells/NPUs are not claimed.</div>');
+  } else {
+    const hardware = Array.isArray(recipe.supported_hardware) && recipe.supported_hardware.length
+      ? recipe.supported_hardware.map((hw) => `<span class="badge bg-light text-dark border fw-normal me-1">${escapeHtml(String(hw).toUpperCase())}</span>`).join("")
+      : '<span class="text-muted">—</span>';
+    const runMode = recipe.run_mode && recipe.run_mode !== "unknown" ? escapeHtml(recipe.run_mode) : '<span class="text-muted">unknown</span>';
+    const npuList = Array.from(new Set([
+      ...((recipe.required_cells || []).map((cell) => cell.hw).filter((hw) => hw === "a3" || hw === "a5")),
+      ...(["a3", "a5"].filter((hw) => (recipe.image || {})[hw] && (recipe.image || {})[hw].value)),
+    ])).map((hw) => hw.toUpperCase());
+    lines.push(`<div class="mt-1"><strong>Recipe lists:</strong> ${npuList.length ? escapeHtml(npuList.join(", ")) : "no NPU listed"} <span class="text-muted">&middot; supported hardware:</span> ${hardware}</div>`);
+    lines.push(`<div class="mt-1"><strong>Run mode:</strong> ${runMode}</div>`);
+  }
+  return `<div class="small">${lines.join("")}</div>`;
+}
+
+function testsDetailHtml(m) {
+  const tests = m.tests || {};
+  if (tests.available !== true || tests.pending === true || intOrNull(tests.total) == null) {
+    const note = tests.note || "registered NPU test data unavailable";
+    return `<div class="text-muted small">NPU tests pending — ${escapeHtml(note)}. Counts are not shown as 0.</div>`;
+  }
+  const items = Array.isArray(tests.items) ? tests.items : [];
+  const total = intOrNull(tests.total) || 0;
+  const scheduled = intOrNull(tests.scheduled) || 0;
+  const notScheduled = intOrNull(tests.not_scheduled) || 0;
+  const head = `<div class="small fw-bold mb-1">${escapeHtml(String(total))} registered NPU test file${total === 1 ? "" : "s"} <span class="fw-normal text-muted">&middot; ${escapeHtml(String(scheduled))} scheduled &middot; ${escapeHtml(String(notScheduled))} not scheduled</span></div>`;
+  if (!items.length) {
+    return `${head}<div class="text-muted small">No registered NPU test file path matches this model in the local clone.</div>`;
+  }
+  const rows = items.map((item) => {
+    const path = item.path || "";
+    const url = recipeUrl(path);
+    const pathHtml = url ? linkHtml(url, escapeHtml(path), `title="${escapeHtml(path)}"`) : `<code>${escapeHtml(path)}</code>`;
+    const kindBadge = `<span class="badge bg-light text-dark border">${escapeHtml(item.kind || "test")}</span>`;
+    const suite = item.suite ? `<span class="small text-muted">${escapeHtml(item.suite)}</span>` : '<span class="small text-muted">—</span>';
+    const schedBadge = item.scheduled
+      ? '<span class="badge bg-success">scheduled</span>'
+      : '<span class="badge bg-light text-dark border">not scheduled</span>';
+    const disabledBadge = item.disabled
+      ? ` <span class="badge bg-warning text-dark" title="${escapeHtml(item.disabled_reason || "register_npu_ci disabled")}">disabled</span>`
+      : "";
+    const multiBadge = item.multi_node && item.case ? ` <span class="small text-muted">case: ${escapeHtml(item.case)}</span>` : "";
+    return `<li class="mb-1">${kindBadge} ${schedBadge}${disabledBadge} ${pathHtml}<div class="small text-muted">${suite}${multiBadge}</div></li>`;
+  }).join("");
+  const commit = tests.source_commit ? ` at <code>${escapeHtml(String(tests.source_commit).slice(0, 12))}</code>` : "";
+  return `${head}<ul class="list-unstyled mb-1 small day0-test-list">${rows}</ul><div class="small text-muted">Unique registered NPU test files: <code>test/registered/npu/**/*.py</code> <code>register_npu_ci(...)</code> + nightly multi-node matrix cases${commit}; scheduled = nightly-*/extra-* suites or multi-node matrix; full-* kept as not scheduled; disabled is the registration marker (matrix cases still scheduled).</div>`;
 }
 
 function detailHtml(m) {
@@ -1119,8 +1177,8 @@ function detailHtml(m) {
       <div class="small text-muted mt-1">Pass rate counts model-dedicated jobs only; shared/generic jobs count as coverage only. Manual full-test runs are kept separate (not counted).</div>
     </div>
     <div class="col-xl-4">
-      <div class="fw-bold mb-1">NPU tests <span class="text-muted fw-normal">not collected</span></div>
-      <div class="text-muted small">Registered NPU tests are not part of Day-0 v1; this slot is kept as an AMD-style empty placeholder.</div>
+      <div class="fw-bold mb-1">NPU tests <span class="text-muted fw-normal">registered files</span></div>
+      ${testsDetailHtml(m)}
     </div>
     <div class="col-xl-8">
       <div class="fw-bold mb-1">NPU PRs <span class="text-muted fw-normal">label:npu &middot; title aliases</span></div>
@@ -1142,6 +1200,16 @@ function recipeUrl(file) {
 function renderFootnote(doc) {
   const note = el("day0-parser-note");
   if (note) note.textContent = parserFootnoteText(doc);
+  const testsNote = el("day0-tests-note");
+  if (testsNote) {
+    const src = doc.sources || {};
+    const root = src.tests_root || "test/registered/npu";
+    const workflow = src.tests_multi_node_workflow || ".github/workflows/nightly-test-npu.yml";
+    const commit = src.tests_source_commit || (doc.source && doc.source.commit) || "";
+    const loaded = src.tests_data_loaded === true;
+    const cases = src.tests_multi_node_cases;
+    testsNote.textContent = `NPU tests (registered files): unique files under test/registered/npu with register_npu_ci(...) (suite/nightly/disabled) attributable by model test-path aliases (base-only same-family rule; diffusion/generic/infra excluded), plus nightly-test-npu.yml multi-node test_config cases; ${loaded ? `${cases == null ? "" : `${cases} multi-node cases; `}source ${root} + ${workflow}${commit ? ` at ${String(commit).slice(0, 12)}` : ""}` : "source unavailable/pending"}. scheduled = suite in nightly-*/extra-* (the 3 Day-0 workflows) or nightly multi-node matrix; full-* tests are kept with scheduled=false; disabled is the register_npu_ci marker (matrix cases still scheduled); missing/parser failure stays pending with a warning, never 0.`;
+  }
   const prsNote = el("day0-prs-note");
   if (prsNote) {
     const src = doc.sources || {};

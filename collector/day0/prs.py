@@ -167,47 +167,38 @@ def _prs_config(model: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return raw if isinstance(raw, Mapping) else None
 
 
-def has_pr_aliases(model: Mapping[str, Any]) -> bool:
-    cfg = _prs_config(model)
-    if not cfg:
+def has_alias_config(cfg: Mapping[str, Any] | None) -> bool:
+    """True when an alias config mapping has at least one matching rule."""
+    if not isinstance(cfg, Mapping):
         return False
-    for field_name in ("aliases", "variant_aliases", "base_aliases", "context_aliases"):
+    for field_name in (
+        "aliases",
+        "variant_aliases",
+        "base_aliases",
+        "variant_tokens",
+        "sibling_tokens",
+        "context_aliases",
+    ):
         value = cfg.get(field_name)
         if value:
             return True
     return False
 
 
-def match_pr_title(title: str, model: Mapping[str, Any] | None = None) -> dict[str, str] | None:
-    """Match a PR title against one model's alias config.
+def has_pr_aliases(model: Mapping[str, Any]) -> bool:
+    return has_alias_config(_prs_config(model))
 
-    Accepts either the model mapping (with a ``prs`` key) or the PR config
-    mapping itself. Returns ``{"match": "base"|"variant", "matched_alias": ...}``
-    or ``None``.
+
+def match_alias_config(text: str, cfg: Mapping[str, Any] | None) -> dict[str, str] | None:
+    """Match a title/path against a normalized alias config mapping.
+
+    Returns ``{"match": "base"|"variant", "matched_alias": ...}`` or ``None``.
+    Used for NPU PR titles (``models[].prs``) and registered NPU test paths
+    (``models[].tests``) with the same base-only / sibling / variant rules.
     """
-    if not isinstance(title, str) or not title.strip():
+    if not isinstance(text, str) or not text.strip() or not isinstance(cfg, Mapping):
         return None
-    cfg: Mapping[str, Any] | None
-    if isinstance(model, Mapping) and "prs" in model:
-        cfg = _prs_config(model)
-    elif isinstance(model, Mapping) and any(
-        key in model
-        for key in (
-            "aliases",
-            "variant_aliases",
-            "base_aliases",
-            "variant_tokens",
-            "sibling_tokens",
-            "context_aliases",
-            "exclude_after",
-        )
-    ):
-        cfg = model
-    else:
-        cfg = None
-    if not cfg:
-        return None
-    tokens = normalize_title(title)
+    tokens = normalize_title(text)
     if not tokens:
         return None
 
@@ -264,6 +255,23 @@ def match_pr_title(title: str, model: Mapping[str, Any] | None = None) -> dict[s
         _size, alias = max(base_candidates, key=lambda item: (item[0], -len(item[1])))
         return {"match": "base", "matched_alias": alias}
     return None
+
+
+def match_pr_title(title: str, model: Mapping[str, Any] | None = None) -> dict[str, str] | None:
+    """Match a PR title against one model's alias config.
+
+    Accepts either the model mapping (with a ``prs`` key) or the alias config
+    mapping itself.
+    """
+    if not isinstance(model, Mapping):
+        return None
+    if "prs" in model:
+        cfg = _prs_config(model)
+    elif has_alias_config(model):
+        cfg = model
+    else:
+        cfg = None
+    return match_alias_config(title, cfg)
 
 
 def _alias_blocked_by_exclude(
@@ -480,8 +488,10 @@ __all__ = [
     "PRS_SOURCE",
     "PRS_WARNING_CODE",
     "build_prs_block",
+    "has_alias_config",
     "has_pr_aliases",
     "load_prs_snapshot",
+    "match_alias_config",
     "match_pr_title",
     "normalize_title",
 ]

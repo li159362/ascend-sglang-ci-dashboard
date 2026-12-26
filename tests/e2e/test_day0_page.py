@@ -228,6 +228,8 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
         'id="day0-required-cells-note"',
         'id="day0-provisional-note"',
         'id="day0-prs-note"',
+        'id="day0-cookbook-note"',
+        'id="day0-tests-note"',
         'id="day0-ci-scope-note"',
         'id="day0-legend"',
     ):
@@ -266,6 +268,15 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
     assert "multi-model titles count for each" in html
     assert "2025-12-26..2026-12-25" in html
     assert "missing snapshot stays pending with a warning, never 0" in html
+    # Cookbook docs vs GitHub recipe source + registered NPU tests copy.
+    assert "Cookbook links" in html and "docs.sglang.io cookbook page" in html
+    assert "no cookbook page" in html
+    assert "Recipe source" in html and "GitHub recipe file" in html
+    assert "Registered NPU tests are counted from the local clone" in html
+    assert "register_npu_ci" in html
+    assert "multi-node matrix" in html
+    assert "NPU tests (registered files): pending" in html
+    assert "diffusion/generic/infra excluded" in html
 
     # Models table mirrors AMD columns (NPU mapping) + chevron.
     for header in (
@@ -306,6 +317,9 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
         "Provisional model list (P-01 final + P-10 pending)",
         "PR attribution (approved 2026-12-26)",
         "no all-PR/non-NPU denominator",
+        "links to the docs.sglang.io cookbook page",
+        "links the GitHub recipe file",
+        "Registered NPU tests are counted from the local clone",
         "label:npu",
         "recipe 未声明",
         "non-blocking (NQ-07 A)",
@@ -344,7 +358,18 @@ def test_day0_assets_are_local_and_reference_status_endpoint(served_day0):
     assert "Model list not confirmed yet" in js
     assert "recipe 未声明" in js
     assert "copyDay0Image" in js
-    assert "NPU tests: not collected" in js
+    assert "NPU tests: not collected" not in js
+    assert "testsDetailHtml" in js
+    assert "testsCellLine" in js
+    assert "NPU tests pending" in js
+    assert "NPU tests: pending" in js
+    assert "registered NPU test file" in js
+    assert "day0-test-list" in js
+    assert "cookbook page" in js and "no cookbook page" in js
+    assert "recipe.source_urls" in js
+    assert "Recipe source:" in js
+    assert "Cookbook:" in js
+    assert "day0-tests-note" in js
     assert "NPU PR snapshot unavailable" in js
     assert "Cause/Fix PRs: not collected" in js
     assert "Required-cell coverage pending (P-09)" in js
@@ -468,6 +493,84 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
         "missing": None,
         "total": None,
     }
+
+    # Cookbook page (docs.sglang.io) vs GitHub recipe source.
+    expected_cookbook = {
+        "deepseek-v4-flash": "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4",
+        "deepseek-v4-pro": "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4",
+        "deepseek-v4.1-flash": "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4_1",
+        "glm-5.3": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.3",
+        "glm-5.3-flash": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.3-Flash",
+        "glm-5-top64-pruned": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5",
+        "glm-5.2": "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.2",
+        "kimi-k3": "https://docs.sglang.io/cookbook/autoregressive/Moonshotai/Kimi-K3",
+        "qwen3.6-27b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.6",
+        "qwen3.6-35b-a3b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.6",
+        "qwen3.5-397b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.5",
+        "qwen3-8b": "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3",
+        "moonshotai-moonlight-16b-a3b": None,
+    }
+    by_key = {model["key"]: model for model in document["models"]}
+    assert {key: by_key[key]["recipe"]["cookbook_url"] for key in expected_cookbook} == expected_cookbook
+    for key, expected in expected_cookbook.items():
+        recipe = by_key[key]["recipe"]
+        assert recipe["cookbook_urls"] == ([expected] if expected else []), key
+        assert "source_url" in recipe and "source_urls" in recipe
+        if recipe["status"] == "matched":
+            assert recipe["source_url"].startswith("https://github.com/sgl-project/sglang/blob/")
+            assert recipe["source_urls"][0] == recipe["source_url"]
+            assert recipe["cookbook_url"] != recipe["source_url"]
+        else:
+            assert recipe["status"] == "missing"
+            assert recipe["source_url"] is None and recipe["source_urls"] == []
+    assert by_key["deepseek-v4.1-flash"]["recipe"]["source_url"].endswith(
+        "/docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx"
+    )
+    assert by_key["glm-5-top64-pruned"]["recipe"]["cookbook_url"].endswith("/GLM/GLM-5")
+    assert by_key["moonshotai-moonlight-16b-a3b"]["recipe"]["cookbook_url"] is None
+
+    # Registered NPU tests (fixture inventory + multi-node workflow).
+    assert document["rules"]["tests"]["scheduled_prefixes"] == ["nightly-", "extra-"]
+    assert document["rules"]["tests"]["manual_prefixes"] == ["full-"]
+    assert document["modules"]["tests"] == {"status": "ready", "pending": []}
+    assert document["sources"]["tests_source"] == "registered-npu-tests"
+    assert document["sources"]["tests_source_pending"] is False
+    assert document["sources"]["tests_data_loaded"] is True
+    assert document["sources"]["tests_source_commit"] == FIXTURE_COMMIT
+    assert document["sources"]["tests_multi_node_cases"] == 1
+    expected_tests = {
+        "deepseek-v4-flash": 1,
+        "deepseek-v4-pro": 0,
+        "deepseek-v4.1-flash": 1,
+        "glm-5.3": 0,
+        "glm-5.3-flash": 0,
+        "glm-5-top64-pruned": 0,
+        "glm-5.2": 0,
+        "kimi-k3": 0,
+        "qwen3.6-27b": 1,
+        "qwen3.6-35b-a3b": 1,
+        "qwen3.5-397b": 0,
+        "qwen3-8b": 1,
+        "moonshotai-moonlight-16b-a3b": 0,
+    }
+    for key, expected_total in expected_tests.items():
+        tests = by_key[key]["tests"]
+        assert tests["available"] is True and tests["pending"] is False, key
+        assert tests["total"] == expected_total == tests["scheduled"] + tests["not_scheduled"], key
+        for item in tests["items"]:
+            assert set(item) >= {
+                "path", "kind", "suite", "suites", "scheduled", "disabled",
+                "disabled_reason", "nightly", "multi_node", "case", "source",
+            }
+    flash_item = by_key["deepseek-v4-flash"]["tests"]["items"][0]
+    assert (flash_item["kind"], flash_item["scheduled"], flash_item["multi_node"], flash_item["case"]) == (
+        "multi-node", True, True, "deepseek_v4_flash_sample",
+    )
+    assert flash_item["suite"] == "multi-node-poc"
+    assert by_key["deepseek-v4.1-flash"]["tests"]["items"][0]["kind"] == "accuracy"
+    q8_item = by_key["qwen3-8b"]["tests"]["items"][0]
+    assert (q8_item["kind"], q8_item["scheduled"], q8_item["disabled"]) == ("accuracy", False, False)
+    assert by_key["glm-5.3"]["tests"]["items"] == []
 
     parser = document["recipe_parser"]
     assert parser["status"] == "ready"

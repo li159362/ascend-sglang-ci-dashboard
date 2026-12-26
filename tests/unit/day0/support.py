@@ -31,13 +31,55 @@ DEEPSEEK_CELL_KEYS = {
 }
 
 
-def write_fixture_data(base: Path) -> Path:
-    """Create a temp ``data`` tree with the three fixture recipes under cache/sglang."""
+def write_fixture_tests(data_dir: Path) -> None:
+    """Create a minimal registered-NPU-test inventory + multi-node workflow."""
+    repo = data_dir / "cache" / "sglang"
+    files = {
+        "test/registered/npu/accuracy/deepseek_v4_1/test_npu_deepseek_v4_1_sample.py": (
+            'register_npu_ci(est_time=1, suite="nightly-acc-test-2-npu-a3", nightly=True)\n'
+        ),
+        "test/registered/npu/accuracy/qwen3_6_27b/test_npu_qwen3_6_27b_sample.py": (
+            'register_npu_ci(est_time=1, suite="extra-c-acc-test-2-npu-a3", nightly=True)\n'
+        ),
+        "test/registered/npu/performance/qwen3_6_35b_a3b/test_npu_qwen3_6_35b_a3b_sample.py": (
+            'register_npu_ci(est_time=1, suite="nightly-perf-test-2-npu-a3", nightly=True)\n'
+        ),
+        "test/registered/npu/accuracy/qwen3-8b/test_npu_qwen3_8b_sample.py": (
+            'register_npu_ci(est_time=1, suite="full-acc-test-2-npu-a3", nightly=True)\n'
+        ),
+        "test/registered/npu/performance/deepseek_v4_flash/test_npu_deepseek_v4_flash_sample.py": (
+            'register_npu_ci(est_time=1, suite="", nightly=True)\n'
+        ),
+    }
+    for rel, content in files.items():
+        target = repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    workflow = repo / ".github" / "workflows" / "nightly-test-npu.yml"
+    workflow.parent.mkdir(parents=True, exist_ok=True)
+    workflow.write_text(
+        "name: Nightly Test NPU\n"
+        "jobs:\n"
+        "  multi-node-poc:\n"
+        "    name: multi-node-poc\n"
+        "    strategy:\n"
+        "      matrix:\n"
+        "        test_config:\n"
+        "          - name: deepseek_v4_flash_sample\n"
+        "            test_case: test/registered/npu/performance/deepseek_v4_flash/test_npu_deepseek_v4_flash_sample.py\n",
+        encoding="utf-8",
+    )
+
+
+def write_fixture_data(base: Path, *, with_tests: bool = True) -> Path:
+    """Create a temp ``data`` tree with fixture recipes (+ minimal NPU tests)."""
     data_dir = base / "data"
     target = data_dir / "cache" / "sglang" / "docs" / "src" / "snippets" / "configs"
     if target.exists():
         shutil.rmtree(target)
     shutil.copytree(FIXTURE_CONFIGS, target)
+    if with_tests:
+        write_fixture_tests(data_dir)
     return data_dir
 
 

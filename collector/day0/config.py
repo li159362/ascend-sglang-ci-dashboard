@@ -68,6 +68,18 @@ DEFAULT_PRS_POLICY: dict[str, Any] = {
     "revert_badge": True,
 }
 
+# Registered NPU tests definition (approved 2026-12-26): unique registered test
+# files under the local clone's test/registered/npu, plus nightly multi-node
+# matrix test cases; scheduled = suite in nightly-*/extra-* (Day-0 workflows) or
+# the nightly multi-node matrix; full-* suites are kept but scheduled=false.
+DEFAULT_TESTS_POLICY: dict[str, Any] = {
+    "root": "test/registered/npu",
+    "multi_node_workflow": ".github/workflows/nightly-test-npu.yml",
+    "scheduled_prefixes": ["nightly-", "extra-"],
+    "manual_prefixes": ["full-"],
+    "include_full_manual": True,
+}
+
 # Current Day-0 pending keys, in stable contract order: P-01 model list,
 # P-09 required recipe cells, P-03 checkpoint list/source. P-02 (workflows) is
 # answered (2026-12-25) and is no longer a pending key.
@@ -146,6 +158,7 @@ class Day0Config:
     image_policy: dict[str, Any] = field(default_factory=dict)
     checkpoint_policy: dict[str, Any] = field(default_factory=dict)
     prs_policy: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_PRS_POLICY))
+    tests_policy: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_TESTS_POLICY))
     pending_items: tuple[dict[str, Any], ...] = ()
     source_path: str | None = None
 
@@ -243,6 +256,28 @@ def _string_list(value: Any, source: str, field_name: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _validate_alias_fields(mapping: dict[str, Any], source: str, where: str) -> None:
+    """Validate shared PR/test title/path alias fields."""
+    for alias_field in (
+        "aliases",
+        "variant_aliases",
+        "base_aliases",
+        "variant_tokens",
+        "sibling_tokens",
+        "exclude_after",
+    ):
+        if alias_field in mapping:
+            _string_list(mapping[alias_field], source, f"{where}.{alias_field}")
+    if "context_aliases" in mapping:
+        contexts = _require_list(mapping["context_aliases"], source, f"{where}.context_aliases")
+        for context_index, context in enumerate(contexts):
+            context_where = f"{where}.context_aliases[{context_index}]"
+            context_map = _require_mapping(context, source, context_where)
+            _string(context_map.get("alias"), source, f"{context_where}.alias")
+            if "requires" in context_map:
+                _string_list(context_map["requires"], source, f"{context_where}.requires")
+
+
 def _parse_models(raw: Any, source: str) -> tuple[dict[str, Any], ...]:
     values = _require_list(raw, source, "models")
     models: list[dict[str, Any]] = []
@@ -287,28 +322,14 @@ def _parse_models(raw: Any, source: str) -> tuple[dict[str, Any], ...]:
                             )
         if "checkpoints" in model:
             _require_list(model["checkpoints"], source, f"{where}.checkpoints")
-        if "prs" in model:
-            prs = _require_mapping(model["prs"], source, f"{where}.prs")
-            for prs_list_field in (
-                "aliases",
-                "variant_aliases",
-                "base_aliases",
-                "variant_tokens",
-                "sibling_tokens",
-                "exclude_after",
-            ):
-                if prs_list_field in prs:
-                    _string_list(prs[prs_list_field], source, f"{where}.prs.{prs_list_field}")
-            if "context_aliases" in prs:
-                contexts = _require_list(
-                    prs["context_aliases"], source, f"{where}.prs.context_aliases"
-                )
-                for context_index, context in enumerate(contexts):
-                    context_where = f"{where}.prs.context_aliases[{context_index}]"
-                    context_map = _require_mapping(context, source, context_where)
-                    _string(context_map.get("alias"), source, f"{context_where}.alias")
-                    if "requires" in context_map:
-                        _string_list(context_map["requires"], source, f"{context_where}.requires")
+        if "cookbook_url" in model and model["cookbook_url"] is not None:
+            cookbook_url = _string(model["cookbook_url"], source, f"{where}.cookbook_url")
+            if not cookbook_url.startswith("https://"):
+                raise _config_error(source, f"{where}.cookbook_url must be an https URL or null")
+        for alias_key in ("prs", "tests"):
+            if alias_key in model:
+                alias_map = _require_mapping(model[alias_key], source, f"{where}.{alias_key}")
+                _validate_alias_fields(alias_map, source, f"{where}.{alias_key}")
         models.append(dict(model))
     return tuple(models)
 
@@ -358,6 +379,26 @@ def _parse_prs_policy(raw: Any, source: str) -> dict[str, Any]:
         raise _config_error(source, "prs.day0_flag must be 'skip' (day0 flag is not used)")
     policy["day0_flag"] = day0_flag
     policy["revert_badge"] = _bool(policy.get("revert_badge"), source, "prs.revert_badge")
+    return policy
+
+
+def _parse_tests_policy(raw: Any, source: str) -> dict[str, Any]:
+    mapping = _require_mapping(raw, source, "tests") if raw is not None else {}
+    policy = dict(DEFAULT_TESTS_POLICY)
+    policy.update(mapping)
+    policy["root"] = _string(policy.get("root"), source, "tests.root")
+    policy["multi_node_workflow"] = _string(
+        policy.get("multi_node_workflow"), source, "tests.multi_node_workflow"
+    )
+    policy["scheduled_prefixes"] = list(
+        _string_list(policy.get("scheduled_prefixes"), source, "tests.scheduled_prefixes")
+    )
+    policy["manual_prefixes"] = list(
+        _string_list(policy.get("manual_prefixes"), source, "tests.manual_prefixes")
+    )
+    policy["include_full_manual"] = _bool(
+        policy.get("include_full_manual"), source, "tests.include_full_manual"
+    )
     return policy
 
 
@@ -475,6 +516,7 @@ def parse_config_dict(raw: Any, *, source: str = "<config>") -> Day0Config:
         "checkpoint_policy.source_pending",
     )
     prs_policy = _parse_prs_policy(root.get("prs"), source)
+    tests_policy = _parse_tests_policy(root.get("tests"), source)
     pending_items = _parse_pending_items(root.get("pending"), source)
 
     return Day0Config(
@@ -502,6 +544,7 @@ def parse_config_dict(raw: Any, *, source: str = "<config>") -> Day0Config:
         image_policy=dict(image_policy),
         checkpoint_policy=dict(checkpoint_policy),
         prs_policy=prs_policy,
+        tests_policy=tests_policy,
         pending_items=pending_items,
         source_path=source,
     )
@@ -529,6 +572,7 @@ __all__ = [
     "PENDING_DEFAULT_DESCRIPTIONS",
     "PENDING_DEFAULT_IDS",
     "DEFAULT_PRS_POLICY",
+    "DEFAULT_TESTS_POLICY",
     "PENDING_KEYS",
     "PENDING_LABELS",
     "load_config",
