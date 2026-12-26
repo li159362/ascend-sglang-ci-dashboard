@@ -147,3 +147,16 @@
 - 允许的 NPU-only 差异：NPU 数据/流水线/硬件命名（A3/A5 对应 MI30x/MI35x）、以及因业务/数据未就绪的诚实 pending/空态；不造假、不加入 NVIDIA 流水线。
 - 已知当前内容差距：Day-0 A3/A5 quantization coverage 仍是 Hardware × Quant（Pending 单元格），AMD 为 Submodel × Quant × GPU（Recipe badge + cell 级 CI/测试数）；需要补齐矩阵结构、cell 级 CI 映射/测试数；P-09 只是业务前提，不是唯一缺口。
 - 规则已写入根 AGENTS.md（2026-12-26 addendum）。
+
+## 12. 2026-12-26 Day-0 required 临时口径（P-11，用户临时指示）
+
+业务暂无法确认 P-09；用户 2026-12-26 临时指示（已记录到待业务确认表 P-11；正式业务确认仍待 P-09）：
+
+1. **required 先按 模型/子模型 + 硬件规格** 算，不按 AMD 的 `Submodel × Quant × GPU` cell 粒度逐 quant 对齐；同模型同硬件的多个 quant/strategy/nodes cells 合并为一个 required 单元，quant 等作为 recipe 元数据。
+2. **A2 不排除**：硬件范围为 A2/A3/A5；当前 13 个临时模型没有 A2 recipe cells，所以当前实际 required 落在 A3/A5；后续模型/recipe 含 A2 时按同规则纳入。
+3. **未验证 cells 计入** required，并标 `verified=false`。
+4. **允许 No recipe**：6 个无精确 recipe 的模型显示 `No recipe`，不猜 required。
+5. **动态 cells / 无静态 cells 的 recipe 排除**，不贡献 required。
+6. **前提**：补 multi-node job 的 hardware 归属。Nightly 里多机 job 跑在 CPU controller（`linux-amd64-cpu-4`），`hardware` 目前为 `null`；实际 NPU 节点由 test case 资源映射与 workflow image 决定，当前多机 workflow 全部传 `image_a3`，因此应归为 **A3**；无法归属则显示 `unknown`，不能默认 A3 或计入覆盖。
+7. **CI 语义（按 AMD）**：model-dedicated job 决定 pass/fail；shared job 只算 coverage；无 dedicated 的模型显示 `shared_only`（当前 GLM-5.2、Qwen3.6-35B-A3B、Qwen3-8B 属于此类）；required 但无 dedicated → `missing`。
+8. 该口径是对 §11 内容一致规则的 **NPU-specific exception**：矩阵仍用 AMD 风格布局/字段，但 Day-0 required/CI 匹配按 `模型 + 硬件`；业务正式确认 P-09 后替换。

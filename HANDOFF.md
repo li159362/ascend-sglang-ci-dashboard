@@ -524,3 +524,9 @@ NEXT_SESSION_PROMPT.md
 ```
 
 把该文件中的提示复制到新 session 第一条消息即可。
+
+**Day-0 required 临时口径（2026-12-26，P-11；待业务确认表）**
+- 业务暂无法确认 P-09；用户临时指示：required 先按 **模型/子模型 + 硬件规格**（当前 A3/A5；**A2 不排除**，范围 A2/A3/A5；当前 13 模型无 A2 recipe cells）；同模型同硬件多 quant/strategy/nodes 合并，quant 等作 metadata；未验证 cells 计入并标 verified=false；允许 No recipe；动态/无静态 cells 排除。
+- 前提：补 multi-node hardware 归属——Nightly 多机 job 在 CPU controller 上运行，hardware 现为 null；当前多机 workflow 用 `image_a3`，应归 A3；否则 unknown、不计覆盖。
+- 同时需按 AMD 语义拆 dedicated/shared：dedicated 决定 pass/fail；shared 只 coverage；当前 GLM-5.2、Qwen3.6-35B-A3B、Qwen3-8B 无 dedicated，应 shared_only。
+- 记录位置：待业务确认表 P-11（工作表当前被 Excel 占用时，更新已备在 `C:/Users/lxb/.dsh/tmp/昇腾SGLang-CI看板-需业务确认事项-p11.xlsx`）；`docs/design/05-decisions.md` §12；`AGENTS.md` NPU-specific exception。
