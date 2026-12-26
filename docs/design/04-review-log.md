@@ -350,3 +350,10 @@ echeck_days=30 天并合并/重新 normalize；缺失/损坏/更早历史回退�
 - 真实结果：1,547 merged + 619 open；81 PR 命中多模型；13 模型计数见 `07-day0-pipeline-models.md` §7；GLM-5 Top64 = 0/0（honest）；扩散/未纳入模型不误归属。
 - 测试：Day-0 90 passed/1 skipped；全量 **1021 passed, 4 skipped**；真实 provisional smoke 99/99，fixture 33/33，P-09 22/22。
 - 报告：`.superpowers/sdd/2026-12-25-amd-parity/day0-prs-report.md`。
+
+### 5.4 Day-0 Cookbook / NPU tests（2026-12-26，`6b22e28`）
+
+- Cookbook 行详情改为 docs.sglang.io cookbook 页面（12/13；Moonlight no page）；GitHub recipe 改为独立 Recipe source（7 个匹配 recipe 的模型）。
+- NPU tests：注册文件 181/226 regs + 多机 matrix 16；47 unique files / 49 model-file attributions（43 scheduled/6 not）；模型级计数见 `07-day0-pipeline-models.md` §8；缺失源 pending、真实 0 不造假。
+- 测试：Day-0 101 passed/1 skipped；全量 **1032 passed, 4 skipped**；Node 68；真实 smoke 122/122，fixture 33/33，P-09 22/22。
+- 报告：`.superpowers/sdd/2026-12-25-amd-parity/day0-cookbook-tests-report.md`。

@@ -101,3 +101,9 @@
   - Qwen3.6-27B 11/2/13、Qwen3.6-35B-A3B 7/2/9、Qwen3.5-397B 14/2/16、Qwen3-8B 2/0/2
   - Moonlight-16B-A3B 3/0/3
 - 81 个 PR 命中多个模型；GLM-5 Top64 无标题命中（honest 0）；Qwen-Image/Wan/GLM-5.4 等不误归属。
+
+## 8. 2026-12-26 Cookbook 链接与 NPU tests 落地（`6b22e28`）
+
+- Cookbook：docs.sglang.io 页面（DeepSeek-V4/V4_1、GLM-5.3/5.3-Flash/5/5.2、Kimi-K3、Qwen3.6/Qwen3.5/Qwen3）；Moonlight 无页面；GitHub recipe 单独为 Recipe source。
+- NPU tests：47 unique files / 49 model-file attributions，43 scheduled / 6 not；模型计数：Flash 7/6、Pro 4/3、V4.1 1/1、GLM-5.3 5/4、Flash 3/3、Top64 1/1、5.2 1/1、Kimi 4/4、Qwen3.6-27B 9/9、35B 7/7、Qwen3.5 2/2、Qwen3-8B 4/1、Moonlight 1/1（total/scheduled）。
+- 定义/排除见 `05-decisions.md` §10；完整报告 `.superpowers/sdd/2026-12-25-amd-parity/day0-cookbook-tests-report.md`。

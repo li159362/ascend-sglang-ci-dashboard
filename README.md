@@ -47,7 +47,7 @@ NVIDIA test comparison and real PR/commit text remain.
   AMD models table, six-column footnote. **Provisional model list (P-10)** shows 13 models with dedicated CI in
   the 3 workflows (11 passing / 2 failing at 2026-12-25; CI 33/36 = 91.7%); `available:true`, `models_provisional:true`,
   `pending:[model_list, required_cells, checkpoint_source]` (final P-01/P-09/P-03 still pending).
-- **Verification**: `pytest` **1001 passed, 4 skipped**; Node **68 passed**; page smokes Coverage 164/164,
+- **Verification**: `pytest` **1032 passed, 4 skipped**; Node **68 passed**; page smokes Coverage 164/164,
   Nightly 60/60, NPU PRs 128/0, Day-0 90/90 + fixture 33/33; 1440/500 screenshots in
   `.superpowers/sdd/{2026-12-25-amd-parity,2026-12-24-nightly-ci}/`.
 
@@ -423,7 +423,7 @@ node --test tests/js/nightly-render.test.mjs   # dev-only; optional
 - Run both JS suites:
   `node --test tests/js/nightly-render.test.mjs tests/js/npu-prs-render.test.mjs`.
 
-As of 2026-12-25 (AMD full parity + P-10 provisional models): `1001 passed, 4 skipped` (pytest; 2 JS suites: 68 passed
+As of 2026-12-26 (AMD full parity + P-10 provisional models + PRs/tests/cookbook): `1032 passed, 4 skipped` (pytest; 2 JS suites: 68 passed
 total). Counts grow with new tests. Browser smoke evidence is local-only (see Acceptance evidence).
 
 ## Repository layout

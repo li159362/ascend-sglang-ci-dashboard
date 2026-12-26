@@ -131,3 +131,10 @@
 - **别名表**：随 13 个临时模型写在 `config/day0_models.yml`（`prs` block）；P-01/P-10 最终确认后由业务/P-08 owner 维护；GLM-5 Top64 标题命中为 0（honest 0）；扩散/未纳入模型（Qwen-Image、Wan、GLM-5.4、Qwen3.8、Qwen4、MiniMax 等）不配置别名、不误归属。
 - **真实结果**（2026-12-25 NPU PR 快照；1,547 merged + 619 open）：13 模型计数见 `docs/design/07-day0-pipeline-models.md` §7；81 个 PR 命中多模型；DeepSeek-V4 Flash 66/23、Pro 54/19、V4.1 Flash 30/40，GLM-5.3 12/1、Flash 10/6、Top64 0/0、5.2 14/6，Kimi-K3 39/16，Qwen3.6-27B 11/2、35B 7/2，Qwen3.5 14/2，Qwen3-8B 2/0，Moonlight 3/0（merged/open）。
 - 实现：`f0bf340`（`collector/day0/prs.py` + config + page/tests）；P-01/P-10/P-09/P-03 仍 pending。
+
+## 10. 2026-12-26 Day-0 Cookbook 链接与 NPU tests 口径
+
+- **Cookbook 链接**：`recipe.cookbook_url`/`cookbook_urls` 改为 docs.sglang.io cookbook 页面（12/13 模型；Moonlight 无页面显示 `no cookbook page`）；GitHub recipe 文件改放到 `recipe.source_url`/`source_urls`，页面显示为 `Recipe source`（仅匹配到 recipe 的 7 个模型）；顶部通用 Cookbook 按钮保持 `https://docs.sglang.io/cookbook/autoregressive/`。
+- **NPU tests 定义**：统计本地 sglang clone `test/registered/npu` 中 `register_npu_ci` 注册的唯一测试文件（181 files/226 regs）加上 `nightly-test-npu.yml` 多机 matrix test_case（16），按测试文件 basename 的模型别名归属（base-only/variant/sibling 规则；扩散/通用/未纳入模型排除）；`scheduled` = 在 3 条 Day0 workflow 的 suite 或多机 matrix 中运行；full/manual 计 `scheduled=false`；已禁用的多机 matrix 用例仍按 matrix 标记 scheduled（页面注明禁用原因）。结果 47 unique files / 49 model-file attributions（43 scheduled / 6 not）；Qwen3-8B 含 `qwen3_ffn_prefetch`；Kimi-K2.6/VL、Qwen3.5-9B、Qwen3-32B/VL、GLM-4.x/5.1/5.4、DeepSeek-V3.2、Wan/Qwen-Image、generic 排除。
+- **页面/API**：`model.tests={total,scheduled,not_scheduled,items,available,pending,note,source_commit,root,multi_node_workflow}`；`modules.tests`；`rules.tests`；缺失 clone/tests → `TESTS_SOURCE_MISSING` + pending/null，不造假 0；模型 0 个匹配测试显示真实 0。
+- 实现：`6b22e28`（`collector/day0/npu_tests.py` + config/page/tests）；P-01/P-10/P-09/P-03 仍 pending。

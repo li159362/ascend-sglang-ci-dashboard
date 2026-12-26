@@ -203,12 +203,20 @@ http://127.0.0.1:8899/sglang-ci/
 
 
 
+
+**Day-0 PR 归属 / Cookbook / NPU tests（2026-12-26）**
+- PR 归属（`f0bf340`）：身份只认 `label:npu`；标题模型别名归属；base-only→该 base 全部变体；多模型命中；不用 `deepseek` label；不做 day0 指标；`revert*` 仅 badge；1 年 merged+open；无 all-PR 分母。真实 1,547 merged + 619 open；81 PR 多模型；行 `X merged · Y open / N NPU PRs naming it`；detail 列 PR。规则见 `docs/design/05-decisions.md` §9、`07-day0-pipeline-models.md` §7。
+- Cookbook（`6b22e28`）：12/13 模型 `cookbook_url` 指向 docs.sglang.io cookbook 页；`Recipe source` 单独保留 GitHub recipe；Moonlight 无 cookbook 页（`no cookbook page`）。
+- NPU tests（`6b22e28`）：从本地 clone `test/registered/npu` 的 `register_npu_ci`（181 files/226 regs）+ nightly 多机 matrix 16 cases；按 basename 别名归属；47 unique files / 49 model-file attributions（43 scheduled / 6 not）；`model.tests` 含 path/kind/suite/scheduled/disabled；Qwen3-8B 含 `qwen3_ffn_prefetch`；Kimi-K2.6/VL、Qwen3.5-9B、Qwen3-32B/VL、GLM-4.x/5.1/5.4、DeepSeek-V3.2、Wan/Qwen-Image、generic 排除。
+- 测试：Day-0 **101 passed, 1 skipped**；全量 **1032 passed, 4 skipped**；Node 68；真实 provisional smoke **122/122**，fixture 33/33，P-09 22/22；报告 `.superpowers/sdd/2026-12-25-amd-parity/day0-cookbook-tests-report.md`。
+- 仍未变：P-01/P-10（最终名单）、P-09（required cells）、P-03（checkpoint）pending；6/13 无精确 recipe；Cause/Fix、deployment、CI image、HF 仍占位；`pr-test-npu` per-PR 数据不在 Nightly 快照（已注明）。
+
 **Day-0 P-10 临时模型（2026-12-25，`2583f91`）**
 - 用户指示：先按“有专属 CI 的模型”展示 Day-0，暂时如此，后续仍要业务确认；已写入 `待业务确认` **P-10**。
 - 13 个临时模型：DeepSeek-V4 Flash / V4 Pro / V4.1 Flash；GLM-5.3 / GLM-5.3 Flash / GLM-5 Top64 pruned / GLM-5.2；Kimi-K3；Qwen3.6-27B / Qwen3.6-35B-A3B / Qwen3.5-397B / Qwen3-8B；MoonshotAI Moonlight-16B-A3B。
 - 真实快照（2026-12-25T12:46Z，sglang `bc1feb5`）：13 models · 11 passing / 2 failing · CI **33/36 = 91.7%** · 7/13 有精确 recipe · 6/13 recipe missing · `required_cells=null`；pending `[model_list, required_cells, checkpoint_source]`（P-01/P-09/P-03）；`models_provisional:true`、`available:true`。
 - CI 映射：直接 suite + 多机 `suite+case` 精确匹配（16 个 case，覆盖 V4 Pro / GLM-5.3 / 5.3 Flash / Kimi-K3 / Qwen3.5-397B 等）；`extra-*` 来自 nightly-pr；`pr-test-npu` per-PR 数据不在 Nightly 快照（已在页面注明，不伪造）；`full-*` 手动排除。
-- 测试：pytest **1001 passed, 4 skipped**；Node 68；Day-0 smoke 74/74（provisional real）+ P-09 fixtures 22/22/33/33；截图/证据 `.superpowers/sdd/2026-12-25-amd-parity/day0-provisional-*`。
+- 测试：pytest **1001 passed, 4 skipped**（PR 归属后）；Node 68；Day-0 smoke 74/74（provisional real）+ P-09 fixtures 22/22/33/33；截图/证据 `.superpowers/sdd/2026-12-25-amd-parity/day0-provisional-*`。
 
 **Day-0 P-02 / P-09（2026-12-25）**
 - P-02 已答复：Day0 先对接 `nightly-test-npu.yml`、`nightly-pr-test-npu.yml`、`pr-test-npu.yml`；full-test-npu 手动单独/不计（NQ-04）。`config/day0_models.yml` 已设 `workflows_pending:false`；Day0 pending 不再包含 workflows。
