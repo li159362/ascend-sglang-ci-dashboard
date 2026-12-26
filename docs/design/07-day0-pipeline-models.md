@@ -88,3 +88,16 @@
 已落地（`2583f91`）的 13 个临时模型：DeepSeek-V4 Flash、DeepSeek-V4 Pro、DeepSeek-V4.1 Flash；GLM-5.3、GLM-5.3 Flash、GLM-5 Top64 pruned、GLM-5.2；Kimi-K3；Qwen3.6-27B、Qwen3.6-35B-A3B、Qwen3.5-397B、Qwen3-8B；MoonshotAI Moonlight-16B-A3B。
 
 真实 Day-0 快照（2026-12-25T12:46Z，sglang `bc1feb5`）：13 models，11 passing / 2 failing，CI 33/36 = 91.7%；7/13 有精确 recipe，6/13 recipe missing；`required_cells` 仍 null（P-09 pending）；pending 仍为 P-01/P-09/P-03。
+
+## 7. 2026-12-26 Day-0 NPU PR 归属落地（用户确认推荐规则）
+
+实现提交 `f0bf340`；规则见 `docs/design/05-decisions.md` §9。
+
+- 身份：`label:npu` only；标题别名归属；base-only 计入该 base 全部变体；多模型命中；不用 `deepseek` label；不做 day0；`revert*` 仅 badge；1 年 merged+open；无 all-PR 分母。
+- 真实快照（`npu-prs` 2026-12-25T02:51:28Z；1,547 merged + 619 open）：13 模型 merged/open/naming 数：
+  - DeepSeek-V4 Flash 66/23/89、V4 Pro 54/19/73、V4.1 Flash 30/40/70
+  - GLM-5.3 12/1/13、GLM-5.3 Flash 10/6/16、GLM-5 Top64 0/0/0、GLM-5.2 14/6/20
+  - Kimi-K3 39/16/55
+  - Qwen3.6-27B 11/2/13、Qwen3.6-35B-A3B 7/2/9、Qwen3.5-397B 14/2/16、Qwen3-8B 2/0/2
+  - Moonlight-16B-A3B 3/0/3
+- 81 个 PR 命中多个模型；GLM-5 Top64 无标题命中（honest 0）；Qwen-Image/Wan/GLM-5.4 等不误归属。

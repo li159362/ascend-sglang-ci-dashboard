@@ -117,3 +117,17 @@
 - 对“AMD 有、NPU 不采集的模块”（含 Nightly AI 报告区、其他 repo/section 占位等）：用户只回复 A；按 lead 建议默认保留 AMD 样式空位/空态，不造数；若用户后续要求省略，再移除。NQ-01 的“不造数据”不变，展示形态从“不展示页签”调整为“保留 AMD 空位”。
 - 仍不加入 NVIDIA 流水线；Coverage 的 NVIDIA 对比数据、真实 PR/commit 文本保留。
 - 方案与验收：docs/plans/2026-12-25-amd-full-parity.md。
+
+## 9. 2026-12-26 Day-0 NPU PR 归属规则（用户确认）
+
+用户 2026-12-26 确认按推荐方案实现；身份判定保持 `label:npu`：
+
+- **身份**：只认 `label:npu`；`[NPU]`/`[Ascend]` 标题 tag、作者、`deepseek` label、sections 均不用于 NPU PR 身份或模型归属。
+- **模型归属**：按 PR 标题的模型名/别名匹配；大小写不敏感，`-`/`_`/空格/点等分隔符归一；允许一个 PR 命中多个模型。
+- **base-only 规则**：标题只写 base（如 `deepseek-v4`、`dsv4`、`qwen3.6`）时计入该 base 的全部变体（V4 Flash+Pro；Qwen3.6-27B+35B-A3B），item 标 `match=base`；变体明确时只归对应变体；GLM-5.3 的 `-flash` 只归 Flash（同时点名两者才两边都算）。
+- **不做**：`deepseek` 宽 label（636 条中 517 条标题无 DeepSeek，噪音大）；`day0` 指标（2,166 条 NPU PR 标题仅 2 条含 Day 0）；AMD 式 all-PR 分母（当前只抓 `label:npu`，不额外抓非 NPU naming PR）。
+- **窗口/范围**：与 NPU PRs 页一致的 1 年（2025-12-26..2026-12-25），merged + open；closed-unmerged 按 NQ-10 排除；`revert` 仅标题 `Revert*` 的 badge，不影响计数。
+- **展示**：行显示 `X merged · Y open`，副标题 `N NPU PRs naming it`；detail 列出 PR（标题链接、state、author、日期、base/variant、matched alias、revert）。
+- **别名表**：随 13 个临时模型写在 `config/day0_models.yml`（`prs` block）；P-01/P-10 最终确认后由业务/P-08 owner 维护；GLM-5 Top64 标题命中为 0（honest 0）；扩散/未纳入模型（Qwen-Image、Wan、GLM-5.4、Qwen3.8、Qwen4、MiniMax 等）不配置别名、不误归属。
+- **真实结果**（2026-12-25 NPU PR 快照；1,547 merged + 619 open）：13 模型计数见 `docs/design/07-day0-pipeline-models.md` §7；81 个 PR 命中多模型；DeepSeek-V4 Flash 66/23、Pro 54/19、V4.1 Flash 30/40，GLM-5.3 12/1、Flash 10/6、Top64 0/0、5.2 14/6，Kimi-K3 39/16，Qwen3.6-27B 11/2、35B 7/2，Qwen3.5 14/2，Qwen3-8B 2/0，Moonlight 3/0（merged/open）。
+- 实现：`f0bf340`（`collector/day0/prs.py` + config + page/tests）；P-01/P-10/P-09/P-03 仍 pending。

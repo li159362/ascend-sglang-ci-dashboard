@@ -342,3 +342,11 @@ echeck_days=30 天并合并/重新 normalize；缺失/损坏/更早历史回退�
 - 真实快照 2026-12-25T12:46Z：11 passing / 2 failing，CI 33/36 = 91.7%，`with_ci=13`、`with_recipe=7`、`required_cells=null`；pending P-01/P-09/P-03；warnings []。
 - 测试：pytest **1001 passed, 4 skipped**；Node 68；Day-0 smoke 74/74 + P-09 fixtures 22/22、33/33。
 - 文件：`config/day0_models.yml`、`collector/day0/{config,service}.py`、`web/templates/day0.html`、`web/static/js/day0.js`、Day-0 tests；工作簿 `待业务确认` P-10 + P-01/P-02 说明。
+
+### 5.3 Day-0 NPU PR 标题归属（2026-12-26，`f0bf340`）
+
+- 用户确认推荐规则：身份 `label:npu`；标题模型别名归属；base-only→该 base 全部变体；多模型命中；不用 `deepseek` label；不做 day0 指标；`revert` 仅 badge；1 年 merged+open；无 all-PR 分母。
+- 实现：`collector/day0/prs.py` + 13 模型 `prs` 别名 config；行显示 `X merged · Y open` / `N NPU PRs naming it`；detail 列表含 state/title/author/date/base|variant/alias/revert；缺 NPU PR 快照 → `PRS_SOURCE_MISSING` + pending，不造假 0。
+- 真实结果：1,547 merged + 619 open；81 PR 命中多模型；13 模型计数见 `07-day0-pipeline-models.md` §7；GLM-5 Top64 = 0/0（honest）；扩散/未纳入模型不误归属。
+- 测试：Day-0 90 passed/1 skipped；全量 **1021 passed, 4 skipped**；真实 provisional smoke 99/99，fixture 33/33，P-09 22/22。
+- 报告：`.superpowers/sdd/2026-12-25-amd-parity/day0-prs-report.md`。
