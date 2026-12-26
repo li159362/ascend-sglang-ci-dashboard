@@ -275,15 +275,15 @@ def test_real_run_provisional_models_recipe_readiness_and_missing_ci_source(tmp_
     # count of required model+hardware units; P-09 remains formally pending.
     assert document["required_rule"] == "model_hw_p11"
     assert document["required_cells_provisional"] is True
-    assert summary["required_cells"] == 14
+    assert summary["required_cells"] == 13
     assert summary["required_cells_detail"] == {
         "covered": 0,
         "missing": 0,
-        "total": 14,
+        "total": 13,
         "shared_only": 0,
         "passing": 0,
         "failing": 0,
-        "not_required": 25,
+        "not_required": 26,
         "provisional": True,
         "rule": "model_hw_p11",
     }
@@ -391,7 +391,7 @@ def test_real_run_provisional_models_recipe_readiness_and_missing_ci_source(tmp_
         m["key"]: m["ci"]["required_total"] for m in document["models"]
     } == {
         "deepseek-v4-flash": 2,
-        "deepseek-v4-pro": 2,
+        "deepseek-v4-pro": 1,  # pro-official has A3 only; A5 flash-official is filtered out
         "deepseek-v4.1-flash": 2,
         "glm-5.3": 2,
         "glm-5.3-flash": 2,
@@ -404,6 +404,35 @@ def test_real_run_provisional_models_recipe_readiness_and_missing_ci_source(tmp_
         "qwen3-8b": 0,
         "moonshotai-moonlight-16b-a3b": 0,
     }
+    # DeepSeek-V4 submodel filter (review fix): Flash keeps flash-official cells
+    # (A3 modelslim + A5 fp8); Pro keeps pro-official A3 only, so A5 is filtered
+    # out / not required (never "missing"); other models are unchanged.
+    flash = by_key_real["deepseek-v4-flash"]
+    pro = by_key_real["deepseek-v4-pro"]
+    assert flash["recipe"]["required_variant_filter"] == ["flash-official"]
+    assert pro["recipe"]["required_variant_filter"] == ["pro-official"]
+    assert [c["variant"] for c in flash["recipe"]["cells"]] == ["flash-official", "flash-official"]
+    assert [c["variant"] for c in pro["recipe"]["cells"]] == ["pro-official"]
+    assert len(flash["recipe"]["ascend_cells_all"]) == 3
+    assert len(pro["recipe"]["ascend_cells_all"]) == 3
+    flash_cells = {c["hardware"]: c for c in flash["ci"]["hardware_matrix"]}
+    pro_cells = {c["hardware"]: c for c in pro["ci"]["hardware_matrix"]}
+    assert flash_cells["a3"]["required"] is True and flash_cells["a5"]["required"] is True
+    assert {c["variant"] for c in flash_cells["a3"]["recipe_cells"]} == {"flash-official"}
+    assert {c["variant"] for c in flash_cells["a5"]["recipe_cells"]} == {"flash-official"}
+    assert {c["quant"] for c in flash_cells["a3"]["recipe_cells"]} == {"modelslim"}
+    assert {c["quant"] for c in flash_cells["a5"]["recipe_cells"]} == {"fp8"}
+    assert pro_cells["a3"]["required"] is True and pro_cells["a5"]["required"] is False
+    assert {c["variant"] for c in pro_cells["a3"]["recipe_cells"]} == {"pro-official"}
+    assert pro_cells["a5"]["status"] == "not_required"
+    assert pro_cells["a5"]["recipe_status"] == "filtered_out"
+    assert pro_cells["a5"]["recipe_cells_filtered_out"] == 1
+    assert pro_cells["a5"]["recipe_excluded_reason"] == "variant_filter"
+    assert [c["hardware"] for c in pro["recipe"]["required_cells"]] == ["a3"]
+    assert [c["hardware"] for c in flash["recipe"]["required_cells"]] == ["a3", "a5"]
+    for key in ("glm-5.3", "glm-5.3-flash", "glm-5.2", "kimi-k3"):
+        assert not by_key_real[key]["recipe"]["required_variant_filter"], key
+        assert by_key_real[key]["ci"]["required_total"] == 2, key
 
 
 def test_provisional_models_render_rows_while_p01_p09_stay_pending(tmp_path: Path):

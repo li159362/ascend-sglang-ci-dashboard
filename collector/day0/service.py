@@ -528,8 +528,43 @@ def _match_recipes(
     }
 
 
+def _recipe_variant_filter(model: Mapping[str, Any]) -> tuple[str, ...]:
+    """Normalized per-model submodel/variant filter (P-11 ``recipe_variants``)."""
+    raw = model.get("recipe_variants")
+    if not isinstance(raw, list):
+        return ()
+    values = tuple(
+        str(item).strip().lower()
+        for item in raw
+        if isinstance(item, str) and str(item).strip()
+    )
+    return values
+
+
+def _cell_variant_allowed(
+    cell: Mapping[str, Any], variant_filter: Sequence[str]
+) -> bool:
+    """Keep cells whose exposed variant matches the filter.
+
+    Only cells that expose ``variant`` are filtered; cells without a variant are
+    never dropped by a submodel filter (the filter only applies where the recipe
+    distinguishes submodels). Unconfigured models keep every cell.
+    """
+    if not variant_filter:
+        return True
+    variant = cell.get("variant")
+    if variant is None:
+        match = cell.get("match")
+        if isinstance(match, Mapping):
+            variant = match.get("variant")
+    if variant is None or not str(variant).strip():
+        return True
+    return str(variant).strip().lower() in set(variant_filter)
+
+
 def _dedupe_cells(
     entries: Sequence[Mapping[str, Any]],
+    variant_filter: Sequence[str] = (),
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Combine NPU cells across matched recipes, deduped by cell identity."""
     seen: set[str] = set()
@@ -537,6 +572,8 @@ def _dedupe_cells(
     for entry in entries:
         recipe_path = entry.get("path")
         for raw in entry.get("npu_cells", []) or []:
+            if not _cell_variant_allowed(raw, variant_filter):
+                continue
             cell = dict(raw)
             key = cell.get("key") or _cell_key(cell.get("match", {}))
             if key in seen:
@@ -552,6 +589,7 @@ P11_HARDWARE: tuple[str, ...] = ("a2", "a3", "a5")
 
 def _dedupe_ascend_cells(
     entries: Sequence[Mapping[str, Any]],
+    variant_filter: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
     """Combine ALL static Ascend cells (A2/A3/A5) across matched recipes.
 
@@ -569,6 +607,8 @@ def _dedupe_ascend_cells(
             ).lower()
             if hw not in P11_HARDWARE:
                 continue
+            if not _cell_variant_allowed(raw, variant_filter):
+                continue
             cell = dict(raw)
             key = cell.get("key") or _cell_key(cell.get("match", {}))
             if key in seen:
@@ -580,11 +620,17 @@ def _dedupe_ascend_cells(
 
 
 def _required_exclusion_reason(
-    entries: Sequence[Mapping[str, Any]], ascend_cells: Sequence[Mapping[str, Any]]
+    entries: Sequence[Mapping[str, Any]],
+    ascend_cells: Sequence[Mapping[str, Any]],
+    *,
+    variant_filter: Sequence[str] = (),
+    raw_ascend_cells: Sequence[Mapping[str, Any]] = (),
 ) -> str | None:
     """Explain why a matched recipe contributes no static required cells."""
     if not entries or ascend_cells:
         return None
+    if variant_filter and raw_ascend_cells:
+        return "variant_filter"
     limitations: set[str] = set()
     for entry in entries:
         for item in entry.get("limitations") or []:
@@ -699,6 +745,8 @@ def _build_recipe_block(
             "source_urls": [],
             "cookbook_paths": [],
             "ascend_cells": [],
+            "ascend_cells_all": [],
+            "required_variant_filter": [],
             "required_status": "pending",
             "required_excluded_reason": None,
         }
@@ -710,9 +758,16 @@ def _build_recipe_block(
         for hw in entry.get("supported_hardware", []) or []:
             if isinstance(hw, str) and hw not in hardware:
                 hardware.append(hw)
-    cells, required = _dedupe_cells(matched_entries)
-    ascend_cells = _dedupe_ascend_cells(matched_entries)
-    excluded_reason = _required_exclusion_reason(matched_entries, ascend_cells)
+    variant_filter = _recipe_variant_filter(model)
+    cells, required = _dedupe_cells(matched_entries, variant_filter)
+    ascend_cells_all = _dedupe_ascend_cells(matched_entries)
+    ascend_cells = _dedupe_ascend_cells(matched_entries, variant_filter)
+    excluded_reason = _required_exclusion_reason(
+        matched_entries,
+        ascend_cells,
+        variant_filter=variant_filter,
+        raw_ascend_cells=ascend_cells_all,
+    )
     source_urls = [
         entry.get("source_url")
         for entry in matched_entries
@@ -740,6 +795,8 @@ def _build_recipe_block(
         "source_urls": source_urls,
         "cookbook_paths": cookbook_paths,
         "ascend_cells": ascend_cells,
+        "ascend_cells_all": ascend_cells_all,
+        "required_variant_filter": list(variant_filter),
         "required_status": (
             "required"
             if ascend_cells
@@ -1099,6 +1156,7 @@ def _build_p11_ci_block(
         test_hw_paths[hw].sort()
 
     recipe_cells_by_hw: dict[str, list[dict[str, Any]]] = {hw: [] for hw in P11_HARDWARE}
+    raw_recipe_cells_by_hw: dict[str, list[dict[str, Any]]] = {hw: [] for hw in P11_HARDWARE}
     for raw in recipe.get("ascend_cells") or []:
         if not isinstance(raw, Mapping):
             continue
@@ -1106,6 +1164,16 @@ def _build_p11_ci_block(
         hw = meta.get("hw")
         if hw in recipe_cells_by_hw:
             recipe_cells_by_hw[hw].append(meta)
+    # Unfiltered A2/A3/A5 cells explain filtered-out hardware per submodel (P-11
+    # recipe_variants filter, e.g. DeepSeek-V4 Pro A5 is flash-official only).
+    for raw in recipe.get("ascend_cells_all") or recipe.get("ascend_cells") or []:
+        if not isinstance(raw, Mapping):
+            continue
+        meta = _recipe_cell_meta(raw)
+        hw = meta.get("hw")
+        if hw in raw_recipe_cells_by_hw:
+            raw_recipe_cells_by_hw[hw].append(meta)
+    variant_filter = list(recipe.get("required_variant_filter") or [])
     recipe_status = str(recipe.get("status") or "missing")
     excluded_reason = recipe.get("required_excluded_reason")
 
@@ -1139,6 +1207,7 @@ def _build_p11_ci_block(
         ded = [(entry, job) for entry, job in pairs if entry["scope"] == "model"]
         shd = [(entry, job) for entry, job in pairs if entry["scope"] == "shared"]
         jobs_hw = [_public_job(job, entry) for entry, job in pairs]
+        raw_cells_hw = raw_recipe_cells_by_hw[hw]
         if recipe_status == "missing":
             cell_recipe_status = "missing"
         elif recipe_status == "pending":
@@ -1147,6 +1216,10 @@ def _build_p11_ci_block(
             cell_recipe_status = "matched"
         elif recipe.get("required_status") == "excluded":
             cell_recipe_status = "excluded"
+        elif variant_filter and raw_cells_hw and not recipe_cells:
+            cell_recipe_status = "filtered_out"
+        elif not raw_cells_hw:
+            cell_recipe_status = "no_cells"
         else:
             cell_recipe_status = "no_static_cells"
         if not required:
@@ -1174,7 +1247,14 @@ def _build_p11_ci_block(
             "recipe_cells": recipe_cells,
             "recipe": recipe_cells,
             "recipe_status": cell_recipe_status,
-            "recipe_excluded_reason": excluded_reason if cell_recipe_status == "excluded" else None,
+            "recipe_excluded_reason": (
+                excluded_reason
+                if cell_recipe_status == "excluded"
+                else ("variant_filter" if cell_recipe_status == "filtered_out" else None)
+            ),
+            "recipe_cells_all": raw_cells_hw,
+            "recipe_cells_filtered_out": max(0, len(raw_cells_hw) - len(recipe_cells)),
+            "recipe_variant_filter": variant_filter,
             "required": required,
             "status": cell_status,
             "covered": bool(required and (ded or shd)),
@@ -2268,6 +2348,7 @@ def collect_day0(
             "unverified": "counted_with_verified_false",
             "no_recipe": "allowed_not_required",
             "dynamic_no_static": "excluded",
+            "variant_filter": "model recipe_variants; only recipe cells exposing variant are filtered (DeepSeek-V4 Flash flash-official, Pro pro-official; cells without variant and other models unchanged)",
             "excludes": ["dynamic_no_static_cells"],
             "ci_semantics": "dedicated decides pass/fail; shared coverage only; no dedicated+shared => shared_only; required with no CI coverage => missing",
             "pending_note": "P-09 formal business confirmation remains pending; matrix/required are provisional under P-11",

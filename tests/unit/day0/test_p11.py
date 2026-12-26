@@ -16,6 +16,8 @@ from tests.unit.day0.support import (
 )
 
 A2_RECIPE = "docs/src/snippets/configs/demo/a2-unverified.jsx"
+VARIANT_RECIPE = "docs/src/snippets/configs/demo/variant.jsx"
+VARIANT_ONLY_RECIPE = "docs/src/snippets/configs/demo/variant-only.jsx"
 A3_ONLY_RECIPE = "docs/src/snippets/configs/demo/a3-only.jsx"
 A3_A5_RECIPE = "docs/src/snippets/configs/demo/a3-a5.jsx"
 DYNAMIC_RECIPE = "docs/src/snippets/configs/demo/dynamic.jsx"
@@ -60,6 +62,26 @@ RECIPES = {
   modelName: "Demo NoStatic",
   supportedHardware: ["a3"],
   cells: [],
+};
+''',
+    "variant.jsx": '''export const config = {
+  modelName: "Demo Variant",
+  supportedHardware: ["a3", "a5"],
+  cells: [
+    { match: { hw: "a3", variant: "flash-official", quant: "w8a8", strategy: "balanced", nodes: "single" }, verified: true },
+    { match: { hw: "a3", variant: "pro-official", quant: "w8a8", strategy: "balanced", nodes: "single" }, verified: true },
+    { match: { hw: "a3", quant: "fp8", strategy: "balanced", nodes: "single" }, verified: true },
+    { match: { hw: "a5", variant: "flash-official", quant: "fp8", strategy: "balanced", nodes: "single" }, verified: true },
+  ],
+};
+''',
+    "variant-only.jsx": '''export const config = {
+  modelName: "Demo Variant Only",
+  supportedHardware: ["a3", "a5"],
+  cells: [
+    { match: { hw: "a3", variant: "flash-official", quant: "w8a8", strategy: "balanced", nodes: "single" }, verified: true },
+    { match: { hw: "a5", variant: "flash-official", quant: "fp8", strategy: "balanced", nodes: "single" }, verified: true },
+  ],
 };
 ''',
 }
@@ -351,6 +373,125 @@ def test_p11_summary_counts_are_integer_and_consistent(tmp_path: Path):
     # Dedicated jobs decide the pass rate: a2 1/1, missing 1/1, failing 0/1,
     # unknown 1/1, nostatic 1/1 => 4/5 = 80%; shared-only/dynamic jobs excluded.
     assert summary["ci"] == {"jobs_passing": 4, "jobs_rated": 5, "pass_rate": 80.0}
+
+
+def test_p11_recipe_variant_filter_per_model(tmp_path: Path):
+    """P-11 submodel filter: only variant-exposed cells are filtered; other models unchanged."""
+    data, site = _prepare(tmp_path)
+    models = [
+        model(
+            "demo-flash",
+            "Demo Flash",
+            recipes=[VARIANT_RECIPE],
+            recipe_variants=["flash-official"],
+            ci={"suites": ["demo-a3"]},
+        ),
+        model(
+            "demo-pro",
+            "Demo Pro",
+            recipes=[VARIANT_RECIPE],
+            recipe_variants=["pro-official"],
+            ci={"suites": ["demo-a3"]},
+        ),
+        model(
+            "demo-all",
+            "Demo All",
+            recipes=[VARIANT_RECIPE],
+            ci={"suites": ["demo-a3"]},
+        ),
+        model(
+            "demo-other",
+            "Demo Other",
+            recipes=[VARIANT_ONLY_RECIPE],
+            recipe_variants=["other-variant"],
+            ci={"suites": ["demo-a3"]},
+        ),
+    ]
+    config = base_config(
+        models,
+        required_rule="model_hw_p11",
+        required_cells_pending=True,
+        checkpoint_source_pending=True,
+        models_provisional=True,
+    )
+    document = collect_day0(
+        None,
+        config,
+        site,
+        data,
+        NOW,
+        ci_jobs=[ci_job("demo-a3", hardware="a3", job_id=1, conclusion="success")],
+    )
+    by_key = _by_key(document)
+
+    # Flash: flash-official cells + the variant-less A3 cell are kept; pro-official
+    # A3 and all A5 flash cells? A5 flash-official is kept; pro-official A3 dropped.
+    flash = by_key["demo-flash"]
+    assert flash["recipe"]["required_variant_filter"] == ["flash-official"]
+    flash_a3 = _cells(flash)["a3"]
+    flash_a5 = _cells(flash)["a5"]
+    assert flash_a3["required"] is True
+    assert {cell["variant"] for cell in flash_a3["recipe_cells"]} == {"flash-official", None}
+    assert flash_a5["required"] is True
+    assert [cell["variant"] for cell in flash_a5["recipe_cells"]] == ["flash-official"]
+    assert [cell["hardware"] for cell in flash["recipe"]["required_cells"]] == ["a3", "a5"]
+    assert flash["ci"]["required_total"] == 2
+    assert [(c["hw"], c["variant"]) for c in flash["recipe"]["cells"]] == [
+        ("a3", "flash-official"),
+        ("a3", None),
+        ("a5", "flash-official"),
+    ]
+    # Unfiltered cell list still records all A2/A3/A5 recipe cells.
+    assert len(flash["recipe"]["ascend_cells_all"]) == 4
+    assert len(flash["recipe"]["ascend_cells"]) == 3
+
+    # Pro: only pro-official A3 (+ variant-less A3) -> required A3 only, no A5.
+    # The A5 flash-official cell is filtered out and the cell is not_required.
+    pro = by_key["demo-pro"]
+    pro_a3 = _cells(pro)["a3"]
+    pro_a5 = _cells(pro)["a5"]
+    assert pro["recipe"]["required_variant_filter"] == ["pro-official"]
+    assert pro_a3["required"] is True and pro_a3["status"] == "passing"
+    assert {cell["variant"] for cell in pro_a3["recipe_cells"]} == {"pro-official", None}
+    assert len(pro_a3["recipe_cells"]) == 2
+    assert pro_a5["required"] is False and pro_a5["status"] == "not_required"
+    assert pro_a5["recipe_cells"] == []
+    assert pro_a5["recipe_status"] == "filtered_out"
+    assert pro_a5["recipe_cells_filtered_out"] == 1
+    assert pro_a5["recipe_excluded_reason"] == "variant_filter"
+    assert pro["ci"]["required_total"] == 1
+    assert [cell["hardware"] for cell in pro["recipe"]["required_cells"]] == ["a3"]
+    assert [c["variant"] for c in pro["recipe"]["cells"]] == ["pro-official", None]
+    assert pro["recipe"]["required_status"] == "required"
+
+    # Unconfigured model keeps every variant (A3 flash + pro + variant-less, A5 flash).
+    all_model = by_key["demo-all"]
+    assert all_model["recipe"]["required_variant_filter"] == []
+    all_a3 = _cells(all_model)["a3"]
+    assert len(all_a3["recipe_cells"]) == 3
+    assert {cell["variant"] for cell in all_a3["recipe_cells"]} == {"flash-official", "pro-official", None}
+    assert all_model["ci"]["required_total"] == 2
+    assert all_model["recipe"]["required_status"] == "required"
+
+    # Filter matching no exposed variant excludes every variant-exposed cell and
+    # explains the exclusion (no required units, no guessed cells).
+    other = by_key["demo-other"]
+    assert other["recipe"]["required_status"] == "excluded"
+    assert other["recipe"]["required_excluded_reason"] == "variant_filter"
+    assert other["ci"]["required_total"] == 0
+    assert other["recipe"]["required_cells"] == []
+    assert all(cell["status"] == "not_required" for cell in other["ci"]["hardware_matrix"])
+    assert [cell["recipe_status"] for cell in other["ci"]["hardware_matrix"]] == [
+        "excluded", "excluded", "excluded"
+    ]
+
+    # Summary counts track the filtered required units: flash 2 + pro 1 + all 2 = 5.
+    summary = document["summary"]
+    assert summary["required_cells"] == 5
+    assert summary["required_cells_detail"]["total"] == 5
+    assert summary["required_cells_detail"]["covered"] == 3
+    assert summary["required_cells_detail"]["missing"] == 2
+    assert summary["required_cells_detail"]["not_required"] == 7
 
 
 def test_p11_legacy_quant_cell_rule_still_available(tmp_path: Path):

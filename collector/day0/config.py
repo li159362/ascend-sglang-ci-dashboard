@@ -334,6 +334,8 @@ def _parse_models(raw: Any, source: str) -> tuple[dict[str, Any], ...]:
                             )
         if "checkpoints" in model:
             _require_list(model["checkpoints"], source, f"{where}.checkpoints")
+        if "recipe_variants" in model:
+            _string_list(model["recipe_variants"], source, f"{where}.recipe_variants")
         if "cookbook_url" in model and model["cookbook_url"] is not None:
             cookbook_url = _string(model["cookbook_url"], source, f"{where}.cookbook_url")
             if not cookbook_url.startswith("https://"):

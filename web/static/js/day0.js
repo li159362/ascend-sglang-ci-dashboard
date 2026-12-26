@@ -1032,13 +1032,11 @@ function recipeNpuCell(m) {
   if (recipe.status === "pending") return `${statusBadge("pending")}<div class="small text-muted mt-1">Recipe parser unavailable</div>`;
   const hws = new Set();
   if (p11Required(state.data)) {
-    // P-11 hardware scope A2/A3/A5 (A2 not excluded; current 13 have no A2 cells).
+    // P-11 hardware scope A2/A3/A5 (A2 not excluded). Recipe NPUs = hardware with
+    // required recipe cells for this submodel (after variant filter); recipe-wide
+    // images stay in the Recipe image column.
     for (const cell of recipe.hardware_matrix || []) {
       if (cell && cell.required === true && ["a2", "a3", "a5"].includes(cell.hardware)) hws.add(cell.hardware);
-    }
-    for (const hw of ["a2", "a3", "a5"]) {
-      const image = (recipe.image || {})[hw];
-      if (image && image.value) hws.add(hw);
     }
   } else {
     for (const cell of recipe.required_cells || []) {
@@ -1109,13 +1107,20 @@ function coverageBadge(status) {
 }
 
 function p11RecipeCellHtml(cell) {
+  const hw = String(cell.hardware || "").toUpperCase();
   if (cell.recipe_status === "missing") return '<span class="badge bg-light text-dark border">No recipe</span>';
   if (cell.recipe_status === "pending") return '<span class="badge bg-light text-dark border">Recipe parser unavailable</span>';
   if (cell.recipe_status === "excluded") {
     return `<span class="badge bg-light text-dark border">Excluded</span> <span class="small text-muted">(${escapeHtml(cell.recipe_excluded_reason || "no static cells")})</span>`;
   }
+  if (cell.recipe_status === "filtered_out") {
+    const filter = Array.isArray(cell.recipe_variant_filter) && cell.recipe_variant_filter.length
+      ? ` (variant filter: ${escapeHtml(cell.recipe_variant_filter.join(", "))})`
+      : "";
+    return `<span class="badge bg-light text-dark border">No ${escapeHtml(hw)} recipe cells for this submodel</span><div class="small text-muted">${escapeHtml(String(cell.recipe_cells_filtered_out || 0))} cell${(cell.recipe_cells_filtered_out || 0) === 1 ? "" : "s"} filtered out${filter}</div>`;
+  }
   const cells = Array.isArray(cell.recipe_cells) ? cell.recipe_cells : [];
-  if (!cells.length) return '<span class="text-muted small">No A2 recipe cells</span>';
+  if (!cells.length) return `<span class="text-muted small">No ${escapeHtml(hw)} recipe cells</span>`;
   return cells.map((recipeCell) => {
     const bits = [
       recipeCell.quant || "—",
@@ -1179,7 +1184,7 @@ function p11MatrixHtml(m) {
     </tr>`;
   }).join("");
   return `<div class="table-responsive"><table class="table table-sm table-bordered align-middle mb-1 day0-matrix"><thead class="table-light"><tr><th>Hardware</th><th>Recipe cells (quant &middot; strategy &middot; nodes &middot; variant &middot; verified)</th><th>Required</th><th>CI coverage (model / shared)</th><th>Tests</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="small text-muted">P-11 provisional (formal P-09 pending): required units are <strong>model + hardware</strong> (A2/A3/A5; A2 not excluded; current 13 have no A2 cells); multiple quant/strategy/nodes cells collapse into one unit and stay as metadata; unverified cells count (verified=false); dynamic/no-static-cell recipes are excluded; no-recipe models are <code>not_required</code>. Dedicated jobs decide pass/fail; shared jobs are coverage only; required + shared without dedicated = <code>shared_only</code>; required with no CI = <code>missing</code>; dedicated+shared = dedicated decides. Jobs with unknown hardware (e.g. CPU aggregator <code>extra-a-test-npu</code>) count for model pass/fail but are excluded from A2/A3/A5 cells. Tests = registered NPU tests attributed to that hardware via suite token/multi-node A3; tests are reported even when no recipe exists.</div>`;
+    <div class="small text-muted">P-11 provisional (formal P-09 pending): required units are <strong>model + hardware</strong> (A2/A3/A5; A2 not excluded; current 13 have no A2 cells); multiple quant/strategy/nodes cells collapse into one unit and stay as metadata; unverified cells count (verified=false); dynamic/no-static-cell recipes are excluded; no-recipe models are <code>not_required</code>. Dedicated jobs decide pass/fail; shared jobs are coverage only; required + shared without dedicated = <code>shared_only</code>; required with no CI = <code>missing</code>; dedicated+shared = dedicated decides. Where a model sets <code>recipe_variants</code> (DeepSeek-V4 Flash <code>flash-official</code>, Pro <code>pro-official</code>), recipe cells that expose a different <code>variant</code> are excluded from required units and shown as filtered out; cells without <code>variant</code> and other models are unchanged. Jobs with unknown hardware (e.g. CPU aggregator <code>extra-a-test-npu</code>) count for model pass/fail but are excluded from A2/A3/A5 cells. Tests = registered NPU tests attributed to that hardware via suite token/multi-node A3; tests are reported even when no recipe exists.</div>`;
 }
 
 function coverageMatrixHtml(m) {
@@ -1336,7 +1341,7 @@ function recipeDetailHtml(m) {
     const runMode = recipe.run_mode && recipe.run_mode !== "unknown" ? escapeHtml(recipe.run_mode) : '<span class="text-muted">unknown</span>';
     const npuList = Array.from(new Set([
       ...((recipe.required_cells || []).map((cell) => cell.hw || cell.hardware).filter((hw) => (p11Required(state.data) ? ["a2", "a3", "a5"] : ["a3", "a5"]).includes(hw))),
-      ...(["a3", "a5"].filter((hw) => (recipe.image || {})[hw] && (recipe.image || {})[hw].value)),
+      ...(p11Required(state.data) ? [] : ["a3", "a5"].filter((hw) => (recipe.image || {})[hw] && (recipe.image || {})[hw].value)),
     ])).map((hw) => hw.toUpperCase());
     lines.push(`<div class="mt-1"><strong>Recipe lists:</strong> ${npuList.length ? escapeHtml(npuList.join(", ")) : "no NPU listed"} <span class="text-muted">&middot; supported hardware:</span> ${hardware}</div>`);
     lines.push(`<div class="mt-1"><strong>Run mode:</strong> ${runMode}</div>`);

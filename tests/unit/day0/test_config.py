@@ -250,6 +250,16 @@ def test_shipped_config_is_provisional_and_pending():
         "moonshotai-moonlight-16b-a3b": None,
     }
     assert {m["key"]: m.get("cookbook_url") for m in config.models} == expected_cookbook
+    # P-11 submodel filter: only DeepSeek-V4 Flash/Pro restrict recipe cell
+    # variants (flash-official / pro-official); other models are unchanged.
+    by_key_models = {m["key"]: m for m in config.models}
+    assert by_key_models["deepseek-v4-flash"]["recipe_variants"] == ["flash-official"]
+    assert by_key_models["deepseek-v4-pro"]["recipe_variants"] == ["pro-official"]
+    assert all(
+        "recipe_variants" not in m
+        for key, m in by_key_models.items()
+        if key not in ("deepseek-v4-flash", "deepseek-v4-pro")
+    )
     assert all(
         m.get("cookbook_url") is None or m["cookbook_url"].startswith("https://docs.sglang.io/cookbook/")
         for m in config.models
@@ -537,6 +547,14 @@ def test_models_schema_accepts_explicit_recipes_and_ci_mapping():
             "cookbook_url",
         ),
         ({"version": 1, "tests": {"root": ""}}, "tests.root"),
+        (
+            {"version": 1, "models": [{"key": "k", "name": "N", "family": "F", "recipe_variants": "flash-official"}]},
+            "recipe_variants",
+        ),
+        (
+            {"version": 1, "models": [{"key": "k", "name": "N", "family": "F", "recipe_variants": [1]}]},
+            "recipe_variants",
+        ),
         (
             {"version": 1, "models": [{"key": "k", "name": "N", "family": "F", "tests": {"base_aliases": [1]}}]},
             "tests.base_aliases",

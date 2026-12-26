@@ -37,6 +37,10 @@ timezone: Asia/Shanghai
 #                                       # docs.sglang.io cookbook page (null = no cookbook page;
 #                                       # e.g. Moonlight-16B-A3B). Separate from the GitHub
 #                                       # recipe source (derived from matched recipe files).
+#     recipe_variants: ["flash-official"]  # optional P-11 submodel filter: when recipe cells expose
+#                                       # match.variant, keep only these variants for this model row
+#                                       # (DeepSeek-V4 Flash = flash-official; Pro = pro-official).
+#                                       # Cells without variant are not filtered; other models omit it.
 #     aliases: ["DeepSeek-V4.1-Flash"]  # optional
 #     recipes:                          # optional; explicit recipe paths win
 #       - "docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx"
@@ -98,6 +102,7 @@ models:
     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4"
     recipes:
       - docs/src/snippets/configs/deepseek-ai/deepseek-v4.jsx
+    recipe_variants: ["flash-official"]
     ci:
     ci:
       suites:
@@ -120,6 +125,7 @@ models:
     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4"
     recipes:
       - docs/src/snippets/configs/deepseek-ai/deepseek-v4.jsx
+    recipe_variants: ["pro-official"]
     ci:
     ci:
       suites:
