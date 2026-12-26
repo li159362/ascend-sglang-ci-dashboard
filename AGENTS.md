@@ -45,7 +45,7 @@ This standard supersedes older UI/scope decisions (including earlier custom line
 - When AMD changes its content, re-audit the NPU counterpart and update it to match.
 - NPU-only differences are allowed only for data/pipelines/hardware naming (e.g. A3/A5 instead of MI30x/MI35x) and honest pending/empty states where NPU data or business confirmation is missing (never fake values). Do not add NVIDIA pipelines.
 - If an AMD content element cannot yet be filled, keep its slot and render an explicit pending/empty state with a documented reason; do not substitute a custom module.
-- Current known content-parity gap (2026-12-26): Day-0 A3/A5 quantization coverage matrix is still Hardware × Quant with Pending cells, while AMD is Submodel × Quant × GPU with recipe badges + per-cell CI/test counts. This must be fixed; P-09 is only the business prerequisite, not the only gap.
+- Day-0 matrix status (2026-12-26, P-11 implemented cca5bda/cb06699): per user P-11 exception, the matrix is now **model/submodel + A2/A3/A5 hardware** with recipe metadata, required, CI status/dedicated/shared jobs and tests — not AMD Submodel × Quant × GPU; quant/strategy/nodes are metadata only. This is the approved NPU-specific exception, not an open gap. Do not force quant-cell matching unless the user changes P-11/P-09.
 
 ## 2026-12-26 addendum — Day-0 required matching (user temporary rule, P-11)
 
