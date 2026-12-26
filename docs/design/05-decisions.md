@@ -138,3 +138,12 @@
 - **NPU tests 定义**：统计本地 sglang clone `test/registered/npu` 中 `register_npu_ci` 注册的唯一测试文件（181 files/226 regs）加上 `nightly-test-npu.yml` 多机 matrix test_case（16），按测试文件 basename 的模型别名归属（base-only/variant/sibling 规则；扩散/通用/未纳入模型排除）；`scheduled` = 在 3 条 Day0 workflow 的 suite 或多机 matrix 中运行；full/manual 计 `scheduled=false`；已禁用的多机 matrix 用例仍按 matrix 标记 scheduled（页面注明禁用原因）。结果 47 unique files / 49 model-file attributions（43 scheduled / 6 not）；Qwen3-8B 含 `qwen3_ffn_prefetch`；Kimi-K2.6/VL、Qwen3.5-9B、Qwen3-32B/VL、GLM-4.x/5.1/5.4、DeepSeek-V3.2、Wan/Qwen-Image、generic 排除。
 - **页面/API**：`model.tests={total,scheduled,not_scheduled,items,available,pending,note,source_commit,root,multi_node_workflow}`；`modules.tests`；`rules.tests`；缺失 clone/tests → `TESTS_SOURCE_MISSING` + pending/null，不造假 0；模型 0 个匹配测试显示真实 0。
 - 实现：`6b22e28`（`collector/day0/npu_tests.py` + config/page/tests）；P-01/P-10/P-09/P-03 仍 pending。
+
+## 11. 2026-12-26 看板内容与 AMD 保持一致（用户新增规则）
+
+- 用户要求：现在的看板**内容**（模块、区块、列/行/单元格、标签、badge、计数、明细、空态、数据口径与交互）必须与 AMD 对应页面保持一致，不只是外观/壳层。
+- AMD 有的模块/结构必须照搬其内容结构与数据语义；不能因为 NPU 实现更简单而简化/省略/替换（例如 Day-0 的 Submodel × Quant × GPU 矩阵、recipe badge、cell 级 CI/测试数）。
+- AMD 更新后需重新审计 NPU 对应页并跟进。
+- 允许的 NPU-only 差异：NPU 数据/流水线/硬件命名（A3/A5 对应 MI30x/MI35x）、以及因业务/数据未就绪的诚实 pending/空态；不造假、不加入 NVIDIA 流水线。
+- 已知当前内容差距：Day-0 A3/A5 quantization coverage 仍是 Hardware × Quant（Pending 单元格），AMD 为 Submodel × Quant × GPU（Recipe badge + cell 级 CI/测试数）；需要补齐矩阵结构、cell 级 CI 映射/测试数；P-09 只是业务前提，不是唯一缺口。
+- 规则已写入根 AGENTS.md（2026-12-26 addendum）。
