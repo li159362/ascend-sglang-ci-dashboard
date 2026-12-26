@@ -66,34 +66,52 @@ def _find_port(process: subprocess.Popen[str]) -> str:
 
 
 def _fixture_jobs() -> list[dict]:
-    """Deterministic CI observations for the provisional rows (incl. multi-node cases)."""
+    """Deterministic CI observations for P-11 (dedicated/shared + multi-node A3)."""
     return [
-        # DeepSeek-V4 Flash: dedicated nightly A5 failure.
-        ci_job("nightly-acc-test-4-npu-a5", hardware="a5", job_id=1, conclusion="failure"),
-        # DeepSeek-V4.1 Flash: extra-* comes from nightly-pr-test-npu (no hardware).
+        # Flash: nightly A5 and extra-c A3 are shared coverage only.
+        ci_job("nightly-acc-test-4-npu-a5", hardware="a5", job_id=1, conclusion="success"),
+        ci_job("extra-c-acc-test-16-npu-a3", hardware="a3", job_id=2, conclusion="success"),
+        # V4.1: extra-a is dedicated but runs on a CPU controller (unknown HW);
+        # HiCache multi-node case is dedicated A3 (new Nightly attribution).
         ci_job(
             "extra-a-test-npu",
             workflow="nightly-pr-test-npu.yml",
             hardware=None,
-            job_id=2,
-            conclusion="success",
-        ),
-        # DeepSeek-V4 Pro: multi-node case; exact case matching required.
-        ci_job(
-            "multi-node-poc",
-            case="deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa",
-            hardware=None,
             job_id=3,
             conclusion="success",
         ),
-        # GLM-5.3 Flash: same suite, different case; must not match the Pro case.
         ci_job(
-            "multi-node-poc",
-            case="glm_5_3_flash_w8a8_1p1d_16p_gpqa",
-            hardware=None,
+            "multi-node-poc-hicache",
+            case="test_npu_deepseek_v4_1_flash_1017_w4a8_1p1d_16p_mooncake",
+            hardware="a3",
             job_id=4,
             conclusion="success",
         ),
+        # Flash dedicated multi-node failure (failing decides even though shared passes).
+        ci_job(
+            "multi-node-poc",
+            case="deepseek_v4_flash_0731_w8a8_1p1d_16p_gpqa",
+            hardware="a3",
+            job_id=5,
+            conclusion="failure",
+        ),
+        # Pro / GLM-5.3 Flash dedicated multi-node cases (exact case matching).
+        ci_job(
+            "multi-node-poc",
+            case="deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa",
+            hardware="a3",
+            job_id=6,
+            conclusion="success",
+        ),
+        ci_job(
+            "multi-node-poc",
+            case="glm_5_3_flash_w8a8_1p1d_16p_gpqa",
+            hardware="a3",
+            job_id=7,
+            conclusion="success",
+        ),
+        # GLM-5.2: shared coverage only, no dedicated job.
+        ci_job("nightly-test-2-npu-a3", hardware="a3", job_id=8, conclusion="success"),
     ]
 
 
@@ -241,9 +259,10 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
     # Loading text and empty/pending model row in the AMD table skeleton.
     assert "Loading the day-0 models..." in html
     assert "Model list not confirmed yet" in html
-    assert "Pending business inputs: model list (P-01), required recipe cells (P-09), checkpoint list/source (P-03)" in html
-    assert "Required-cell rules are provisional (P-09)" in html
-    assert "P-09" in html
+    assert "Pending business inputs: model list (P-01), required recipe cells (P-09 formal), checkpoint list/source (P-03)" in html
+    assert "P-11 model+hardware rule" in html
+    assert "A2 not excluded" in html
+    assert "P-09 formal" in html and "P-09" in html
     assert "P-02" not in html  # P-02 answered: no longer a pending/page input
     # P-10 provisional list copy (rows render, final P-01 still pending).
     assert "Provisional model list (P-01 final + P-10 pending)" in html
@@ -304,16 +323,19 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
         "Cause",
         "Fix",
         "Warnings and pending inputs are collapsed under",
-        "Required recipe cells (P-09 pending)",
-        "multiple recipe options",
-        "14 recipes / 40 NPU cells",
-        "36 verified / 4 unverified",
-        "dynamic/no-static-cell A3/A5 recipes (6)",
-        "runModes=python",
-        "required-cell coverage stays pending/null",
+        "Required recipe cells (formal P-09 pending; temporary P-11 rule)",
+        "model/submodel + hardware",
+        "A2 not excluded",
+        "unverified cells count",
+        "dynamic/no-static-cell recipes are excluded",
+        "no-recipe models are",
+        "shared_only",
+        "P-09 formal business confirmation remains pending",
         "P-01/P-10 remain pending",
         "job → suite → case → model",
-        "multi-node jobs match by exact case",
+        "multi-node jobs match by exact case and are attributed to A3",
+        "Model-dedicated jobs decide pass/fail",
+        "model + hardware",
         "Provisional model list (P-01 final + P-10 pending)",
         "PR attribution (approved 2026-12-26)",
         "no all-PR/non-NPU denominator",
@@ -362,6 +384,12 @@ def test_day0_assets_are_local_and_reference_status_endpoint(served_day0):
     assert "testsDetailHtml" in js
     assert "testsCellLine" in js
     assert "NPU tests pending" in js
+    assert "p11Required" in js and "p11MatrixHtml" in js and "ciCoverageCellP11" in js
+    assert "required model+hardware units" in js
+    assert "P-11 provisional" in js
+    assert "recipe cells (quant" in js or "Recipe cells (quant" in js
+    assert "not_required" in js and "shared_only" in js
+    assert "extra-a-test-npu" in js
     assert "NPU tests: pending" in js
     assert "registered NPU test file" in js
     assert "day0-test-list" in js
@@ -470,8 +498,9 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
     assert "runModes=python" in p09["description"]
     assert "14 recipes / 40 NPU cells" in p09["current_handling"]
     assert "36 verified / 4 unverified" in p09["current_handling"]
-    assert "Dynamic / no-static-cell A3/A5 recipes (6)" in p09["current_handling"]
-    assert "A2 are excluded" in p09["current_handling"]
+    assert "temporary P-11 rule" in p09["current_handling"]
+    assert "A2 is not excluded" in p09["current_handling"]
+    assert "Matrix/required are provisional (P-11), not final." in p09["current_handling"]
     assert "workflows" not in [item["key"] for item in document["pending_details"]]
     assert "P-02" not in [item["id"] for item in document["pending_details"]]
     assert document["degraded"] is False
@@ -481,17 +510,34 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
     assert summary["models"] == 13
     assert summary["by_status"]["passing"] == 3
     assert summary["by_status"]["failing"] == 1
-    assert summary["by_status"]["not_scheduled"] == 9
-    assert summary["with_ci"] == 4
+    assert summary["by_status"]["shared_only"] == 2  # GLM-5.2 + GLM-5 Top64
+    assert summary["by_status"]["not_scheduled"] == 7
+    assert summary["with_ci"] == 6
     assert summary["with_recipe"] == 1  # only deepseek-v4_1.jsx exists in fixtures
     assert summary["with_checkpoint"] is None
     assert summary["deployable"] is None
-    assert summary["ci"] == {"jobs_passing": 3, "jobs_rated": 4, "pass_rate": 75.0}
-    # P-09 pending: no final required-cell coverage/total, never a fake 0.
-    assert summary["required_cells"] == {
-        "covered": None,
-        "missing": None,
-        "total": None,
+    assert summary["ci"] == {"jobs_passing": 4, "jobs_rated": 5, "pass_rate": 80.0}
+    # P-11 provisional: required cells are model+hardware units; summary is an
+    # integer total with covered/missing/shared-only detail; P-09 stays pending.
+    assert document["required_rule"] == "model_hw_p11"
+    assert document["required_cells_provisional"] is True
+    assert document["rules"]["required_cells"]["rule"] == "model_hw_p11"
+    assert document["rules"]["required_cells"]["formal_pending"] is True
+    assert document["rules"]["required_cells"]["hardware_scope"] == ["a2", "a3", "a5"]
+    assert document["rules"]["status"]["coverage_basis"] == "model_hw_p11"
+    assert summary["required_cells"] == 2
+    assert summary["required_rule"] == "model_hw_p11"
+    assert summary["required_cells_provisional"] is True
+    assert summary["required_cells_detail"] == {
+        "covered": 1,
+        "missing": 1,
+        "total": 2,
+        "shared_only": 0,
+        "passing": 1,
+        "failing": 0,
+        "not_required": 37,
+        "provisional": True,
+        "rule": "model_hw_p11",
     }
 
     # Cookbook page (docs.sglang.io) vs GitHub recipe source.
@@ -588,7 +634,8 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
     assert parser["checkpoint_candidates"] == 15
     assert "never added to the model list" in parser["note"]
     assert "The model list is provisional (P-01 final / P-10 pending)" in parser["note"]
-    assert "Required-cell rules are pending (P-09)" in parser["note"]
+    assert "formal P-09 business confirmation is pending" in parser["note"]
+    assert "temporary P-11 model+hardware rule" in parser["note"]
 
     # Recipe-parser stats never leak into model rows or summary coverage.
     assert document["sources"]["recipes_parsed"] == 3
@@ -597,22 +644,37 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
     assert document["sources"]["ci_source_pending"] is False
     assert document["sources"]["ci_data_loaded"] is True
     assert document["sources"]["required_cells_pending"] is True
+    assert document["sources"]["required_cells_formal_pending"] is True
+    assert document["sources"]["required_rule"] == "model_hw_p11"
+    assert document["sources"]["required_cells_provisional"] is True
+    assert document["sources"]["required_cells_computation_pending"] is False
     modules = document["modules"]
     assert modules["models"] == {"status": "pending", "pending": ["P-01"]}
     assert modules["ci"] == {"status": "ready", "pending": []}
     assert modules["recipes"] == {"status": "ready", "pending": ["P-09"]}
-    assert modules["required_cells"] == {"status": "pending", "pending": ["P-09"]}
+    assert modules["required_cells"] == {
+        "status": "provisional",
+        "pending": ["P-09"],
+        "rule": "model_hw_p11",
+        "formal_pending": True,
+    }
     assert modules["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
     assert modules["signals"]["status"] == "partial"
     assert document["rules"]["status"]["window_days"] == 14
     assert document["rules"]["status"]["workflows_pending"] is False
     assert document["rules"]["status"]["mapping"] == "configured"
-    assert document["rules"]["required_cells"] == {
-        "pending": True,
-        "provisional_basis": "all_static_a3_a5_cells_from_all_matched_recipes",
-        "excludes": ["a2", "dynamic_no_static_cells"],
-        "pending_id": "P-09",
-    }
+    required_rule = document["rules"]["required_cells"]
+    assert required_rule["pending"] is True and required_rule["pending_id"] == "P-09"
+    assert required_rule["formal_pending"] is True
+    assert required_rule["rule"] == "model_hw_p11"
+    assert required_rule["required_cells_provisional"] is True
+    assert required_rule["granularity"] == "model_hw"
+    assert required_rule["hardware_scope"] == ["a2", "a3", "a5"]
+    assert required_rule["a2"] == "included_not_excluded"
+    assert required_rule["unverified"] == "counted_with_verified_false"
+    assert required_rule["no_recipe"] == "allowed_not_required"
+    assert required_rule["dynamic_no_static"] == "excluded"
+    assert required_rule["excludes"] == ["dynamic_no_static_cells"]
     assert document["rules"]["model_list"] == {
         "pending": True,
         "provisional": True,
@@ -653,17 +715,18 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
     assert by_key["deepseek-v4.1-flash"]["status"] == "passing"
     assert by_key["deepseek-v4-pro"]["status"] == "passing"
     assert by_key["glm-5.3-flash"]["status"] == "passing"
+    assert by_key["glm-5.2"]["status"] == "shared_only"
+    assert by_key["glm-5-top64-pruned"]["status"] == "shared_only"
     assert by_key["kimi-k3"]["status"] == "not_scheduled"
     # Exact multi-node case matching: the Pro case and the GLM-5.3 Flash case are
     # separate jobs in the same suite and are not cross-counted.
     pro_jobs = by_key["deepseek-v4-pro"]["ci"]["jobs"]
-    assert [(job["suite"], job["case"], job["verdict"]) for job in pro_jobs] == [
-        ("multi-node-poc", "deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa", "passing")
+    assert [(job["suite"], job["case"], job["verdict"], job["hardware"]) for job in pro_jobs] == [
+        ("multi-node-poc", "deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa", "passing", "a3")
     ]
-    assert pro_jobs[0]["hardware"] is None
     flash_jobs = by_key["glm-5.3-flash"]["ci"]["jobs"]
-    assert [(job["case"], job["verdict"]) for job in flash_jobs] == [
-        ("glm_5_3_flash_w8a8_1p1d_16p_gpqa", "passing")
+    assert [(job["case"], job["verdict"], job["hardware"]) for job in flash_jobs] == [
+        ("glm_5_3_flash_w8a8_1p1d_16p_gpqa", "passing", "a3")
     ]
     # PR attribution: base-only vs variant, multi-model, revert, zero, hidden leak.
     def prs_of(key: str) -> dict:
@@ -708,16 +771,45 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
     assert 101 not in {i["number"] for i in by_key["deepseek-v4-flash"]["prs"]["items"]}
     assert all(m["fields_status"]["prs"] == "confirmed" for m in document["models"])
 
-    # All required cells stay pending under P-09; recipes are matched only where
-    # the fixture source exists, otherwise recipe-missing is shown honestly.
-    assert all(
-        cell["status"] == "pending"
-        for model in document["models"]
-        for cell in model["recipe"]["required_cells"]
-    )
+    # P-11: required units are model+hardware; only the V4.1 fixture recipe
+    # supplies required units (A3 passing, A5 missing); A2 is present but not
+    # required here; no-recipe models remain not_required. No cell is pending.
+    for model in document["models"]:
+        assert [cell["hardware"] for cell in model["ci"]["hardware_matrix"]] == ["a2", "a3", "a5"]
+        assert model["ci"]["required_cells_pending"] is False
+        assert model["ci"]["required_cells_provisional"] is True
+        assert model["ci"]["required_rule"] == "model_hw_p11"
+        assert all(cell["status"] in {
+            "passing", "failing", "missing", "shared_only", "not_required", "unknown"
+        } for cell in model["ci"]["hardware_matrix"])
+        assert all(cell["status"] != "pending" for cell in model["recipe"]["required_cells"])
+    v41 = by_key["deepseek-v4.1-flash"]
+    v41_cells = {cell["hardware"]: cell for cell in v41["ci"]["hardware_matrix"]}
+    assert (v41_cells["a2"]["required"], v41_cells["a2"]["status"]) == (False, "not_required")
+    assert (v41_cells["a3"]["required"], v41_cells["a3"]["status"], v41_cells["a3"]["covered"]) == (True, "passing", True)
+    assert (v41_cells["a3"]["dedicated"], v41_cells["a3"]["shared"], v41_cells["a3"]["tests"]) == (1, 0, 1)
+    assert {cell["quant"] for cell in v41_cells["a3"]["recipe_cells"]} == {"w8a8", "w4a8"}
+    assert all({"quant", "strategy", "nodes", "variant", "verified"} <= set(cell) for cell in v41_cells["a3"]["recipe_cells"])
+    assert (v41_cells["a5"]["required"], v41_cells["a5"]["status"], v41_cells["a5"]["covered"]) == (True, "missing", False)
+    assert [cell["hardware"] for cell in v41["recipe"]["required_cells"]] == ["a3", "a5"]
+    assert [job["suite"] for job in v41["ci"]["unknown_hardware_jobs"]] == ["extra-a-test-npu"]
+    assert v41["recipe"]["required_status"] == "required"
+    # GLM-5.2 shared-only model: no dedicated, no pass rate; A3 shared, A5 missing
+    # only if required (no fixture recipe => not_required).
+    glm52 = by_key["glm-5.2"]
+    assert glm52["ci"]["pass_rate"] is None and glm52["ci"]["jobs_total"] == 0
+    assert glm52["ci"]["jobs_observed"] == 0
+    assert (glm52["ci"]["jobs"][0]["scope"], glm52["ci"]["jobs"][0]["hardware"]) == ("shared", "a3")
+    flash = by_key["deepseek-v4-flash"]
+    assert flash["ci"]["jobs_total"] == 1 and flash["ci"]["jobs_passed"] == 0
+    flash_cells = {cell["hardware"]: cell for cell in flash["ci"]["hardware_matrix"]}
+    assert (flash_cells["a3"]["dedicated"], flash_cells["a3"]["shared"]) == (1, 1)
+    assert (flash_cells["a5"]["dedicated"], flash_cells["a5"]["shared"]) == (0, 1)
     assert by_key["deepseek-v4.1-flash"]["recipe"]["required_cells"]
     assert by_key["glm-5.3"]["recipe"]["status"] == "missing"
+    assert by_key["glm-5.3"]["recipe"]["required_status"] == "no_recipe"
     assert by_key["qwen3-8b"]["recipe"]["status"] == "missing"
+    assert by_key["qwen3-8b"]["ci"]["required_total"] == 0
 
 
 def test_day0_route_redirects_and_404_still_work(served_day0):

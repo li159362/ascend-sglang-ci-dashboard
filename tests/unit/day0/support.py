@@ -87,6 +87,7 @@ def base_config(
     models: list[dict[str, Any]] | None = None,
     *,
     required_cells_pending: bool | None = None,
+    required_rule: str = "quant_cell_p09",
     checkpoint_source_pending: bool = False,
     models_provisional: bool = False,
     window_days: int = 14,
@@ -99,12 +100,18 @@ def base_config(
     empty (shipped pending state) and to ``False`` once models are supplied
     (as if P-09 were answered) unless a test passes it explicitly. P-02
     workflows are confirmed (``workflows_pending`` is metadata only).
+
+    ``required_rule`` defaults to the legacy ``quant_cell_p09`` rule so the
+    existing quant-cell P-09 regression tests keep covering that explicit mode;
+    P-11 tests and the shipped config pass ``required_rule="model_hw_p11"``.
     """
     config: dict[str, Any] = {
         "version": 1,
         "timezone": "Asia/Shanghai",
         "models": models or [],
         "required_cells_pending": (not (models or [])) if required_cells_pending is None else required_cells_pending,
+        "required_rule": required_rule,
+        "required_cells_provisional": required_rule == "model_hw_p11",
         "models_provisional": models_provisional,
         "status": {
             "window_days": window_days,

@@ -233,6 +233,51 @@ def test_odd_and_even_day_multi_node_jobs_are_conditional(
     assert is_matrix_kind(normalized.kind) is True
 
 
+def test_multi_node_hardware_line_attribution_applies_only_to_multi_node(
+    job_factory: JobFactory,
+) -> None:
+    line = make_line(multi_node_hardware="a3")
+    multi = normalize_job(job_factory(name=MULTI_NODE_POC, labels=()), line)
+    assert multi.kind == "multi-node"
+    assert multi.hardware == "a3"
+    assert multi.labels == ()
+
+    # Non-multi-node jobs on the same line do not inherit the attribution.
+    non_multi = normalize_job(
+        job_factory(name="pr-test-npu / extra-a-test-npu", labels=()), line
+    )
+    assert non_multi.kind == "test"
+    assert non_multi.hardware is None
+
+    # Unset line config keeps unknown (no global default to A3).
+    unset = normalize_job(job_factory(name=MULTI_NODE_POC, labels=()), make_line())
+    assert unset.kind == "multi-node"
+    assert unset.hardware is None
+
+
+def test_multi_node_explicit_hardware_wins_over_line_attribution(
+    job_factory: JobFactory,
+) -> None:
+    line = make_line(multi_node_hardware="a3")
+    # An explicit suite token wins; runner labels win over the line fallback.
+    suite_a5 = normalize_job(
+        job_factory(name="multi-node-poc-a5 (deepseek_v4_flash_w8a8, 1, 1, 1, test/x.py)", labels=()),
+        line,
+    )
+    assert suite_a5.kind == "multi-node"
+    assert suite_a5.hardware == "a5"
+    labeled = normalize_job(
+        job_factory(name=MULTI_NODE_POC, labels=("self-hosted", "linux-aarch64-a5-16-")),
+        line,
+    )
+    assert labeled.kind == "multi-node"
+    assert labeled.hardware == "a5"
+    # A configured line for a different hardware (e.g. future A5 multi-node)
+    # attributes its own multi-node jobs, not a global A3.
+    a5_line = make_line(multi_node_hardware="a5")
+    assert normalize_job(job_factory(name=MULTI_NODE_POC, labels=()), a5_line).hardware == "a5"
+
+
 def test_conditional_supports_fnmatch_wildcards(job_factory: JobFactory) -> None:
     line = make_line(conditional_jobs=("multi-node-poc-accuracy-*-day",))
 

@@ -122,7 +122,8 @@ def test_pending_document_matches_contract_and_is_published_atomically(tmp_path:
     assert "multiple recipe options" in p09["description"]
     assert "14 recipes / 40 NPU cells" in p09["current_handling"]
     assert "36 verified / 4 unverified" in p09["current_handling"]
-    assert "A2 are excluded" in p09["current_handling"]
+    assert "temporary P-11 rule" in p09["current_handling"]
+    assert "A2 is not excluded" in p09["current_handling"]
 
     # Every summary value is unknown/pending, never a fake 0.
     summary = document["summary"]
@@ -269,12 +270,34 @@ def test_real_run_provisional_models_recipe_readiness_and_missing_ci_source(tmp_
     assert summary["with_recipe"] == 7
     assert summary["with_checkpoint"] is None
     assert summary["ci"] == {"jobs_passing": None, "jobs_rated": None, "pass_rate": None}
-    assert summary["required_cells"] == {"covered": None, "missing": None, "total": None}
+    # P-11 provisional: required units are computed even without CI data (unknown
+    # status, never fake covered/missing); summary.required_cells is the integer
+    # count of required model+hardware units; P-09 remains formally pending.
+    assert document["required_rule"] == "model_hw_p11"
+    assert document["required_cells_provisional"] is True
+    assert summary["required_cells"] == 14
+    assert summary["required_cells_detail"] == {
+        "covered": 0,
+        "missing": 0,
+        "total": 14,
+        "shared_only": 0,
+        "passing": 0,
+        "failing": 0,
+        "not_required": 25,
+        "provisional": True,
+        "rule": "model_hw_p11",
+    }
+    assert summary["required_rule"] == "model_hw_p11"
     modules = document["modules"]
     assert modules["models"] == {"status": "pending", "pending": ["P-01"]}
     assert modules["ci"] == {"status": "unavailable", "pending": []}
     assert modules["recipes"] == {"status": "ready", "pending": ["P-09"]}
-    assert modules["required_cells"] == {"status": "pending", "pending": ["P-09"]}
+    assert modules["required_cells"] == {
+        "status": "provisional",
+        "pending": ["P-09"],
+        "rule": "model_hw_p11",
+        "formal_pending": True,
+    }
     assert modules["checkpoints"] == {"status": "pending", "pending": ["P-03"]}
     assert modules["signals"]["status"] == "partial"
 
@@ -300,7 +323,18 @@ def test_real_run_provisional_models_recipe_readiness_and_missing_ci_source(tmp_
     assert document["sources"]["recipes_parsed"] == 240
     assert document["sources"]["recipe_commit"] == document["source"]["commit"]
     assert "The model list is provisional (P-01 final / P-10 pending)" in parser["note"]
-    assert "Required-cell rules are pending (P-09)" in parser["note"]
+    assert "formal P-09 business confirmation is pending" in parser["note"]
+    assert "temporary P-11 model+hardware rule" in parser["note"]
+    assert "A2 not excluded" in parser["note"]
+    assert document["sources"]["required_rule"] == "model_hw_p11"
+    assert document["sources"]["required_cells_provisional"] is True
+    assert document["sources"]["required_cells_computation_pending"] is False
+    assert document["sources"]["required_cells_formal_pending"] is True
+    assert document["sources"]["required_cells_pending"] is True
+    assert document["rules"]["required_cells"]["rule"] == "model_hw_p11"
+    assert document["rules"]["required_cells"]["formal_pending"] is True
+    assert document["rules"]["required_cells"]["required_cells_provisional"] is True
+    assert document["rules"]["required_cells"]["hardware_scope"] == ["a2", "a3", "a5"]
     # Cookbook page URL vs GitHub recipe source, and registered NPU tests.
     by_key_real = {record["key"]: record for record in document["models"]}
     assert by_key_real["deepseek-v4-flash"]["recipe"]["cookbook_url"] == (
@@ -340,7 +374,36 @@ def test_real_run_provisional_models_recipe_readiness_and_missing_ci_source(tmp_
     assert sum(1 for m in document["models"] if m["recipe"]["status"] == "matched") == 7
     assert sum(1 for m in document["models"] if m["recipe"]["status"] == "missing") == 6
     assert sum(1 for m in document["models"] if m["recipe"]["required_cells"]) == 7
-    assert all(cell["status"] == "pending" for m in document["models"] for cell in m["recipe"]["required_cells"])
+    # No CI jobs in the temp site: required units are unknown (not pending/null
+    # and not fake missing/covered); each matrix always has A2/A3/A5 hardware cells.
+    assert all(cell["status"] == "unknown" for m in document["models"] for cell in m["recipe"]["required_cells"])
+    assert all(
+        [cell["hardware"] for cell in m["ci"]["hardware_matrix"]] == ["a2", "a3", "a5"]
+        for m in document["models"]
+    )
+    assert all(
+        m["ci"]["required_cells_pending"] is False
+        and m["ci"]["required_rule"] == "model_hw_p11"
+        and m["ci"]["required_cells_provisional"] is True
+        for m in document["models"]
+    )
+    assert {
+        m["key"]: m["ci"]["required_total"] for m in document["models"]
+    } == {
+        "deepseek-v4-flash": 2,
+        "deepseek-v4-pro": 2,
+        "deepseek-v4.1-flash": 2,
+        "glm-5.3": 2,
+        "glm-5.3-flash": 2,
+        "glm-5-top64-pruned": 0,
+        "glm-5.2": 2,
+        "kimi-k3": 2,
+        "qwen3.6-27b": 0,
+        "qwen3.6-35b-a3b": 0,
+        "qwen3.5-397b": 0,
+        "qwen3-8b": 0,
+        "moonshotai-moonlight-16b-a3b": 0,
+    }
 
 
 def test_provisional_models_render_rows_while_p01_p09_stay_pending(tmp_path: Path):

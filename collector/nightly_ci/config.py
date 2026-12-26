@@ -49,6 +49,11 @@ class LineConfig:
     workflow_file: str
     expected_slots: tuple[SlotConfig, ...]
     conditional_jobs: tuple[str, ...]
+    # Optional per-line attribution for multi-node jobs: they run on a CPU
+    # controller, so runner labels cannot identify the NPU nodes; the workflow
+    # image/test-case resource mapping is the source of truth (current NPU
+    # multi-node workflow passes image_a3). None keeps unknown (never default).
+    multi_node_hardware: str | None = None
     enabled: bool = True
 
 
@@ -197,6 +202,20 @@ def _parse_line(raw: Any, default_grace: int, index: int) -> LineConfig:
     if not isinstance(enabled, bool):
         raise ValueError(f"{where}: 'enabled' must be a boolean")
 
+    multi_node_raw = line.get("multi_node_hardware")
+    multi_node_hardware: str | None = None
+    if multi_node_raw is not None:
+        if not isinstance(multi_node_raw, str) or multi_node_raw.strip().lower() not in {
+            "a2",
+            "a3",
+            "a5",
+            "950",
+        }:
+            raise ValueError(
+                f"{where}: 'multi_node_hardware' must be one of a2/a3/a5/950 or null"
+            )
+        multi_node_hardware = multi_node_raw.strip().lower()
+
     return LineConfig(
         id=line_id,
         label=line["label"],
@@ -206,5 +225,6 @@ def _parse_line(raw: Any, default_grace: int, index: int) -> LineConfig:
         workflow_file=line["workflow_file"],
         expected_slots=expected_slots,
         conditional_jobs=tuple(conditional_raw),
+        multi_node_hardware=multi_node_hardware,
         enabled=enabled,
     )

@@ -132,6 +132,29 @@ def test_repo_config_other_lines_have_no_conditional_jobs(line_id: str) -> None:
     assert config.line(line_id).conditional_jobs == ()
 
 
+def test_repo_config_npu_nightly_multi_node_hardware() -> None:
+    config = load_config(REPO_CONFIG)
+    assert config.line("npu_nightly").multi_node_hardware == "a3"
+    assert config.line("npu_nightly_pr").multi_node_hardware is None
+    assert config.line("npu_image").multi_node_hardware is None
+
+
+def test_line_config_multi_node_hardware_defaults_none_and_validates(tmp_path: Path) -> None:
+    assert load_config(write_config(tmp_path, copy.deepcopy(BASE_CONFIG))).line(
+        "npu_nightly"
+    ).multi_node_hardware is None
+
+    data = copy.deepcopy(BASE_CONFIG)
+    data["lines"][0]["multi_node_hardware"] = "A3"
+    assert load_config(write_config(tmp_path, data)).line("npu_nightly").multi_node_hardware == "a3"
+
+    for bad in ("a4", "", 3, ["a3"]):
+        data = copy.deepcopy(BASE_CONFIG)
+        data["lines"][0]["multi_node_hardware"] = bad
+        with pytest.raises(ValueError, match="multi_node_hardware"):
+            load_config(write_config(tmp_path, data))
+
+
 def test_repo_config_line_lookup_returns_matching_line() -> None:
     config = load_config(REPO_CONFIG)
     line = config.line("npu_nightly_pr")

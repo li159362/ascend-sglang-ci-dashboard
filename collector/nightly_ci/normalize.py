@@ -57,6 +57,14 @@ def normalize_job(job: JobMeta, line: LineConfig) -> NormalizedJob:
     suite, partition, case, is_multi_node, base_name = _parse_identity(raw_name)
     kind = _classify_kind(suite, is_multi_node=is_multi_node)
     hardware = _detect_hardware(suite, job.labels, kind)
+    if (
+        hardware is None
+        and kind == "multi-node"
+        and line.multi_node_hardware is not None
+    ):
+        # Multi-node jobs run on a CPU controller; when the workflow/image is
+        # known (e.g. image_a3), the line config attributes them explicitly.
+        hardware = line.multi_node_hardware
     conditional = _is_conditional(
         line,
         suite=suite,

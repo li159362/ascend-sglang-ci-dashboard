@@ -62,6 +62,10 @@ const MATRIX_META = {
   pending: { badge: "bg-light text-dark border", label: "Pending" },
   unknown: { badge: "bg-secondary", label: "Unknown" },
   not_scheduled: { badge: "bg-warning text-dark", label: "Not scheduled" },
+  passing: { badge: "bg-success", label: "Passing" },
+  failing: { badge: "bg-danger", label: "Failing" },
+  shared_only: { badge: "bg-info text-dark", label: "Shared only" },
+  not_required: { badge: "bg-light text-dark border", label: "Not required" },
 };
 
 const SIGNAL_GROUPS = [
@@ -84,7 +88,7 @@ const PENDING_FALLBACK = {
     id: "P-09",
     label: "Required recipe cells",
     description: "When a model has multiple recipe options, which recipe/cells must be covered? Do all static A3/A5 cells count as required? Do the 4 unverified cells count? How are runModes=python and dynamic cells handled?",
-    current_handling: "Provisional: all static A3/A5 cells from all matched recipes are treated as required (14 recipes / 40 NPU cells, 36 verified / 4 unverified). Dynamic/no-static-cell A3/A5 recipes (6) and A2 are excluded; required-cell coverage is not final.",
+    current_handling: "Formal P-09 pending; temporary P-11 rule (2026-12-26): required = model/submodel + hardware when the matched recipe has that hardware (A2/A3/A5; A2 not excluded). Multiple quant/strategy/nodes cells collapse into one required unit; unverified cells count (verified=false); dynamic/no-static-cell recipes excluded; no-recipe models allowed. Matrix/required are provisional (P-11), not final.",
   },
   checkpoint_source: {
     id: "P-03",
@@ -203,8 +207,17 @@ function pendingKeys(doc) {
   return Array.isArray(doc.pending) ? doc.pending : [];
 }
 
+function p11Required(doc) {
+  if (!doc) return false;
+  const rules = (doc.rules || {}).required_cells || {};
+  return doc.required_rule === "model_hw_p11" || rules.rule === "model_hw_p11";
+}
+
 function requiredCellsPending(doc) {
   if (!doc) return false;
+  // P-11: coverage/matrix is computed provisionally even though formal P-09
+  // remains in the pending list; only the legacy quant-cell rule stays pending.
+  if (p11Required(doc)) return false;
   if (pendingKeys(doc).includes("required_cells")) return true;
   const rules = doc.rules || {};
   return Boolean(rules.required_cells && rules.required_cells.pending === true);
@@ -224,9 +237,11 @@ function parserNoteText(doc) {
     `A3 recipe images ${n(p.npu_recipes_with_a3_image)}/${n(p.recipes_with_a3_cells)}, A5 ${n(p.npu_recipes_with_a5_image)}/${n(p.recipes_with_a5_cells)};`,
     `${n(p.checkpoint_candidates)} unverified checkpoint candidates.`,
     "Readiness only — not model coverage; recipe candidates are never added to the model list.",
-    requiredCellsPending(doc)
-      ? "Required-cell rules are pending (P-09): all static A3/A5 cells are provisional; A2 and dynamic/no-static-cell recipes are excluded, so required-cell coverage is not final."
-      : "",
+    p11Required(doc)
+      ? "Recipe readiness only; formal P-09 business confirmation is pending and matrix/required are provisional under the temporary P-11 model+hardware rule (A2/A3/A5; A2 not excluded; unverified cells count; dynamic/no-static-cell recipes excluded; no-recipe models allowed)."
+      : (requiredCellsPending(doc)
+          ? "Required-cell rules are pending (P-09): all static A3/A5 cells are provisional; A2 and dynamic/no-static-cell recipes are excluded, so required-cell coverage is not final."
+          : ""),
   ].filter(Boolean).join(" ");
 }
 
@@ -244,9 +259,11 @@ function parserFootnoteText(doc) {
   if (counts.dynamic_run_modes) limits.push(`${counts.dynamic_run_modes} dynamic runModes`);
   if (counts.dynamic_cookbook_path) limits.push(`${counts.dynamic_cookbook_path} dynamic cookbook paths`);
   const limitText = limits.length ? ` Limitations: ${limits.join("; ")}.` : "";
-  const pendingNote = requiredCellsPending(doc)
-    ? " Required-cell rules are pending (P-09); all static A3/A5 cells are provisional and required-cell coverage is not final."
-    : "";
+  const pendingNote = p11Required(doc)
+    ? " Formal P-09 business confirmation is pending; matrix/required are provisional under the temporary P-11 model+hardware rule (A2/A3/A5; A2 not excluded; unverified cells count; dynamic/no-static-cell recipes excluded; no-recipe models allowed), so required-cell coverage is not final."
+    : (requiredCellsPending(doc)
+        ? " Required-cell rules are pending (P-09); all static A3/A5 cells are provisional and required-cell coverage is not final."
+        : "");
   return (
     `Recipe parser readiness (not model coverage): ${n(p.files_scanned)} files scanned (${n(p.recipe_configs)} recipe configs, ${n(p.benchmark_files)} benchmark tables, ${n(p.index_files)} index), ${n(p.parse_failures)} parse failures; ` +
     `${n(p.recipes_with_npu_cells)} recipes with A3/A5 cells; ${n(p.npu_cells)} NPU cells (${n(p.npu_cells_verified)} verified, ${n(p.npu_cells_unverified)} unverified); ` +
@@ -475,7 +492,7 @@ function renderSignals(doc) {
   if (provisional) {
     const modelCount = Array.isArray(doc.models) ? doc.models.length : 0;
     lines.push(
-      `<div class="alert alert-warning py-1 px-2 mb-1"><i class="bi bi-hourglass-split"></i> <strong>Provisional model list (P-01 final + P-10 pending)</strong> — "${escapeHtml(String(modelCount))} models with dedicated tests in the 3 Day-0 workflows are shown temporarily; the final list still needs business confirmation. Required-cell rules remain provisional (P-09)."</div>`
+      `<div class="alert alert-warning py-1 px-2 mb-1"><i class="bi bi-hourglass-split"></i> <strong>Provisional model list (P-01 final + P-10 pending)</strong> — "${escapeHtml(String(modelCount))} models with dedicated tests in the 3 Day-0 workflows are shown temporarily; the final list still needs business confirmation. ${p11Required(doc) ? "Required/matrix data is provisional under the temporary P-11 model+hardware rule; formal P-09 business confirmation remains pending." : "Required-cell rules remain provisional (P-09)."}"</div>`
     );
   }
   for (const warning of warnings) {
@@ -612,11 +629,32 @@ function renderSummary(doc) {
   let cellsCls = "";
   const rc = s.required_cells || {};
   const reqPending = requiredCellsPending(doc);
-  if (reqPending) {
-    // P-09 pending: never claim required-cell coverage/total, even if models/CI exist.
-    cellsDetail = modelsEmpty
-      ? "Pending model list (P-01) &amp; required-cell rules (P-09)"
-      : "Pending required-cell rules (P-09)";
+  const p11 = p11Required(doc);
+  if (modelsEmpty) {
+    cellsDetail = p11
+      ? "Pending model list (P-01); P-11 required/matrix provisional; P-09 formal pending"
+      : "Pending model list (P-01) &amp; required-cell rules (P-09)";
+  } else if (p11) {
+    // P-11 provisional: summary.required_cells is the integer count of required
+    // model+hardware units; covered/missing/shared-only live in the detail block.
+    const detail = s.required_cells_detail || {};
+    const total = intOrNull(detail.total) != null ? intOrNull(detail.total) : intOrNull(rc);
+    const covered = intOrNull(detail.covered) || 0;
+    const missing = intOrNull(detail.missing) || 0;
+    const sharedOnly = intOrNull(detail.shared_only) || 0;
+    if (total == null) {
+      cellsDetail = "P-11 required/matrix provisional; formal P-09 pending";
+    } else if (total === 0) {
+      cellsValue = "0/0";
+      cellsDetail = "No required model+hardware units in matched recipes (P-11 provisional)";
+    } else {
+      cellsValue = `${escapeHtml(String(covered))}/${escapeHtml(String(total))}`;
+      cellsDetail = `${escapeHtml(String(missing))} gap${missing === 1 ? "" : "s"} in required model+hardware units${sharedOnly ? ` &middot; ${escapeHtml(String(sharedOnly))} shared-only` : ""} <span class="fw-normal">(P-11 provisional; P-09 formal pending)</span>`;
+      cellsCls = missing || sharedOnly ? "text-warning" : "text-success";
+    }
+  } else if (reqPending) {
+    // Legacy P-09 pending: never claim required-cell coverage/total.
+    cellsDetail = "Pending required-cell rules (P-09)";
   } else if (intOrNull(rc.covered) != null && intOrNull(rc.total) != null) {
     cellsValue = `${escapeHtml(String(rc.covered))}/${escapeHtml(String(rc.total))}`;
     const missing = intOrNull(rc.missing) || 0;
@@ -796,6 +834,19 @@ function statusCell(m) {
   if (inprog > 0) {
     return `${statusBadge("in_progress", detail)}<div class="small text-muted mt-1">${escapeHtml(detail || "model CI job in progress")}</div>`;
   }
+  // Shared-only models (and not-scheduled/untested/no-evidence states) must show
+  // their honest status, never a 100% / pass-rate badge and never "No model CI jobs"
+  // when shared coverage exists.
+  if (["shared_only", "not_scheduled", "untested", "no_result", "none"].includes(m.status)) {
+    const fallbackText = {
+      shared_only: "Only shared/generic CI coverage; no model-dedicated job (no pass rate).",
+      not_scheduled: "Mapped CI suites have no job in the window.",
+      untested: "No CI suite mapping configured.",
+      no_result: "Jobs exist but none produced a pass/fail result.",
+      none: "CI data source is unavailable.",
+    }[m.status];
+    return `${statusBadge(m.status, detail)}<div class="small text-muted mt-1">${escapeHtml(detail || fallbackText || "Pass rate unavailable")}</div>`;
+  }
   if (observed > 0) {
     return `${statusBadge("no_result", detail)}<div class="small text-muted mt-1">${escapeHtml(detail || "Pass rate unavailable")}</div>`;
   }
@@ -817,11 +868,91 @@ function testsCellLine(m) {
   return `<div class="small text-muted">NPU tests: ${escapeHtml(String(total))} registered &middot; ${escapeHtml(String(scheduled))} scheduled</div>`;
 }
 
+function p11JobLinesHtml(modelJobs, sharedJobs, unknownJobs) {
+  const parts = [];
+  const verdicts = ["passing", "failing", "no_result", "in_progress"];
+  if (modelJobs.length <= JOBS_INLINE) {
+    for (const job of modelJobs) {
+      const meta = JOB_VERDICT[job.verdict] || JOB_VERDICT.no_result;
+      const label = jobLabel(job);
+      const hw = String(job.hardware || "").toUpperCase();
+      parts.push(`<div class="d-flex justify-content-between gap-2"><span class="text-truncate" title="${escapeHtml(`${label} (${meta.label})`)}"><span class="${meta.cls}">●</span> <span class="${meta.cls}">${escapeHtml(label)}</span></span><span class="text-nowrap small text-muted">${escapeHtml(hw || "unknown HW")}</span></div>`);
+    }
+  } else if (modelJobs.length) {
+    const tally = verdicts
+      .map((verdict) => [verdict, modelJobs.filter((job) => job.verdict === verdict).length])
+      .filter(([, count]) => count)
+      .map(([verdict, count]) => `<span class="${JOB_VERDICT[verdict].cls}">${count} ${JOB_VERDICT[verdict].label}</span>`)
+      .join(", ");
+    parts.push(`<div class="small">${escapeHtml(String(modelJobs.length))} model job${modelJobs.length === 1 ? "" : "s"}: ${tally}</div>`);
+  }
+  if (sharedJobs.length) {
+    parts.push(`<div class="small text-muted" title="${escapeHtml(sharedJobs.map((job) => jobLabel(job)).join(", "))}">${escapeHtml(String(sharedJobs.length))} shared suite job${sharedJobs.length === 1 ? "" : "s"} (coverage only)</div>`);
+  }
+  if (unknownJobs.length) {
+    parts.push(`<div class="small text-muted" title="${escapeHtml(unknownJobs.map((job) => jobLabel(job)).join(", "))}">${escapeHtml(String(unknownJobs.length))} job${unknownJobs.length === 1 ? "" : "s"} with unknown hardware (not counted in A2/A3/A5 cells)</div>`);
+  }
+  return parts.join("");
+}
+
+function ciCoverageCellP11(m) {
+  const recipe = m.recipe || {};
+  const ci = m.ci || {};
+  const matrix = Array.isArray(ci.hardware_matrix) ? ci.hardware_matrix : [];
+  const required = matrix.filter((cell) => cell && cell.required === true);
+  const modelJobs = (Array.isArray(ci.jobs) ? ci.jobs : []).filter((job) => job && job.scope === "model");
+  const sharedJobs = (Array.isArray(ci.jobs) ? ci.jobs : []).filter((job) => job && job.scope === "shared");
+  const unknownJobs = Array.isArray(ci.unknown_hardware_jobs) ? ci.unknown_hardware_jobs : [];
+  const parts = [];
+  const sharedOnlyNote = () => {
+    if (m.status === "shared_only" || (!modelJobs.length && sharedJobs.length)) {
+      parts.push(`<div class="small text-info">Shared suites only — ${escapeHtml(String(sharedJobs.length))} shared job${sharedJobs.length === 1 ? "" : "s"}; no dedicated job (no pass rate). Shared jobs count as coverage only.</div>`);
+    }
+  };
+  if (recipe.status === "pending") {
+    parts.push('<div class="small fw-bold text-muted">Recipe parser unavailable</div><div class="small text-muted">No required model+hardware units claimed (P-11)</div>');
+    sharedOnlyNote();
+    parts.push(p11JobLinesHtml(modelJobs, sharedJobs, unknownJobs));
+    return parts.join("");
+  }
+  if (recipe.status === "missing") {
+    parts.push('<div class="small fw-bold text-muted">No recipe matched</div><div class="small text-muted">No required model+hardware units (P-11); no recipe cells are guessed.</div>');
+    sharedOnlyNote();
+    parts.push(p11JobLinesHtml(modelJobs, sharedJobs, unknownJobs));
+    return parts.join("");
+  }
+  if (!required.length) {
+    const reason = recipe.required_excluded_reason || "no_static_cells";
+    parts.push(`<div class="small fw-bold text-muted">Recipe has no static A2/A3/A5 cells — excluded</div><div class="small text-muted">Dynamic/no-static-cell recipe (${escapeHtml(reason)}); no required model+hardware units (P-11).</div>`);
+    sharedOnlyNote();
+    parts.push(p11JobLinesHtml(modelJobs, sharedJobs, unknownJobs));
+    return parts.join("");
+  }
+  const total = required.length;
+  const covered = required.filter((cell) => cell.covered === true).length;
+  const missing = required.filter((cell) => cell.status === "missing").length;
+  const sharedOnly = required.filter((cell) => cell.status === "shared_only").length;
+  const failing = required.filter((cell) => cell.status === "failing").length;
+  const passing = required.filter((cell) => cell.status === "passing").length;
+  const cls = failing ? "text-danger" : (missing || sharedOnly) ? "text-warning" : "text-success";
+  const counts = `${modelJobs.length} model job${modelJobs.length === 1 ? "" : "s"}${sharedJobs.length ? `, ${sharedJobs.length} shared` : ""}`;
+  parts.push(`<div class="small fw-bold ${cls}">${escapeHtml(String(covered))}/${escapeHtml(String(total))} required model+hardware units covered <span class="fw-normal">(${escapeHtml(counts)})</span>${missing ? ` &middot; ${escapeHtml(String(missing))} gap${missing === 1 ? "" : "s"}` : ""}${sharedOnly ? ` &middot; ${escapeHtml(String(sharedOnly))} shared-only` : ""}</div>`);
+  if (failing) {
+    parts.push(`<div class="small text-danger">${escapeHtml(String(failing))} required unit${failing === 1 ? "" : "s"} failing — dedicated jobs decide pass/fail; shared jobs are coverage only.</div>`);
+  } else if (passing) {
+    parts.push(`<div class="small text-success">${escapeHtml(String(passing))} required unit${passing === 1 ? "" : "s"} passing — dedicated jobs decide pass/fail.</div>`);
+  }
+  sharedOnlyNote();
+  parts.push(p11JobLinesHtml(modelJobs, sharedJobs, unknownJobs));
+  return parts.join("");
+}
+
 function ciCell(m) {
   return ciCoverageCell(m) + testsCellLine(m);
 }
 
 function ciCoverageCell(m) {
+  if (p11Required(state.data)) return ciCoverageCellP11(m);
   const recipe = m.recipe || {};
   const cells = Array.isArray(recipe.required_cells) ? recipe.required_cells : [];
   const ci = m.ci || {};
@@ -900,15 +1031,26 @@ function recipeNpuCell(m) {
   if (recipe.status === "missing") return '<span class="text-muted small">No recipe</span>';
   if (recipe.status === "pending") return `${statusBadge("pending")}<div class="small text-muted mt-1">Recipe parser unavailable</div>`;
   const hws = new Set();
-  for (const cell of recipe.required_cells || []) {
-    if (cell && (cell.hw === "a3" || cell.hw === "a5")) hws.add(cell.hw);
-  }
-  for (const hw of ["a3", "a5"]) {
-    const image = (recipe.image || {})[hw];
-    if (image && image.value) hws.add(hw);
+  if (p11Required(state.data)) {
+    // P-11 hardware scope A2/A3/A5 (A2 not excluded; current 13 have no A2 cells).
+    for (const cell of recipe.hardware_matrix || []) {
+      if (cell && cell.required === true && ["a2", "a3", "a5"].includes(cell.hardware)) hws.add(cell.hardware);
+    }
+    for (const hw of ["a2", "a3", "a5"]) {
+      const image = (recipe.image || {})[hw];
+      if (image && image.value) hws.add(hw);
+    }
+  } else {
+    for (const cell of recipe.required_cells || []) {
+      if (cell && (cell.hw === "a3" || cell.hw === "a5")) hws.add(cell.hw);
+    }
+    for (const hw of ["a3", "a5"]) {
+      const image = (recipe.image || {})[hw];
+      if (image && image.value) hws.add(hw);
+    }
   }
   if (!hws.size) return '<span class="text-warning small">No NPU listed</span>';
-  const badges = ["a3", "a5"]
+  const badges = ["a2", "a3", "a5"]
     .filter((hw) => hws.has(hw))
     .map((hw) => `<span class="badge bg-danger-subtle text-danger-emphasis border me-1" title="Listed by the recipe; not a CI runner">${hw.toUpperCase()}</span>`)
     .join("");
@@ -966,7 +1108,82 @@ function coverageBadge(status) {
   return `<span class="badge ${meta.badge}">${escapeHtml(meta.label)}</span>`;
 }
 
+function p11RecipeCellHtml(cell) {
+  if (cell.recipe_status === "missing") return '<span class="badge bg-light text-dark border">No recipe</span>';
+  if (cell.recipe_status === "pending") return '<span class="badge bg-light text-dark border">Recipe parser unavailable</span>';
+  if (cell.recipe_status === "excluded") {
+    return `<span class="badge bg-light text-dark border">Excluded</span> <span class="small text-muted">(${escapeHtml(cell.recipe_excluded_reason || "no static cells")})</span>`;
+  }
+  const cells = Array.isArray(cell.recipe_cells) ? cell.recipe_cells : [];
+  if (!cells.length) return '<span class="text-muted small">No A2 recipe cells</span>';
+  return cells.map((recipeCell) => {
+    const bits = [
+      recipeCell.quant || "—",
+      recipeCell.strategy || "—",
+      recipeCell.nodes || "—",
+      recipeCell.variant ? String(recipeCell.variant) : null,
+    ].filter(Boolean).map((value) => escapeHtml(String(value))).join(" &middot; ");
+    const verified = recipeCell.verified === true
+      ? '<span class="text-success">verified</span>'
+      : `<span class="text-warning" title="Unverified recipe cell; P-11 still counts it (verified=false)">${recipeCell.verified === false ? "UNVERIFIED" : "unverified?"}</span>`;
+    return `<div class="small">${bits} &middot; ${verified}</div>`;
+  }).join("");
+}
+
+function p11CellCiHtml(cell) {
+  const jobs = Array.isArray(cell.jobs) ? cell.jobs : [];
+  const parts = [`<div class="small"><strong>${escapeHtml(String(cell.dedicated || 0))}</strong> model &middot; <strong>${escapeHtml(String(cell.shared || 0))}</strong> shared</div>`];
+  const shown = jobs.slice(0, 4);
+  for (const job of shown) {
+    const meta = JOB_VERDICT[job.verdict] || JOB_VERDICT.no_result;
+    const scope = job.scope === "model" ? "dedicated" : "shared";
+    parts.push(`<div class="small text-truncate" title="${escapeHtml(`${jobLabel(job)} (${meta.label}, ${scope})`)}"><span class="${meta.cls}">●</span> ${escapeHtml(jobLabel(job))} <span class="text-muted">${escapeHtml(scope)}</span></div>`);
+  }
+  if (jobs.length > shown.length) parts.push(`<div class="small text-muted">+${escapeHtml(String(jobs.length - shown.length))} more job${jobs.length - shown.length === 1 ? "" : "s"} (see jobs below)</div>`);
+  if (!jobs.length) parts.push('<div class="small text-muted">No mapped job on this hardware</div>');
+  return parts.join("");
+}
+
+function p11MatrixHtml(m) {
+  const ci = m.ci || {};
+  const cells = Array.isArray(ci.hardware_matrix) ? ci.hardware_matrix : [];
+  const byHw = {};
+  for (const cell of cells) if (cell && cell.hardware) byHw[cell.hardware] = cell;
+  const rows = ["a2", "a3", "a5"].map((hw) => {
+    const cell = byHw[hw] || {
+      hardware: hw,
+      required: false,
+      status: "not_required",
+      covered: false,
+      dedicated: 0,
+      shared: 0,
+      tests: null,
+      jobs: [],
+      recipe_cells: [],
+      recipe_status: "missing",
+    };
+    const required = cell.required === true
+      ? '<span class="badge bg-primary-subtle text-primary-emphasis border">Required</span>'
+      : '<span class="badge bg-light text-dark border">Not required</span>';
+    const tests = intOrNull(cell.tests) == null
+      ? '<span class="text-muted">pending</span>'
+      : escapeHtml(String(cell.tests));
+    const covered = cell.covered === true ? '<span class="text-success">covered</span>' : '<span class="text-muted">not covered</span>';
+    return `<tr class="${cell.required ? "" : "text-muted"}">
+      <th class="text-nowrap">${escapeHtml(hw.toUpperCase())}<div class="small fw-normal text-muted">${covered}</div></th>
+      <td>${p11RecipeCellHtml(cell)}</td>
+      <td>${required}</td>
+      <td>${p11CellCiHtml(cell)}</td>
+      <td>${tests}</td>
+      <td>${coverageBadge(cell.status || "unknown")}</td>
+    </tr>`;
+  }).join("");
+  return `<div class="table-responsive"><table class="table table-sm table-bordered align-middle mb-1 day0-matrix"><thead class="table-light"><tr><th>Hardware</th><th>Recipe cells (quant &middot; strategy &middot; nodes &middot; variant &middot; verified)</th><th>Required</th><th>CI coverage (model / shared)</th><th>Tests</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="small text-muted">P-11 provisional (formal P-09 pending): required units are <strong>model + hardware</strong> (A2/A3/A5; A2 not excluded; current 13 have no A2 cells); multiple quant/strategy/nodes cells collapse into one unit and stay as metadata; unverified cells count (verified=false); dynamic/no-static-cell recipes are excluded; no-recipe models are <code>not_required</code>. Dedicated jobs decide pass/fail; shared jobs are coverage only; required + shared without dedicated = <code>shared_only</code>; required with no CI = <code>missing</code>; dedicated+shared = dedicated decides. Jobs with unknown hardware (e.g. CPU aggregator <code>extra-a-test-npu</code>) count for model pass/fail but are excluded from A2/A3/A5 cells. Tests = registered NPU tests attributed to that hardware via suite token/multi-node A3; tests are reported even when no recipe exists.</div>`;
+}
+
 function coverageMatrixHtml(m) {
+  if (p11Required(state.data)) return p11MatrixHtml(m);
   const matrix = (m.ci || {}).coverage_matrix || {};
   const hws = Object.keys(matrix);
   if (!hws.length) return '<div class="text-muted small">No A3 / A5 recipe cells in this payload.</div>';
@@ -989,6 +1206,7 @@ function coverageMatrixHtml(m) {
 }
 
 function requiredCellsTable(m) {
+  if (p11Required(state.data)) return "";
   const cells = (m.recipe || {}).required_cells || [];
   if (!cells.length) return "";
   const rows = cells
@@ -1117,7 +1335,7 @@ function recipeDetailHtml(m) {
       : '<span class="text-muted">—</span>';
     const runMode = recipe.run_mode && recipe.run_mode !== "unknown" ? escapeHtml(recipe.run_mode) : '<span class="text-muted">unknown</span>';
     const npuList = Array.from(new Set([
-      ...((recipe.required_cells || []).map((cell) => cell.hw).filter((hw) => hw === "a3" || hw === "a5")),
+      ...((recipe.required_cells || []).map((cell) => cell.hw || cell.hardware).filter((hw) => (p11Required(state.data) ? ["a2", "a3", "a5"] : ["a3", "a5"]).includes(hw))),
       ...(["a3", "a5"].filter((hw) => (recipe.image || {})[hw] && (recipe.image || {})[hw].value)),
     ])).map((hw) => hw.toUpperCase());
     lines.push(`<div class="mt-1"><strong>Recipe lists:</strong> ${npuList.length ? escapeHtml(npuList.join(", ")) : "no NPU listed"} <span class="text-muted">&middot; supported hardware:</span> ${hardware}</div>`);
@@ -1162,7 +1380,7 @@ function testsDetailHtml(m) {
 function detailHtml(m) {
   return `<div class="row g-3 py-2" style="font-size: 0.83rem;">
     <div class="col-12">
-      <div class="fw-bold mb-1">A3 / A5 quantization coverage</div>
+      <div class="fw-bold mb-1">${p11Required(state.data) ? "A2 / A3 / A5 hardware coverage (P-11)" : "A3 / A5 quantization coverage"}</div>
       ${coverageMatrixHtml(m)}
       ${requiredCellsTable(m)}
     </div>
@@ -1224,7 +1442,8 @@ function renderFootnote(doc) {
     provisionalNote.hidden = !provisional;
     if (provisional) {
       const count = Array.isArray(doc.models) ? doc.models.length : 0;
-      provisionalNote.textContent = `Provisional model list (P-01 final + P-10 pending): the ${count} models with dedicated tests in the 3 Day-0 workflows are shown temporarily; the final model list still needs business confirmation. Required-cell rules remain provisional (P-09).`;
+      const p11 = p11Required(doc);
+      provisionalNote.textContent = `Provisional model list (P-01 final + P-10 pending): the ${count} models with dedicated tests in the 3 Day-0 workflows are shown temporarily; the final model list still needs business confirmation. ${p11 ? "Required/matrix data is provisional under the temporary P-11 model+hardware rule; formal P-09 business confirmation remains pending." : "Required-cell rules remain provisional (P-09)."}`;
     }
   }
   const requiredNote = el("day0-required-cells-note");
@@ -1232,7 +1451,8 @@ function renderFootnote(doc) {
     const req = pendingItems(doc).find((item) => item.key === "required_cells");
     requiredNote.hidden = !req;
     if (req) {
-      requiredNote.textContent = `Required recipe cells (${req.id || "P-09"} pending): ${req.description} Current handling: ${req.current_handling}`;
+      const p11 = p11Required(doc);
+      requiredNote.textContent = `${p11 ? "Required recipe cells (formal P-09 pending; temporary P-11 rule)" : `Required recipe cells (${req.id || "P-09"} pending)`}: ${req.description} Current handling: ${req.current_handling}`;
     }
   }
   const legend = el("day0-legend");

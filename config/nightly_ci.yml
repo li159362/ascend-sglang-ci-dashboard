@@ -22,6 +22,10 @@ lines:
     conditional_jobs:
       - multi-node-poc-accuracy-odd-day
       - multi-node-poc-accuracy-even-day
+    # Multi-node jobs run on a CPU controller (linux-amd64-cpu-4); the current
+    # nightly-test-npu.yml multi-node workflow passes image_a3 to every case,
+    # so attribute those jobs to A3. Unset/unknown stays null (never defaulted).
+    multi_node_hardware: a3
 
   - id: npu_nightly_pr
     label: Nightly PR Test (NPU)

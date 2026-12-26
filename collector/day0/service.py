@@ -547,6 +547,58 @@ def _dedupe_cells(
     return cells, [dict(cell) for cell in cells]
 
 
+P11_HARDWARE: tuple[str, ...] = ("a2", "a3", "a5")
+
+
+def _dedupe_ascend_cells(
+    entries: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Combine ALL static Ascend cells (A2/A3/A5) across matched recipes.
+
+    Unlike ``_dedupe_cells`` (A3/A5 readiness/legacy P-09 cells), this includes
+    A2 for the temporary P-11 model+hardware rule.
+    """
+    seen: set[str] = set()
+    cells: list[dict[str, Any]] = []
+    for entry in entries:
+        recipe_path = entry.get("path")
+        for raw in entry.get("cells", []) or []:
+            match = raw.get("match") if isinstance(raw, Mapping) else None
+            hw = str(
+                (match or {}).get("hw") or raw.get("hw") or ""
+            ).lower()
+            if hw not in P11_HARDWARE:
+                continue
+            cell = dict(raw)
+            key = cell.get("key") or _cell_key(cell.get("match", {}))
+            if key in seen:
+                continue
+            seen.add(key)
+            cell["recipe_path"] = recipe_path
+            cells.append(cell)
+    return cells
+
+
+def _required_exclusion_reason(
+    entries: Sequence[Mapping[str, Any]], ascend_cells: Sequence[Mapping[str, Any]]
+) -> str | None:
+    """Explain why a matched recipe contributes no static required cells."""
+    if not entries or ascend_cells:
+        return None
+    limitations: set[str] = set()
+    for entry in entries:
+        for item in entry.get("limitations") or []:
+            if isinstance(item, str):
+                limitations.add(item)
+    if "dynamic_cells" in limitations:
+        return "dynamic_cells"
+    if "non_literal_cells" in limitations:
+        return "non_literal_cells"
+    if "npu_hardware_without_static_cells" in limitations:
+        return "no_static_cells"
+    return "no_static_cells"
+
+
 def _image_block(
     entries: Sequence[Mapping[str, Any]],
     recipe_available: bool,
@@ -646,6 +698,9 @@ def _build_recipe_block(
             "source_url": None,
             "source_urls": [],
             "cookbook_paths": [],
+            "ascend_cells": [],
+            "required_status": "pending",
+            "required_excluded_reason": None,
         }
         return block, "pending"
 
@@ -656,6 +711,8 @@ def _build_recipe_block(
             if isinstance(hw, str) and hw not in hardware:
                 hardware.append(hw)
     cells, required = _dedupe_cells(matched_entries)
+    ascend_cells = _dedupe_ascend_cells(matched_entries)
+    excluded_reason = _required_exclusion_reason(matched_entries, ascend_cells)
     source_urls = [
         entry.get("source_url")
         for entry in matched_entries
@@ -682,6 +739,13 @@ def _build_recipe_block(
         "source_url": source_urls[0] if source_urls else None,
         "source_urls": source_urls,
         "cookbook_paths": cookbook_paths,
+        "ascend_cells": ascend_cells,
+        "required_status": (
+            "required"
+            if ascend_cells
+            else ("excluded" if matched else "no_recipe")
+        ),
+        "required_excluded_reason": excluded_reason,
     }
     if not matched:
         return block, "missing"
@@ -912,6 +976,288 @@ def _checkpoint_block(
     return checkpoints, "partial"
 
 
+P11_TEST_HW_RE = re.compile(r"(?<![0-9a-z])(a2|a3|a5)(?![0-9a-z])")
+
+
+def _test_hardware(item: Mapping[str, Any], config: Day0Config) -> list[str]:
+    """Hardware attribution for one registered test item (for matrix test counts).
+
+    Multi-node matrix cases follow the multi-node workflow image (A3 by default;
+    override via tests_policy.multi_node_hardware). Registered suites are parsed
+    for an A2/A3/A5 token (e.g. ``nightly-acc-test-4-npu-a5``); tests with an
+    empty/unknown suite are not attributed to a hardware cell.
+    """
+    if item.get("multi_node"):
+        hw = str(config.tests_policy.get("multi_node_hardware") or "a3").lower()
+        return [hw] if hw in P11_HARDWARE else []
+    suites = list(item.get("suites") or []) or [str(item.get("suite") or "")]
+    hws: set[str] = set()
+    for suite in suites:
+        for match in P11_TEST_HW_RE.finditer(str(suite).lower()):
+            hws.add(match.group(1))
+    return sorted(hws)
+
+
+def _recipe_cell_meta(cell: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "key": cell.get("key"),
+        "hw": str(cell.get("hw") or "").lower() or None,
+        "quant": cell.get("quant"),
+        "strategy": cell.get("strategy"),
+        "nodes": cell.get("nodes"),
+        "variant": cell.get("variant"),
+        "verified": cell.get("verified"),
+        "verification_status": cell.get("verification_status"),
+        "extra": dict(cell.get("extra") or {}),
+        "recipe_path": cell.get("recipe_path"),
+    }
+
+
+def _build_p11_ci_block(
+    model: Mapping[str, Any],
+    recipe: Mapping[str, Any],
+    config: Day0Config,
+    now: datetime,
+    ci_jobs: Sequence[Mapping[str, Any]] | None,
+    ci_available: bool,
+    tests_block: Mapping[str, Any] | None,
+) -> tuple[dict[str, Any], str, str, str, list[dict[str, Any]]]:
+    """Temporary P-11 CI block: required units are model+hardware (A2/A3/A5).
+
+    Cell status: dedicated jobs decide pass/fail; shared jobs are coverage only
+    (required + shared but no dedicated => ``shared_only``); required with no
+    dedicated/shared coverage => ``missing``; no recipe/static cells =>
+    ``not_required``. A2 is included when the matched recipe declares A2 cells.
+    """
+    mapping_entries = _mapping_entries(model)
+    mapping_exists = bool(mapping_entries)
+    filtered_jobs: list[dict[str, Any]] = []
+    matched: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    if mapping_exists and ci_available:
+        filtered_jobs, _manual_count = _filter_ci_jobs(ci_jobs or [], config, now)
+        for entry in mapping_entries:
+            candidates = [
+                job
+                for job in filtered_jobs
+                if job["suite"] == entry["suite"] and _entry_matches_job(entry, job)
+            ]
+            if not candidates:
+                continue
+            latest = max(
+                candidates,
+                key=lambda job: (
+                    job["time"],
+                    job.get("job_id") if isinstance(job.get("job_id"), int) else 0,
+                ),
+            )
+            matched.append((entry, latest))
+    dedicated = [(entry, job) for entry, job in matched if entry["scope"] == "model"]
+    shared = [(entry, job) for entry, job in matched if entry["scope"] == "shared"]
+    jobs_out = [_public_job(job, entry) for entry, job in matched]
+
+    verdicts = [job["verdict"] for _entry, job in dedicated]
+    failing = sum(1 for verdict in verdicts if verdict == "failing")
+    in_progress = sum(1 for verdict in verdicts if verdict == "in_progress")
+    passing = sum(1 for verdict in verdicts if verdict == "passing")
+    no_result = sum(1 for verdict in verdicts if verdict == "no_result")
+    if not mapping_exists:
+        status = "untested"
+    elif not ci_available:
+        status = "none"
+    elif not dedicated:
+        status = "shared_only" if shared else "not_scheduled"
+    elif failing:
+        status = "failing"
+    elif in_progress:
+        status = "in_progress"
+    elif passing == len(dedicated):
+        status = "passing"
+    else:
+        status = "no_result"
+    rated = passing + failing
+    if not mapping_exists or not ci_available or not dedicated:
+        pass_rate = None
+    else:
+        pass_rate = round(100.0 * passing / rated, 1) if rated else None
+
+    # Model test counts per hardware (None when tests are pending/unavailable).
+    test_hw_paths: dict[str, list[str]] = {hw: [] for hw in P11_HARDWARE}
+    tests_known = (
+        isinstance(tests_block, Mapping)
+        and tests_block.get("available") is True
+        and tests_block.get("pending") is not True
+        and tests_block.get("total") is not None
+    )
+    if tests_known:
+        for item in tests_block.get("items") or []:
+            if not isinstance(item, Mapping):
+                continue
+            for hw in _test_hardware(item, config):
+                if hw in test_hw_paths:
+                    test_hw_paths[hw].append(str(item.get("path") or ""))
+    for hw in test_hw_paths:
+        test_hw_paths[hw].sort()
+
+    recipe_cells_by_hw: dict[str, list[dict[str, Any]]] = {hw: [] for hw in P11_HARDWARE}
+    for raw in recipe.get("ascend_cells") or []:
+        if not isinstance(raw, Mapping):
+            continue
+        meta = _recipe_cell_meta(raw)
+        hw = meta.get("hw")
+        if hw in recipe_cells_by_hw:
+            recipe_cells_by_hw[hw].append(meta)
+    recipe_status = str(recipe.get("status") or "missing")
+    excluded_reason = recipe.get("required_excluded_reason")
+
+    # All matched jobs per hardware cell (dedicated + shared); jobs with unknown
+    # hardware stay out of A2/A3/A5 cells and are reported separately.
+    cell_jobs: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {
+        hw: [] for hw in P11_HARDWARE
+    }
+    unknown_jobs: list[dict[str, Any]] = []
+    for entry, job in matched:
+        hw = job.get("hardware")
+        if hw in cell_jobs:
+            cell_jobs[hw].append((entry, job))
+        else:
+            unknown_jobs.append(_public_job(job, entry))
+    for hw in P11_HARDWARE:
+        cell_jobs[hw].sort(
+            key=lambda pair: (
+                str(pair[1].get("suite") or ""),
+                str(pair[1].get("case") or ""),
+                int(pair[1].get("job_id") or 0),
+            )
+        )
+
+    matrix: list[dict[str, Any]] = []
+    required_units: list[dict[str, Any]] = []
+    for hw in P11_HARDWARE:
+        recipe_cells = recipe_cells_by_hw[hw]
+        required = bool(recipe_cells)
+        pairs = cell_jobs[hw]
+        ded = [(entry, job) for entry, job in pairs if entry["scope"] == "model"]
+        shd = [(entry, job) for entry, job in pairs if entry["scope"] == "shared"]
+        jobs_hw = [_public_job(job, entry) for entry, job in pairs]
+        if recipe_status == "missing":
+            cell_recipe_status = "missing"
+        elif recipe_status == "pending":
+            cell_recipe_status = "pending"
+        elif required:
+            cell_recipe_status = "matched"
+        elif recipe.get("required_status") == "excluded":
+            cell_recipe_status = "excluded"
+        else:
+            cell_recipe_status = "no_static_cells"
+        if not required:
+            cell_status = "not_required"
+        elif not mapping_exists:
+            cell_status = "missing"
+        elif not ci_available:
+            cell_status = "unknown"
+        elif ded:
+            hw_verdicts = [job["verdict"] for _entry, job in ded]
+            if any(verdict == "failing" for verdict in hw_verdicts):
+                cell_status = "failing"
+            elif all(verdict == "passing" for verdict in hw_verdicts):
+                cell_status = "passing"
+            else:
+                cell_status = "unknown"
+        elif shd:
+            cell_status = "shared_only"
+        else:
+            cell_status = "missing"
+        unverified_cells = sum(1 for cell in recipe_cells if cell.get("verified") is not True)
+        tests_paths = list(test_hw_paths[hw]) if tests_known else []
+        cell = {
+            "hardware": hw,
+            "recipe_cells": recipe_cells,
+            "recipe": recipe_cells,
+            "recipe_status": cell_recipe_status,
+            "recipe_excluded_reason": excluded_reason if cell_recipe_status == "excluded" else None,
+            "required": required,
+            "status": cell_status,
+            "covered": bool(required and (ded or shd)),
+            "dedicated": len(ded),
+            "shared": len(shd),
+            "tests": len(tests_paths) if tests_known else None,
+            "test_paths": tests_paths,
+            "jobs": jobs_hw,
+            "verified": (
+                (unverified_cells == 0) if required else None
+            ),
+            "unverified_cells": unverified_cells if required else 0,
+        }
+        matrix.append(cell)
+        if required:
+            required_units.append(cell)
+
+    covered_units = sum(1 for cell in required_units if cell["covered"])
+    missing_units = sum(1 for cell in required_units if cell["status"] == "missing")
+    shared_only_units = sum(1 for cell in required_units if cell["status"] == "shared_only")
+    failing_units = sum(1 for cell in required_units if cell["status"] == "failing")
+    passing_units = sum(1 for cell in required_units if cell["status"] == "passing")
+    not_required_cells = sum(1 for cell in matrix if not cell["required"])
+
+    group_set = {job.get("group") for _entry, job in dedicated if job.get("group")}
+    groups = [group for group in _GROUP_ORDER if group in group_set]
+    groups.extend(sorted(group_set - set(groups)))
+
+    ci: dict[str, Any] = {
+        "pass_rate": pass_rate,
+        "jobs_passed": passing if (mapping_exists and ci_available) else None,
+        "jobs_total": rated if (mapping_exists and ci_available) else None,
+        "jobs_observed": len(dedicated) if (mapping_exists and ci_available) else None,
+        "jobs_failed": failing if (mapping_exists and ci_available) else None,
+        "jobs_no_result": no_result if (mapping_exists and ci_available) else None,
+        "jobs_in_progress": in_progress if (mapping_exists and ci_available) else None,
+        "groups": groups,
+        "jobs": jobs_out,
+        "coverage_matrix": matrix,
+        "hardware_matrix": matrix,
+        "mapping_status": "configured" if mapping_exists else "missing",
+        "required_rule": "model_hw_p11",
+        "required_cells_pending": False,
+        "required_cells_provisional": True,
+        "required_cells_formal_pending": bool(config.required_cells_pending),
+        "required_cells": required_units,
+        "required_total": len(required_units),
+        "required_covered": covered_units,
+        "required_missing": missing_units,
+        "required_shared_only": shared_only_units,
+        "required_passing": passing_units,
+        "required_failing": failing_units,
+        "required_not_required": not_required_cells,
+        "unknown_hardware_jobs": unknown_jobs,
+        "coverage_basis": "model_hw_p11",
+        "window_days": config.window_days,
+        "include_workflows": list(config.include_workflows),
+        "manual_workflows": list(config.manual_workflows),
+        "manual_policy": config.manual_policy,
+        "shared_only_definition": config.shared_only_definition,
+    }
+    if not mapping_exists:
+        detail = _status_detail(
+            "untested", dedicated=[], shared=[], config=config, mapping_exists=False
+        )
+        field_status = "missing"
+    elif not ci_available:
+        detail = _status_detail(
+            "none", dedicated=[], shared=[], config=config, mapping_exists=True
+        )
+        field_status = "pending"
+    else:
+        detail = _status_detail(
+            status,
+            dedicated=dedicated,
+            shared=shared,
+            config=config,
+            mapping_exists=True,
+        )
+        field_status = "partial" if not dedicated else "confirmed"
+    return ci, status, detail, field_status, required_units
+
+
 def _build_ci_block(
     model: Mapping[str, Any],
     recipe: Mapping[str, Any],
@@ -919,12 +1265,21 @@ def _build_ci_block(
     now: datetime,
     ci_jobs: Sequence[Mapping[str, Any]] | None,
     ci_available: bool,
+    tests_block: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str, str, str, list[dict[str, Any]]]:
     """Build the ``ci`` block.
 
     Returns ``(ci, status, status_detail, fields_status.ci, required_cells)``
     where ``required_cells`` carries the final covered/missing/pending status.
+
+    The shipped/temporary P-11 rule (model+hardware) delegates to
+    :func:`_build_p11_ci_block`; the legacy P-09 quant-cell provisional rule is
+    retained for explicit ``required_rule: quant_cell_p09`` configs/tests.
     """
+    if config.required_rule == "model_hw_p11":
+        return _build_p11_ci_block(
+            model, recipe, config, now, ci_jobs, ci_available, tests_block
+        )
     mapping_entries = _mapping_entries(model)
     mapping_exists = bool(mapping_entries)
     # P-02 workflows are confirmed; CI status no longer waits on P-02. P-09
@@ -1102,7 +1457,7 @@ def _model_signals(record: Mapping[str, Any]) -> list[dict[str, Any]]:
     image = recipe.get("image") or {}
     missing_hws: list[str] = []
     for hw in ("a3", "a5"):
-        if not any(cell.get("hw") == hw for cell in required):
+        if not any((cell.get("hw") or cell.get("hardware")) == hw for cell in required):
             continue
         image_state = image.get(hw) or {}
         if image_state.get("status") == "missing":
@@ -1141,13 +1496,19 @@ def _model_signals(record: Mapping[str, Any]) -> list[dict[str, Any]]:
     if ci.get("mapping_status") == "configured":
         missing_cells = [cell for cell in required if cell.get("status") == "missing"]
         if missing_cells:
+            if ci.get("required_rule") == "model_hw_p11":
+                missing_label = "required model+hardware unit"
+                missing_tail = "have no mapped CI coverage (dedicated or shared)"
+            else:
+                missing_label = "required recipe cell"
+                missing_tail = "have no mapped CI coverage"
             signals.append(
                 {
                     "type": "coverage_gap",
                     "severity": "warning",
                     "message": (
-                        f"{len(missing_cells)} required recipe cell"
-                        f"{'s' if len(missing_cells) != 1 else ''} have no mapped CI coverage"
+                        f"{len(missing_cells)} {missing_label}"
+                        f"{'s' if len(missing_cells) != 1 else ''} {missing_tail}"
                     ),
                     "url": recipe.get("cookbook_url"),
                     "model": key,
@@ -1186,17 +1547,6 @@ def _build_model_record(
     recipe, recipe_field = _build_recipe_block(
         model, matched, match_info, recipe_available=recipe_available
     )
-    ci, status, status_detail, ci_field, cells = _build_ci_block(
-        model, recipe, config, now, ci_jobs, ci_available
-    )
-    recipe["required_cells"] = cells
-    checkpoints, checkpoint_field = _checkpoint_block(model, config)
-    prs_block, prs_field = build_prs_block(
-        model,
-        prs_snapshot,
-        source=str(config.prs_policy.get("source", "npu-prs")),
-        revert_badge=bool(config.prs_policy.get("revert_badge", True)),
-    )
     tests_block = build_tests_block(
         model,
         tests_snapshot,
@@ -1204,6 +1554,22 @@ def _build_model_record(
             tests_snapshot.get("source_commit") if isinstance(tests_snapshot, Mapping) else None
         )
         or recipe_commit,
+    )
+    ci, status, status_detail, ci_field, cells = _build_ci_block(
+        model, recipe, config, now, ci_jobs, ci_available, tests_block=tests_block
+    )
+    recipe["required_cells"] = cells
+    if ci.get("required_rule") == "model_hw_p11":
+        # P-11: required cells are model+hardware units; matrix already carries
+        # all A2/A3/A5 hardware cells (including empty/not_required rows).
+        recipe["required_rule"] = ci["required_rule"]
+        recipe["hardware_matrix"] = ci.get("hardware_matrix") or []
+    checkpoints, checkpoint_field = _checkpoint_block(model, config)
+    prs_block, prs_field = build_prs_block(
+        model,
+        prs_snapshot,
+        source=str(config.prs_policy.get("source", "npu-prs")),
+        revert_badge=bool(config.prs_policy.get("revert_badge", True)),
     )
 
     record: dict[str, Any] = {
@@ -1274,6 +1640,56 @@ def _build_summary(
     else:
         with_checkpoint = sum(1 for record in records if record.get("checkpoints"))
 
+    base_summary = {
+        "models": len(records),
+        "by_status": by_status,
+        "with_ci": with_ci,
+        "with_recipe": with_recipe,
+        "with_checkpoint": with_checkpoint,
+        "deployable": None,
+        "ci": ci_summary,
+    }
+    if config.required_rule == "model_hw_p11":
+        # Temporary P-11: summary.required_cells is the INTEGER count of required
+        # model+hardware units (provisional); details/counts live alongside.
+        # Formal P-09 remains pending and is still listed in `pending`.
+        required_units = [
+            cell
+            for record in records
+            for cell in (record.get("recipe") or {}).get("required_cells") or []
+        ]
+        matrix_cells = [
+            cell
+            for record in records
+            for cell in ((record.get("ci") or {}).get("hardware_matrix") or [])
+        ]
+        total_units = len(required_units)
+        covered_units = sum(1 for cell in required_units if cell.get("covered") is True)
+        missing_units = sum(1 for cell in required_units if cell.get("status") == "missing")
+        shared_only_units = sum(1 for cell in required_units if cell.get("status") == "shared_only")
+        passing_units = sum(1 for cell in required_units if cell.get("status") == "passing")
+        failing_units = sum(1 for cell in required_units if cell.get("status") == "failing")
+        not_required_cells = sum(1 for cell in matrix_cells if cell.get("required") is not True)
+        base_summary.update(
+            {
+                "required_cells": total_units,
+                "required_cells_detail": {
+                    "covered": covered_units,
+                    "missing": missing_units,
+                    "total": total_units,
+                    "shared_only": shared_only_units,
+                    "passing": passing_units,
+                    "failing": failing_units,
+                    "not_required": not_required_cells,
+                    "provisional": bool(config.required_cells_provisional),
+                    "rule": "model_hw_p11",
+                },
+                "required_rule": "model_hw_p11",
+                "required_cells_provisional": bool(config.required_cells_provisional),
+            }
+        )
+        return base_summary
+
     total_cells = sum(
         len((record.get("recipe") or {}).get("required_cells") or [])
         for record in records
@@ -1303,20 +1719,12 @@ def _build_summary(
             if cell.get("status") == "missing"
         )
         total = total_cells
-    return {
-        "models": len(records),
-        "by_status": by_status,
-        "with_ci": with_ci,
-        "with_recipe": with_recipe,
-        "with_checkpoint": with_checkpoint,
-        "deployable": None,
-        "ci": ci_summary,
-        "required_cells": {
-            "covered": covered,
-            "missing": missing,
-            "total": total,
-        },
+    base_summary["required_cells"] = {
+        "covered": covered,
+        "missing": missing,
+        "total": total,
     }
+    return base_summary
 
 
 # ---------------------------------------------------------------------------
@@ -1418,10 +1826,16 @@ def _recipe_parser_block(
                 )
             )
             + (
-                " Required-cell rules are pending (P-09); all static A3/A5 cells are provisional"
-                " (A2 and dynamic/no-static-cell recipes excluded)."
-                if config.required_cells_pending
-                else ""
+                " Required-cell rules: formal P-09 business confirmation is pending; "
+                "matrix/required are computed provisionally under the temporary P-11 "
+                "model+hardware rule (A2/A3/A5; A2 not excluded; dynamic/no-static-cell recipes excluded)."
+                if config.required_rule == "model_hw_p11"
+                else (
+                    " Required-cell rules are pending (P-09); all static A3/A5 cells are provisional"
+                    " (A2 and dynamic/no-static-cell recipes excluded)."
+                    if config.required_cells_pending
+                    else ""
+                )
             )
         ),
     }
@@ -1446,6 +1860,9 @@ def _modules_block(
     model_pending = config.model_list_pending
     has_models = bool(config.models)
     required_pending = config.required_cells_pending
+    required_provisional = (
+        config.required_rule == "model_hw_p11" and config.required_cells_provisional
+    )
     signals_status = (
         "pending"
         if not has_models
@@ -1456,9 +1873,16 @@ def _modules_block(
         )
     )
     required_state = {
-        "status": "pending" if required_pending else "ready",
+        "status": (
+            "provisional"
+            if required_provisional
+            else ("pending" if required_pending else "ready")
+        ),
         "pending": [pending_ids["required_cells"]] if required_pending and "required_cells" in pending_ids else [],
     }
+    if required_provisional:
+        required_state["rule"] = "model_hw_p11"
+        required_state["formal_pending"] = True
     return {
         "models": state("pending" if model_pending else "ready", "model_list" if model_pending else None),
         # Provisional models still compute CI from the confirmed workflows; CI is
@@ -1539,6 +1963,12 @@ def _source_block(
         "ci_source_pending": False,
         "ci_data_loaded": bool(ci_available),
         "required_cells_pending": config.required_cells_pending,
+        "required_cells_formal_pending": config.required_cells_pending,
+        "required_rule": config.required_rule,
+        "required_cells_provisional": bool(config.required_cells_provisional),
+        "required_cells_computation_pending": (
+            config.required_rule == "quant_cell_p09" and config.required_cells_pending
+        ),
         "cookbook_base_url": config.cookbook_base_url,
     }
 
@@ -1822,6 +2252,33 @@ def collect_day0(
         prs_snapshot=prs_snapshot,
         tests_snapshot=tests_snapshot,
     )
+    p11_rule = resolved_config.required_rule == "model_hw_p11"
+    if p11_rule:
+        required_rules: dict[str, Any] = {
+            "pending": resolved_config.required_cells_pending,
+            "pending_id": "P-09",
+            "formal_pending": True,
+            "rule": "model_hw_p11",
+            "required_cells_provisional": bool(resolved_config.required_cells_provisional),
+            "granularity": "model_hw",
+            "hardware_scope": ["a2", "a3", "a5"],
+            "a2": "included_not_excluded",
+            "collapse": "multiple quant/strategy/nodes cells for the same model+hardware collapse into one required unit",
+            "metadata": ["quant", "strategy", "nodes", "variant", "verified"],
+            "unverified": "counted_with_verified_false",
+            "no_recipe": "allowed_not_required",
+            "dynamic_no_static": "excluded",
+            "excludes": ["dynamic_no_static_cells"],
+            "ci_semantics": "dedicated decides pass/fail; shared coverage only; no dedicated+shared => shared_only; required with no CI coverage => missing",
+            "pending_note": "P-09 formal business confirmation remains pending; matrix/required are provisional under P-11",
+        }
+    else:
+        required_rules = {
+            "pending": resolved_config.required_cells_pending,
+            "provisional_basis": "all_static_a3_a5_cells_from_all_matched_recipes",
+            "excludes": ["a2", "dynamic_no_static_cells"],
+            "pending_id": "P-09",
+        }
     rules = {
         "status": {
             "window_days": resolved_config.window_days,
@@ -1832,15 +2289,10 @@ def collect_day0(
             # P-02 answered: workflows are confirmed; mapping is per-model config.
             "workflows_pending": False,
             "mapping": "configured",
-            "coverage_basis": "mapping_dims_or_hardware",
+            "coverage_basis": "model_hw_p11" if p11_rule else "mapping_dims_or_hardware",
             "ci_source": "nightly-ci run details",
         },
-        "required_cells": {
-            "pending": resolved_config.required_cells_pending,
-            "provisional_basis": "all_static_a3_a5_cells_from_all_matched_recipes",
-            "excludes": ["a2", "dynamic_no_static_cells"],
-            "pending_id": "P-09",
-        },
+        "required_cells": required_rules,
         "model_list": {
             "pending": resolved_config.model_list_pending,
             "provisional": models_provisional,
@@ -1912,6 +2364,8 @@ def collect_day0(
         "warnings": warnings,
         "available": available,
         "models_provisional": models_provisional,
+        "required_rule": resolved_config.required_rule,
+        "required_cells_provisional": bool(resolved_config.required_cells_provisional),
         "families": families,
         "statuses": list(STATUS_ENUM),
         "models": records,

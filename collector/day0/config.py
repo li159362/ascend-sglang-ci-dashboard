@@ -94,22 +94,30 @@ PENDING_DEFAULT_IDS: dict[str, str] = {
     "required_cells": "P-09",
     "checkpoint_source": "P-03",
 }
+REQUIRED_RULES: tuple[str, ...] = ("model_hw_p11", "quant_cell_p09")
+DEFAULT_REQUIRED_RULE = "model_hw_p11"
+
 PENDING_DEFAULT_DESCRIPTIONS: dict[str, str] = {
     "model_list": "Which models, families, variants and aliases should Day-0 show? The current provisional list (if configured) is temporary; final P-01 and P-10 are pending. No recipe model is added automatically.",
     "required_cells": (
         "When a model has multiple recipe options, which recipe/cells must be covered? "
         "Do all static A3/A5 cells count as required? Do the 4 unverified cells count? "
-        "How should runModes=python / dynamic cells be handled?"
+        "How should runModes=python / dynamic cells be handled? Formal business confirmation "
+        "(P-09) is still pending; a temporary user rule (P-11) is in effect."
     ),
     "checkpoint_source": "Fixed checkpoint list/source; links only, with no download or availability verification.",
 }
 PENDING_DEFAULT_CURRENT_HANDLING: dict[str, str] = {
     "model_list": "Model list is pending (P-01 final / P-10 provisional list). Any configured provisional list is shown for information only; no recipe model is added automatically. The recipe parser runs for readiness statistics only.",
     "required_cells": (
-        "Provisional only: required cells are all static A3/A5 cells from all matched recipes "
-        "(14 recipes / 40 NPU cells, 36 verified / 4 unverified). Dynamic / no-static-cell A3/A5 "
-        "recipes (6) and A2 are excluded. The recipe parser readiness stats are shown, but no final "
-        "required-cell coverage is claimed."
+        "Formal P-09 business confirmation is pending; temporary P-11 rule (2026-12-26): required "
+        "is model/submodel + hardware when the matched recipe has that hardware (hardware scope "
+        "A2/A3/A5; A2 is not excluded; current 13 provisional models fall on A3/A5). Multiple "
+        "quant/strategy/nodes cells for the same model+hardware collapse into one required unit; "
+        "unverified cells count with verified=false; dynamic/no-static-cell recipes are excluded; "
+        "no-recipe models are allowed. The recipe parser readiness stats (14 recipes / 40 NPU "
+        "cells, 36 verified / 4 unverified) are readiness only. Matrix/required are provisional "
+        "(P-11), not final."
     ),
     "checkpoint_source": "Checkpoint module pending; recipe modelNames candidates are recorded by the parser as unverified and are not used as model checkpoints.",
 }
@@ -134,9 +142,13 @@ class Day0Config:
     # P-02 answered: workflows are confirmed. Kept as metadata for compatibility;
     # it no longer creates a pending key or keeps CI statuses pending.
     workflows_pending: bool = False
-    # P-09 pending by default: required recipe cells are provisional until business
-    # confirms which recipe/cells are required when a model has multiple options.
+    # P-09 formal business confirmation pending by default: keeps P-09 in the
+    # pending list/notes. ``required_rule`` decides whether coverage is computed
+    # provisionally under the temporary P-11 model+hardware rule (default) or
+    # under the legacy P-09 quant-cell provisional rule.
     required_cells_pending: bool = True
+    required_rule: str = DEFAULT_REQUIRED_RULE
+    required_cells_provisional: bool = False
     # P-10 provisional model list: models are shown as a temporary list while the
     # final P-01 list stays pending. ``model_list_pending`` is true for either an
     # empty or a provisional model list; ``available`` can still be true.
@@ -448,6 +460,17 @@ def parse_config_dict(raw: Any, *, source: str = "<config>") -> Day0Config:
         source,
         "required_cells_pending",
     )
+    required_rule = root.get("required_rule", DEFAULT_REQUIRED_RULE)
+    if not isinstance(required_rule, str) or required_rule not in REQUIRED_RULES:
+        raise _config_error(
+            source,
+            f"required_rule must be one of {', '.join(REQUIRED_RULES)}",
+        )
+    required_cells_provisional = _bool(
+        root.get("required_cells_provisional", required_rule == "model_hw_p11"),
+        source,
+        "required_cells_provisional",
+    )
     models_provisional = _bool(
         root.get("models_provisional", False),
         source,
@@ -530,6 +553,8 @@ def parse_config_dict(raw: Any, *, source: str = "<config>") -> Day0Config:
         shared_only_definition=shared_only_definition,
         workflows_pending=workflows_pending,
         required_cells_pending=required_cells_pending,
+        required_rule=required_rule,
+        required_cells_provisional=required_cells_provisional,
         models_provisional=models_provisional,
         workflow_groups=workflow_groups,
         workflow_aliases=workflow_aliases,
@@ -572,8 +597,10 @@ __all__ = [
     "PENDING_DEFAULT_DESCRIPTIONS",
     "PENDING_DEFAULT_IDS",
     "DEFAULT_PRS_POLICY",
+    "DEFAULT_REQUIRED_RULE",
     "DEFAULT_TESTS_POLICY",
     "PENDING_KEYS",
+    "REQUIRED_RULES",
     "PENDING_LABELS",
     "load_config",
     "parse_config_dict",

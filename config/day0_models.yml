@@ -11,7 +11,8 @@
 #   * `pending` keeps `model_list`, `required_cells`, `checkpoint_source`
 #     (P-01 / P-09 / P-03); P-10 has no separate API pending key;
 #   * `available` is true (rows render) but `model_list_pending` is true;
-#   * `required_cells` coverage stays null/pending (P-09).
+#   * `required_cells` remains a P-09 pending item, while matrix/required data
+#     is computed provisionally under the temporary P-11 model+hardware rule.
 # Never invent a model list or a final required-cell set from the cookbook
 # recipes. The recipe parser still runs and reports readiness statistics only.
 #
@@ -98,11 +99,13 @@ models:
     recipes:
       - docs/src/snippets/configs/deepseek-ai/deepseek-v4.jsx
     ci:
+    ci:
       suites:
-        - nightly-acc-test-4-npu-a5
-        - extra-c-acc-test-16-npu-a3
         - {suite: multi-node-poc, case: deepseek_v4_flash_w8a8_1p1d_16p_in128k_out1k_prefix90_20ms}
         - {suite: multi-node-poc, case: deepseek_v4_flash_0731_w8a8_1p1d_16p_gpqa}
+      shared_suites:
+        - nightly-acc-test-4-npu-a5
+        - extra-c-acc-test-16-npu-a3
     prs:
       base_aliases: ["deepseek-v4", "dsv4"]
       variant_tokens: ["flash"]
@@ -117,6 +120,7 @@ models:
     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/DeepSeek/DeepSeek-V4"
     recipes:
       - docs/src/snippets/configs/deepseek-ai/deepseek-v4.jsx
+    ci:
     ci:
       suites:
         - {suite: multi-node-poc, case: deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa}
@@ -135,6 +139,7 @@ models:
     recipes:
       - docs/src/snippets/configs/deepseek-ai/deepseek-v4_1.jsx
     ci:
+    ci:
       suites:
         - extra-a-test-npu
         - {suite: multi-node-poc-hicache, case: test_npu_deepseek_v4_1_flash_1017_w4a8_1p1d_16p_mooncake}
@@ -148,6 +153,7 @@ models:
     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5.3"
     recipes:
       - docs/src/snippets/configs/zai-org/glm-5.3.jsx
+    ci:
     ci:
       suites:
         - {suite: multi-node-poc, case: glm_5_3_w8a8_1p1d_32p_in128k_out1k_prefix90_20ms}
@@ -167,6 +173,7 @@ models:
     recipes:
       - docs/src/snippets/configs/zai-org/glm-5.3-flash.jsx
     ci:
+    ci:
       suites:
         - {suite: multi-node-poc, case: glm_5_3_flash_w8a8_1p1d_16p_in128k_out1k_prefix100_20ms}
         - {suite: multi-node-poc, case: glm_5_3_flash_w8a8_1p1d_16p_gpqa}
@@ -180,8 +187,10 @@ models:
     family: "GLM"
     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/GLM/GLM-5"
     ci:
+    ci:
       suites:
         - nightly-acc-test-16-npu-a3
+      shared_suites:
         - extra-c-acc-test-16-npu-a3
     prs:
       aliases: ["glm-5-top64", "glm5-top64", "glm-5 top64", "glm5 top64"]
@@ -194,7 +203,9 @@ models:
     recipes:
       - docs/src/snippets/configs/zai-org/glm-5.2.jsx
     ci:
-      suites:
+    ci:
+      suites: []
+      shared_suites:
         - nightly-test-2-npu-a3
         - extra-b-test-2-npu-a3
     prs:
@@ -207,6 +218,7 @@ models:
     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/Moonshotai/Kimi-K3"
     recipes:
       - docs/src/snippets/configs/moonshotai/kimi-k3.jsx
+    ci:
     ci:
       suites:
         - {suite: multi-node-mix-poc, case: kimi_k3_w4a8_32p_gpqa}
@@ -224,9 +236,11 @@ models:
     family: "Qwen"
     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.6"
     ci:
+    ci:
       suites:
-        - nightly-perf-test-2-npu-a3
         - nightly-perf-test-4-npu-a3
+      shared_suites:
+        - nightly-perf-test-2-npu-a3
         - nightly-acc-test-2-npu-a3
         - extra-c-perf-test-2-npu-a3
     prs:
@@ -242,7 +256,9 @@ models:
     family: "Qwen"
     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.6"
     ci:
-      suites:
+    ci:
+      suites: []
+      shared_suites:
         - nightly-perf-test-2-npu-a3
         - nightly-acc-test-2-npu-a3
         - extra-c-perf-test-2-npu-a3
@@ -259,6 +275,7 @@ models:
     family: "Qwen"
     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3.5"
     ci:
+    ci:
       suites:
         - nightly-perf-test-16-npu-a3
         - extra-c-perf-test-16-npu-a3
@@ -272,7 +289,9 @@ models:
     family: "Qwen"
     cookbook_url: "https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen3"
     ci:
-      suites:
+    ci:
+      suites: []
+      shared_suites:
         - nightly-test-8-npu-a3
         - extra-b-test-8-npu-a3
     prs:
@@ -284,9 +303,11 @@ models:
     family: "MoonshotAI"
     cookbook_url: null
     ci:
+    ci:
       suites:
-        - nightly-acc-test-2-npu-a3
         - extra-c-acc-test-2-npu-a3
+      shared_suites:
+        - nightly-acc-test-2-npu-a3
     prs:
       aliases: ["moonlight", "moonlight-16b-a3b"]
     tests:
@@ -327,6 +348,14 @@ tests:
   manual_prefixes: ["full-"]
   include_full_manual: true
 
+# P-09 formal business confirmation remains pending. The temporary user rule
+# P-11 (2026-12-26) computes required units at model/submodel + hardware
+# granularity (A2/A3/A5; A2 not excluded; multiple quant/strategy/nodes cells
+# collapse into one required unit; unverified cells count; dynamic/no-static
+# recipes excluded; no-recipe models allowed). Matrix/required are provisional.
+required_rule: model_hw_p11
+required_cells_provisional: true
+#
 # P-09 pending. Required recipe cells are currently derived provisionally as ALL
 # static A3/A5 cells from all matched recipes (14 recipes / 40 NPU cells, 36
 # verified / 4 unverified); dynamic/no-static-cell A3/A5 recipes (6) and A2 are
@@ -420,7 +449,8 @@ pending:
       Provisional list of 13 models that have dedicated tests in the three
       Day-0 workflows is shown temporarily (P-10); it is NOT the final P-01
       list. No recipe model is added automatically. The recipe parser runs for
-      readiness statistics only; required cells stay pending (P-09).
+      readiness statistics only; required/matrix data is provisional under P-11
+      while formal P-09 stays pending.
     resolution: >-
       Confirm the final model list (P-01/P-10) in config/day0_models.yml,
       update recipes/CI mappings, then set models_provisional: false. The
@@ -436,14 +466,18 @@ pending:
       cells count? How should runModes=python / dynamic cells be handled?
     impact: >-
       Defines which recipe cells are required and therefore the required-cell
-      coverage / "recipe cells with CI" summary. Until answered, required-cell
-      coverage is not final and stays pending/null.
+      coverage / "recipe cells with CI" summary. Until formally answered, the
+      matrix/required data is provisional (P-11) and is not final.
     current_handling: >-
-      Provisional only: required cells are all static A3/A5 cells from all
-      matched recipes (14 recipes / 40 NPU cells, 36 verified / 4 unverified).
-      Dynamic / no-static-cell A3/A5 recipes (6) and A2 are excluded. The recipe
-      parser readiness stats are shown, but no final required-cell coverage is
-      claimed.
+      Formal P-09 business confirmation is pending; temporary P-11 rule
+      (2026-12-26): required is model/submodel + hardware when the matched
+      recipe has that hardware (hardware scope A2/A3/A5; A2 is not excluded;
+      current 13 provisional models fall on A3/A5). Multiple quant/strategy/nodes
+      cells for the same model+hardware collapse into one required unit;
+      unverified cells count with verified=false; dynamic/no-static-cell recipes
+      are excluded; no-recipe models are allowed. The recipe parser readiness
+      stats (14 recipes / 40 NPU cells, 36 verified / 4 unverified) are readiness
+      only. Matrix/required are provisional (P-11), not final.
     resolution: >-
       Confirm which recipe/cells are required when a model has multiple recipe
       options (or that all static A3/A5 cells count), whether the 4 unverified

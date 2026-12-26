@@ -57,7 +57,9 @@ def test_shipped_config_is_provisional_and_pending():
     # P-02 answered: workflows are confirmed; P-09/P-03 remain pending; P-10 is
     # recorded in copy/rules but P-01/P-09/P-03 remain the API pending keys.
     assert config.workflows_pending is False
-    assert config.required_cells_pending is True
+    assert config.required_cells_pending is True  # P-09 formal pending (P-11 provisional rule)
+    assert config.required_rule == "model_hw_p11"
+    assert config.required_cells_provisional is True
     assert config.checkpoint_source_pending is True
     assert config.pending_keys() == ("model_list", "required_cells", "checkpoint_source")
     assert config.window_days == 14
@@ -113,8 +115,10 @@ def test_shipped_config_is_provisional_and_pending():
     assert "runModes=python" in p09["description"]
     assert "14 recipes / 40 NPU cells" in p09["current_handling"]
     assert "36 verified / 4 unverified" in p09["current_handling"]
-    assert "Dynamic / no-static-cell A3/A5 recipes (6)" in p09["current_handling"]
-    assert "A2 are excluded" in p09["current_handling"]
+    assert "temporary P-11 rule" in p09["current_handling"]
+    assert "model/submodel + hardware" in p09["current_handling"]
+    assert "A2 is not excluded" in p09["current_handling"]
+    assert "Matrix/required are provisional (P-11), not final." in p09["current_handling"]
     assert "required_cells_pending: false" in p09["resolution"]
 
     by_key = {m["key"]: m for m in config.models}
@@ -166,35 +170,67 @@ def test_shipped_config_is_provisional_and_pending():
         ("kimi-k3", "multi-node-poc-hicache", "test_npu_kimi_k3_1p1d_mooncake_dummy"),
         ("qwen3.5-397b", "multi-node-poc-hicache", "test_npu_qwen3_5_397b_w4a8_1p1d_16p_mooncake"),
     }
-    # Direct suites are present where requested; manual full-* suites are never mapped.
-    direct_suites = {
+    # P-11 dedicated/shared split: suites decide pass/fail; shared_suites are
+    # coverage only. 22 dedicated / 14 shared (36 total); manual full-* never mapped.
+    direct_dedicated = {
         m["key"]: [entry for entry in ((m.get("ci") or {}).get("suites") or []) if isinstance(entry, str)]
         for m in config.models
     }
-    assert direct_suites["deepseek-v4-flash"] == ["nightly-acc-test-4-npu-a5", "extra-c-acc-test-16-npu-a3"]
-    assert direct_suites["deepseek-v4.1-flash"] == ["extra-a-test-npu"]
-    assert direct_suites["glm-5-top64-pruned"] == ["nightly-acc-test-16-npu-a3", "extra-c-acc-test-16-npu-a3"]
-    assert direct_suites["glm-5.2"] == ["nightly-test-2-npu-a3", "extra-b-test-2-npu-a3"]
-    assert direct_suites["qwen3.6-27b"] == [
-        "nightly-perf-test-2-npu-a3",
-        "nightly-perf-test-4-npu-a3",
-        "nightly-acc-test-2-npu-a3",
-        "extra-c-perf-test-2-npu-a3",
-    ]
-    assert direct_suites["qwen3.6-35b-a3b"] == [
-        "nightly-perf-test-2-npu-a3",
-        "nightly-acc-test-2-npu-a3",
-        "extra-c-perf-test-2-npu-a3",
-    ]
-    assert direct_suites["qwen3.5-397b"] == ["nightly-perf-test-16-npu-a3", "extra-c-perf-test-16-npu-a3"]
-    assert direct_suites["qwen3-8b"] == ["nightly-test-8-npu-a3", "extra-b-test-8-npu-a3"]
-    assert direct_suites["moonshotai-moonlight-16b-a3b"] == ["nightly-acc-test-2-npu-a3", "extra-c-acc-test-2-npu-a3"]
+    shared = {
+        m["key"]: list((m.get("ci") or {}).get("shared_suites") or [])
+        for m in config.models
+    }
+    assert direct_dedicated == {
+        "deepseek-v4-flash": [],
+        "deepseek-v4-pro": [],
+        "deepseek-v4.1-flash": ["extra-a-test-npu"],
+        "glm-5.3": [],
+        "glm-5.3-flash": [],
+        "glm-5-top64-pruned": ["nightly-acc-test-16-npu-a3"],
+        "glm-5.2": [],
+        "kimi-k3": [],
+        "qwen3.6-27b": ["nightly-perf-test-4-npu-a3"],
+        "qwen3.6-35b-a3b": [],
+        "qwen3.5-397b": ["nightly-perf-test-16-npu-a3", "extra-c-perf-test-16-npu-a3"],
+        "qwen3-8b": [],
+        "moonshotai-moonlight-16b-a3b": ["extra-c-acc-test-2-npu-a3"],
+    }
+    assert shared == {
+        "deepseek-v4-flash": ["nightly-acc-test-4-npu-a5", "extra-c-acc-test-16-npu-a3"],
+        "deepseek-v4-pro": [],
+        "deepseek-v4.1-flash": [],
+        "glm-5.3": [],
+        "glm-5.3-flash": [],
+        "glm-5-top64-pruned": ["extra-c-acc-test-16-npu-a3"],
+        "glm-5.2": ["nightly-test-2-npu-a3", "extra-b-test-2-npu-a3"],
+        "kimi-k3": [],
+        "qwen3.6-27b": ["nightly-perf-test-2-npu-a3", "nightly-acc-test-2-npu-a3", "extra-c-perf-test-2-npu-a3"],
+        "qwen3.6-35b-a3b": ["nightly-perf-test-2-npu-a3", "nightly-acc-test-2-npu-a3", "extra-c-perf-test-2-npu-a3"],
+        "qwen3.5-397b": [],
+        "qwen3-8b": ["nightly-test-8-npu-a3", "extra-b-test-8-npu-a3"],
+        "moonshotai-moonlight-16b-a3b": ["nightly-acc-test-2-npu-a3"],
+    }
+    dedicated_count = sum(
+        len((m.get("ci") or {}).get("suites") or []) for m in config.models
+    )
+    shared_count = sum(len((m.get("ci") or {}).get("shared_suites") or []) for m in config.models)
+    assert (dedicated_count, shared_count) == (22, 14)
     all_suites = [
         entry if isinstance(entry, str) else entry["suite"]
         for m in config.models
         for entry in ((m.get("ci") or {}).get("suites") or [])
+        + ((m.get("ci") or {}).get("shared_suites") or [])
     ]
+    assert len(all_suites) == 36
     assert not any(suite.startswith("full-") for suite in all_suites)
+    # Shared-only models have no dedicated suites.
+    for key in ("glm-5.2", "qwen3.6-35b-a3b", "qwen3-8b"):
+        assert not (by_key[key].get("ci") or {}).get("suites")
+        assert (by_key[key].get("ci") or {}).get("shared_suites")
+    # Flash A5 and Top64 extra-c are shared coverage only; A3 multi-node cases
+    # and the dedicated perf/acc suites stay in suites.
+    flash_suites = (by_key["deepseek-v4-flash"].get("ci") or {}).get("suites") or []
+    assert len(flash_suites) == 2 and all(isinstance(e, dict) and e["suite"] == "multi-node-poc" for e in flash_suites)
 
     # Cookbook page URLs (docs.sglang.io) vs GitHub recipe source; Moonlight has
     # no cookbook page (null).
@@ -379,6 +415,35 @@ def test_workflows_are_no_longer_a_pending_key_even_if_legacy_flag_is_set():
     assert config.workflows_pending is True  # parsed metadata only
     assert config.pending_keys() == ()
     assert config.pending_details() == []
+
+
+def test_required_rule_p11_defaults_and_legacy_mode():
+    raw = base_config([])
+    raw.pop("required_rule", None)
+    raw.pop("required_cells_provisional", None)
+    config = parse_config_dict(raw)
+    assert config.required_rule == "model_hw_p11"
+    assert config.required_cells_provisional is True
+    assert config.required_cells_pending is True
+
+    legacy = base_config([], required_rule="quant_cell_p09")
+    config_legacy = parse_config_dict(legacy)
+    assert config_legacy.required_rule == "quant_cell_p09"
+    assert config_legacy.required_cells_provisional is False
+
+    explicit = base_config([], required_rule="model_hw_p11")
+    explicit["required_cells_provisional"] = False
+    assert parse_config_dict(explicit).required_cells_provisional is False
+
+    for bad in ("amd_quant_cell", "", 3, "MODEL_HW_P11"):
+        data = base_config([])
+        data["required_rule"] = bad
+        with pytest.raises(Day0ConfigError, match="required_rule"):
+            parse_config_dict(data)
+    bad_flag = base_config([])
+    bad_flag["required_cells_provisional"] = "yes"
+    with pytest.raises(Day0ConfigError, match="required_cells_provisional"):
+        parse_config_dict(bad_flag)
 
 
 def test_required_cells_pending_defaults_true_and_can_be_disabled():
