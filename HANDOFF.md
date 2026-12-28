@@ -545,3 +545,10 @@ NEXT_SESSION_PROMPT.md
 - 用户要求：**暂时去掉 auto-rerun 能力**；NPU v1 不调用 rerun API、不 dispatch workflow；AMD 图已注明 AMD 有、NPU v1 不启用；bot README/decisions/ground-rules 已明确禁止。
 - 下一步 Phase 1：自动采集两 workflow 的 facts/ledger（test file+function+error、history、stable IDs）；再 Phase 2 notes+校验+issue。
 - 看板仓库改动（docs/图/本记录）本地 commit，**未 push**；bot 仓库已 push。
+
+**NPU AI Phase 1（2026-12-28，bot repo 5e6401/4ce8214，已 push）**
+- 只读 facts/ledger：
+pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+error；历史 last pass/first fail+compare；tests 8 passed；无 AI/issue/rerun/dispatch/流水线改动。
+- 真实：run 52134850847 → 4 test problems（test-8 GSM8K 0.82<0.86 attempts2，last pass 51972598113，first fail 52134850847，101 commits；Kimi/DeepSeek Pro 多机）；run 52254540360 → 1 test problem（R645ef31d）。产物 bot repo phase1/、docs/phase1-facts.md。
+- 限制：history 以同 job success 视 test pass（新测试待 Phase 2 校验）；部分 script 失败只有 generic error；无 step:line anchor；compare 仅前 20 commits；仅 scheduled/main。
+- 下一步 Phase 2：OpenCode notes（用 facts/evidence）+ JSON 校验 + daily issue dry-run；仍不 auto-rerun、不评论 PR、不改流水线。

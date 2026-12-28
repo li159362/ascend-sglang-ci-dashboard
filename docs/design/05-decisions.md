@@ -188,3 +188,17 @@ ightly-test-8-npu-a3 Qwen3-30B-A3B GSM8K 0.85/0.82 < 0.86）；手工 facts/evid
 - **Phase 0 缺口**：事实层/历史/证据包需 Phase 1 自动化；需定义 day status 规则；evidence 加 log line anchor；agent stdout 统一 UTF-8；可选文件 previous-summary.md 需空文件/缺省处理。
 - **下一步**：Phase 1 做两 workflow 的 facts/ledger 自动采集与测试级解析；Phase 2 接 OpenCode notes + 代码校验 + daily issue（dry-run/manual）；Phase 3 看板填 AMD 三个空位；Phase 4 扩 workflow/可选能力。
 - 流程图：docs/design/amd-analysis-flow.png（已注明 AMD 有 auto-rerun，NPU v1 不启用）。
+
+### 13.1 Phase 1 最小 facts/ledger 完成（2026-12-28，bot repo 5e6401/4ce8214）
+
+- 范围：
+ightly-test-npu.yml + 
+ightly-pr-test-npu.yml；只读 GitHub GET + 日志；无 AI、无 issue、无 rerun/dispatch/流水线改动。
+- 实现：
+pu_ci_bot/{github,logs,facts,config,cli}.py；test-level parser（过滤 framework/helper 帧、assertion 优先、重试去重、script/infra 分流）；历史 last pass/first fail + compare；tests 8 passed。
+- 真实结果：
+  - run 52134850847（scheduled main）：4 failed jobs → 4 个 test problem；全部 
+ew；R6b87cc72（test_npu_eplb...::test_gsm8k，attempts 2，0.82<0.86）last pass 51972598113（5e7e60ed1a）→ first fail 52134850847（699b344fc7），101 commits；check-all-jobs 排除。
+  - run 52254540360（nightly-pr scheduled main）：1 failed job → 1 test problem R645ef31d（test_npu_ascend_backend.py::test_sliding_window...，AttributeError modelslim_cache_layout），new。
+- 已知限制：history 以同 job success 视为 test pass（新测试需 Phase 2 校验 test 创建时间）；脚本失败部分只有 generic error（Kimi GPQA）；无 step:line anchor；compare 只列前 20/101 commits；v1 仅 scheduled/main，不含 PR event；无 issue/AI。
+- 产物：bot repo phase1/、docs/phase1-facts.md；下一步 Phase 2（OpenCode notes + 代码校验 + daily issue dry-run）。
