@@ -202,3 +202,9 @@ ew；R6b87cc72（test_npu_eplb...::test_gsm8k，attempts 2，0.82<0.86）last pa
   - run 52254540360（nightly-pr scheduled main）：1 failed job → 1 test problem R645ef31d（test_npu_ascend_backend.py::test_sliding_window...，AttributeError modelslim_cache_layout），new。
 - 已知限制：history 以同 job success 视为 test pass（新测试需 Phase 2 校验 test 创建时间）；脚本失败部分只有 generic error（Kimi GPQA）；无 step:line anchor；compare 只列前 20/101 commits；v1 仅 scheduled/main，不含 PR event；无 issue/AI。
 - 产物：bot repo phase1/、docs/phase1-facts.md；下一步 Phase 2（OpenCode notes + 代码校验 + daily issue dry-run）。
+### 13.2 Phase 2 dry-run 完成（2026-12-28，bot repo 0be996）
+
+- facts → evidence context → OpenCode deepseek/deepseek-v4-pro → 代码校验 → 本地 issue.md；未发布 issue/PR 评论/未 rerun/未改流水线。
+- run 52134850847：4 problems；notes 覆盖 4；validation errors=0/warnings=0/downgraded=0/dropped=0；hypothesis 全 LOW；无 suspect/fix；day RED；prompt 首轮 P1 占位 key 已修（改 R ID）重跑 0 dropped。
+- 产物 bot repo phase2/dry-run-2026-12-27/、docs/phase2-dry-run.md；tests 16 passed。
+- 下一步 Phase 3：dry-run review → daily issue 发布（仅 bot 自己的 issue）→ 看板 exporter + AMD 三个空位；auto-rerun/PR 评论仍不做。

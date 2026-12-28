@@ -552,3 +552,10 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 - 真实：run 52134850847 → 4 test problems（test-8 GSM8K 0.82<0.86 attempts2，last pass 51972598113，first fail 52134850847，101 commits；Kimi/DeepSeek Pro 多机）；run 52254540360 → 1 test problem（R645ef31d）。产物 bot repo phase1/、docs/phase1-facts.md。
 - 限制：history 以同 job success 视 test pass（新测试待 Phase 2 校验）；部分 script 失败只有 generic error；无 step:line anchor；compare 仅前 20 commits；仅 scheduled/main。
 - 下一步 Phase 2：OpenCode notes（用 facts/evidence）+ JSON 校验 + daily issue dry-run；仍不 auto-rerun、不评论 PR、不改流水线。
+
+**NPU AI Phase 2 dry-run（2026-12-28，bot repo 0be996，已 push）**
+- facts → .ci-context → OpenCode deepseek/deepseek-v4-pro → 代码校验 → 本地 issue.md；**未创建 issue、未评论 PR、未 rerun/dispatch、未改流水线**。
+- 真实：phase1/facts-52134850847.json（4 test problems）→ notes 覆盖 4 个（R26166e8d/R6b87cc72/R9bfccee5/Rcd40d610）；validation errors=0/warnings=0/downgraded=0/dropped=0；全部 hypothesis LOW、无 suspect/fix；day RED。
+- 产物：bot repo phase2/dry-run-2026-12-27/（context、opencode-output、notes、validation、issue.md）、docs/phase2-dry-run.md；tests 16 passed。
+- 发现并修复：首轮 prompt 示例用 P1 导致 notes keys 不匹配被 drop；已改为 R1234abcd 并明确使用 problems.md 的 ID；重跑 0 dropped。
+- 下一步 Phase 3：review dry-run → 发布 daily issue（bot 自己 issue）+ 看板 exporter + 填 AMD 三个空位；仍无 auto-rerun/PR 评论。
