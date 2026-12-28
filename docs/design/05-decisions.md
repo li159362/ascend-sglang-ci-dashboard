@@ -208,3 +208,10 @@ ew；R6b87cc72（test_npu_eplb...::test_gsm8k，attempts 2，0.82<0.86）last pa
 - run 52134850847：4 problems；notes 覆盖 4；validation errors=0/warnings=0/downgraded=0/dropped=0；hypothesis 全 LOW；无 suspect/fix；day RED；prompt 首轮 P1 占位 key 已修（改 R ID）重跑 0 dropped。
 - 产物 bot repo phase2/dry-run-2026-12-27/、docs/phase2-dry-run.md；tests 16 passed。
 - 下一步 Phase 3：dry-run review → daily issue 发布（仅 bot 自己的 issue）→ 看板 exporter + AMD 三个空位；auto-rerun/PR 评论仍不做。
+### 13.3 Phase 3 发布/导出/看板（2026-12-28）
+
+- Bot：`publish` CLI + `IssueClient`；只允许写 `li159362/*`，拒绝 `sgl-project/*`；幂等 upsert；无 rerun/dispatch/PR 评论；发布 issue #1（`[CI Monitor] NPU Daily Report - 2026-12-27`）。
+- 导出：`ai-report-v1` + `index.json`；dashboard tracked 源 `ai-reports/`；`build_site.py` 复制到 `site/api/nightly-ci/ai-report/`，保证 deploy 后页面有数据。
+- Dashboard：`3abac2d` 填 Cause & Fix PRs、CI Monitor Daily Report、CI Failures by PR Author、issue 链接/日期切换、run→report 链接、job Cause/In-flight；`prs:[]`/`authors:[]` 诚实空态；主仓/其他页面未改。
+- 模型：用户要求 DeepSeek-V4.1-Flash 火山AI网关；本地无 Volcano provider，free/flash 运行超时；首期 issue 用 `deepseek/deepseek-v4-pro` notes，待配置后替换并 PATCH issue #1。
+- 验证：pytest 1082/4；Node 86；真实 AI 卡 smoke 21/21 + 合成 run 映射 21/21。

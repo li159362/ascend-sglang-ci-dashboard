@@ -57,8 +57,8 @@ NVIDIA pipelines were added; Coverage's NVIDIA test comparison and real PR/commi
 
 The bot repo (`li159362/ascend-sglang-ci-bot`) publishes one CI Monitor daily issue per UTC day and exports
 report JSON; the dashboard only reads those files and never generates AI text, comments on PRs, reruns or
-dispatches anything. Files live under `site/api/nightly-ci/ai-report/` (site/ is untracked; root copies the
-real export there):
+dispatches anything. Source files are tracked in `ai-reports/`; `scripts/build_site.py` copies them to
+`site/api/nightly-ci/ai-report/` on local build and deploy (`site/` itself stays untracked):
 
 - `index.json` — published dates (newest first), `latest`, `source_issue_repo` and each date's bot issue
   metadata (`number`, `url`, `status`, `updated_at`).
@@ -90,12 +90,15 @@ The page fetches `index.json` and the selected report (tries `ai-report-<date>.j
 
 **Files/data**: committed test data is `tests/fixtures/ai-report/{2026-12-27.json,index.json}` (the
 contract-shaped sample built from the bot dry-run: 4 problems, `prs: []`, `board.authors: []`); the real
-export is copied by root to `site/api/nightly-ci/ai-report/` as `ai-report-<date>.json` + `index.json`
+source export lives in tracked `ai-reports/` (copied to `site/api/nightly-ci/ai-report/` by build_site) as `ai-report-<date>.json` + `index.json`
 (a leftover `<date>.json` sample never shadows it). `site/` is untracked/ignored, so local sample files are
 not committed. The builder is `scripts/build_ai_report_index.py` (accepts both names, prefers
 `ai-report-<date>.json`); tests are `tests/js/nightly-ai-report.test.mjs`,
 `tests/unit/test_ai_report_index.py` and `tests/contract/test_ai_report_contract.py` (the last also validates
 the live `site/` export when present).
+
+
+**Live data (2026-12-28)**: bot issue #1 — <https://github.com/li159362/ascend-sglang-ci-bot/issues/1> (`[CI Monitor] NPU Daily Report - 2026-12-27`, label `ci-monitor`); exported `ai-reports/ai-report-2026-12-27.json` + `ai-reports/index.json`; 4 problems, `prs: []`, `board.authors: []` (honest empty). **Model note**: user asked to test DeepSeek-V4.1-Flash via 火山AI网关; the local OpenCode config currently has no Volcano provider and the free/flash runs hung, so issue #1 used the existing `deepseek/deepseek-v4-pro` notes. Rerun `draft`/`publish` with the Volcano model once the user provides the provider config; issue #1 is idempotently PATCHed and `ai-reports/` refreshed.
 
 **Verification (2026-12-28)**: `pytest` **1082 passed, 4 skipped**; Node **86 passed**
 (`nightly-render` 46, `nightly-ai-report` 16, `npu-prs-render` 24);

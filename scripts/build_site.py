@@ -43,6 +43,7 @@ from jinja2 import (
 )
 
 DEFAULT_WEB_DIR = "web"
+DEFAULT_AI_REPORTS_DIR = Path(__file__).resolve().parents[1] / "ai-reports"
 DEFAULT_SITE_DIR = "site"
 DEFAULT_CONFIG_PATH = "config/app.yml"
 DEFAULT_WINDOW_DAYS = 7
@@ -388,6 +389,11 @@ def build_site(
 
     site_path.mkdir(parents=True, exist_ok=True)
     _replace_static(static_dir, site_path / "static")
+    # AI-report source files are committed under ai-reports/ (the bot repo
+    # publishes them); copy them into the static API in both local builds and
+    # the deploy workflow. Missing dir is fine (cards stay pending).
+    if DEFAULT_AI_REPORTS_DIR.is_dir():
+        shutil.copytree(DEFAULT_AI_REPORTS_DIR, site_path / "api" / "nightly-ci" / "ai-report", dirs_exist_ok=True)
     for output_path, document in rendered:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(document, encoding="utf-8", newline="\n")

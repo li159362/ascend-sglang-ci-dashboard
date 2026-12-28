@@ -559,3 +559,9 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 - 产物：bot repo phase2/dry-run-2026-12-27/（context、opencode-output、notes、validation、issue.md）、docs/phase2-dry-run.md；tests 16 passed。
 - 发现并修复：首轮 prompt 示例用 P1 导致 notes keys 不匹配被 drop；已改为 R1234abcd 并明确使用 problems.md 的 ID；重跑 0 dropped。
 - 下一步 Phase 3：review dry-run → 发布 daily issue（bot 自己 issue）+ 看板 exporter + 填 AMD 三个空位；仍无 auto-rerun/PR 评论。
+
+**NPU AI Phase 3（2026-12-28，bot repo `ea34e07` + dashboard `3abac2d`，已 push/deploy）**
+- Bot 发布 issue #1：<https://github.com/li159362/ascend-sglang-ci-bot/issues/1>（`[CI Monitor] NPU Daily Report - 2026-12-27`，label `ci-monitor`）；仅个人仓 `li159362/*`；`sgl-project/*` 写入被代码硬拒绝；无 sglang 修改；无 rerun/dispatch/PR 评论。
+- Dashboard：`ai-reports/` 为 tracked 源；`build_site.py` 构建时复制到 `site/api/nightly-ci/ai-report/`；page 填 3 个 AMD 卡（Cause & Fix / Daily Report / PR Author）+ issue 链接/日期切换/Job Cause/In-flight；首期 `prs:[]`、`board.authors:[]` 显示诚实空态。
+- 模型说明：用户要求 DeepSeek-V4.1-Flash 火山AI网关；本地 OpenCode 无 Volcano provider，free/flash 运行卡住；issue #1 暂用 `deepseek/deepseek-v4-pro` 的 notes；用户给配置后 `draft`/`publish` 重跑并 PATCH #1 + 刷新 `ai-reports/`。
+- 验证：pytest 1082/4；Node 86；真实 AI 卡浏览器 smoke 21/21；dashboard commit 3abac2d + root build/ai-reports commit；待 push/deploy 本 commit。
