@@ -170,3 +170,21 @@
 - **状态语义**：required 无 dedicated 且有 shared 覆盖 → `shared_only`（如 GLM-5.2 A3、DeepSeek-V4 Flash A5）；required 且无任何覆盖 → `missing`（5 个 A5/Pro 无覆盖）；有 dedicated + shared → dedicated 决定 pass/fail。此语义替换 §12 第 7 条“required 但无 dedicated → missing”的简单表述。
 - **页面**：行显示 required units covered/gaps/shared-only、model job/shared job 计数、failing 提示；detail 改为 A2/A3/A5 hardware matrix（recipe metadata、required、dedicated/shared jobs、cell tests、status）；footnote 记录 P-11/P-09；PRs、NPU tests、cookbook 不变。
 - **验证**：全量 **1046 passed, 4 skipped**（含并发 Coverage 未提交编辑的 1 个测试）；Node 68；Day-0 110 passed/1 skipped；Nightly 576 passed/2 skipped；真实 smoke 146/146；fixture 33/33；P-09 22/22。
+
+## 13. 2026-12-28 NPU AI 分析启动（A/B/C/D + Phase 0）
+
+用户确认按 AMD 当前模式（ledger facts + Daily Summary Notes）启动 NPU AI 分析：
+
+- **A**：新建独立 public bot 仓库 li159362/ascend-sglang-ci-bot（<https://github.com/li159362/ascend-sglang-ci-bot>）；issue 与 bot 状态独立，看板仓库保持静态发布。
+- **B**：v1 仅覆盖 
+ightly-test-npu.yml + 
+ightly-pr-test-npu.yml；
+elease-docker-npu-nightly.yml、pr-test-npu.yml 后置。
+- **C**：agent 暂定 **OpenCode**（headless、只读、prompt 文件驱动；不依赖 Claude Code skill）；保持可替换。
+- **D**：临时 owner：**用户 = 业务/规则 owner**；**实现侧 = 工程 owner**；P-08 正式 owner 仍待业务指定。
+- **边界**：v1 不做 auto-rerun、不调用 GitHub rerun API、不 dispatch workflow、不给 sglang PR 评论、不 auto-merge；分析器只读日志；只写 bot 自己的 issue（Phase 2）；不修改任何 NPU 流水线。
+- **Phase 0 完成**（2026-12-28）：选取真实 scheduled-main 失败（run 52134850847 / job 161209963211，
+ightly-test-8-npu-a3 Qwen3-30B-A3B GSM8K 0.85/0.82 < 0.86）；手工 facts/evidence → OpenCode 1.18.30 + deepseek/deepseek-v4-pro 输出合规 JSON（P1、LOW confidence、无 suspect/fix、6 条证据链接、triage）；无发布、无重跑、无流水线改动。报告见 bot repo docs/phase0-poc.md 与 phase0/。
+- **Phase 0 缺口**：事实层/历史/证据包需 Phase 1 自动化；需定义 day status 规则；evidence 加 log line anchor；agent stdout 统一 UTF-8；可选文件 previous-summary.md 需空文件/缺省处理。
+- **下一步**：Phase 1 做两 workflow 的 facts/ledger 自动采集与测试级解析；Phase 2 接 OpenCode notes + 代码校验 + daily issue（dry-run/manual）；Phase 3 看板填 AMD 三个空位；Phase 4 扩 workflow/可选能力。
+- 流程图：docs/design/amd-analysis-flow.png（已注明 AMD 有 auto-rerun，NPU v1 不启用）。

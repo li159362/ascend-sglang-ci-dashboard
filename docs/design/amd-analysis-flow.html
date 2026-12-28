@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AMD CI 分析流程（大白话版）</title>
+<style>
+  :root {
+    --bg: #f4f7fb;
+    --ink: #142033;
+    --muted: #5b6b82;
+    --blue: #2463c7;
+    --blue-bg: #eaf2ff;
+    --green: #147a5a;
+    --green-bg: #e9f7f1;
+    --orange: #b45309;
+    --orange-bg: #fff4e5;
+    --purple: #6d3bbf;
+    --purple-bg: #f3ecff;
+    --teal: #0f6f7a;
+    --teal-bg: #e7f7f9;
+    --line: #dbe4ef;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+    padding: 30px 34px 26px;
+  }
+  .page { max-width: 1860px; margin: 0 auto; }
+  header { margin-bottom: 18px; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 14px; line-height: 1.6; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; font-size: 12.5px; color: #34445a; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .flow {
+    display: grid;
+    grid-template-columns: 1fr 30px 1fr 30px 1fr 30px 1fr 30px 1fr;
+    align-items: stretch;
+    margin-top: 16px;
+  }
+  .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .phase {
+    border-radius: 12px;
+    padding: 10px 13px;
+    color: #fff;
+    font-weight: 700;
+    font-size: 14.5px;
+    letter-spacing: .2px;
+    box-shadow: 0 2px 6px rgba(20,32,51,.12);
+  }
+  .phase small { display: block; font-weight: 400; font-size: 11.5px; opacity: .9; margin-top: 2px; }
+  .phase.p1 { background: linear-gradient(135deg,#2563c9,#3b82e0); }
+  .phase.p2 { background: linear-gradient(135deg,#147a5a,#1c9a73); }
+  .phase.p3 { background: linear-gradient(135deg,#c25a0a,#e07b1e); }
+  .phase.p4 { background: linear-gradient(135deg,#6d3bbf,#8455d6); }
+  .phase.p5 { background: linear-gradient(135deg,#0f6f7a,#14919e); }
+  .card {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--line);
+    border-radius: 10px;
+    padding: 11px 12px 12px;
+    box-shadow: 0 2px 6px rgba(20,32,51,.05);
+    flex: 1;
+  }
+  .card h3 { font-size: 14px; margin: 0 0 5px; line-height: 1.35; }
+  .card p { font-size: 12.3px; line-height: 1.62; margin: 0; color: #2b3b50; }
+  .card p + p { margin-top: 4px; }
+  .card code { font-family: Consolas, "SFMono-Regular", monospace; font-size: 11.4px; background: #f2f5f9; padding: 1px 4px; border-radius: 4px; color: #334155; }
+  .card.trigger { border-left-color: var(--blue); }
+  .card.code { border-left-color: var(--green); }
+  .card.ai { border-left-color: var(--orange); background: #fffdf9; }
+  .card.git { border-left-color: var(--purple); background: #fdfbff; }
+  .card.page { border-left-color: var(--teal); background: #fbfeff; }
+  .card.ai h3 { color: #9a3f00; }
+  .card.code h3 { color: #0f5f46; }
+  .card.trigger h3 { color: #1b4fa3; }
+  .card.git h3 { color: #552b9a; }
+  .card.page h3 { color: #0a5660; }
+  .arrow { display: flex; align-items: center; justify-content: center; color: #7c8ca3; font-size: 24px; font-weight: 700; padding-top: 34px; }
+  .bottom {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 14px;
+    margin-top: 16px;
+  }
+  .note {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 12.3px;
+    line-height: 1.68;
+    color: #2b3b50;
+  }
+  .note b { color: #142033; }
+  .note .tag {
+    display: inline-block;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #fff4e5;
+    color: #9a3f00;
+    margin-right: 5px;
+    font-weight: 700;
+  }
+  .note a { color: #2459a8; text-decoration: none; word-break: break-all; }
+  .source { color: var(--muted); font-size: 11.3px; margin-top: 10px; line-height: 1.6; }
+  .source a { color: #4b6b9c; text-decoration: none; }
+  .kicker { font-size: 11.5px; color: #7a8aa0; margin-top: 4px; }
+  @media print { body { padding: 12px; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>AMD CI 分析流程（大白话版）</h1>
+    <div class="sub">从“CI 失败了”到“工程师看到原因、证据和该做什么”。当前 AMD 的主模式是：<b>代码把事实读准（CI ledger）+ AI 写判断（Summary Notes）+ 代码校验后发到 GitHub issue</b>，再由看板读取。</div>
+    <div class="legend">
+      <span><i class="dot" style="background:#2563c9"></i>触发 / 采集</span>
+      <span><i class="dot" style="background:#147a5a"></i>代码：读事实 / 校验</span>
+      <span><i class="dot" style="background:#d97706"></i>AI：写判断</span>
+      <span><i class="dot" style="background:#6d3bbf"></i>GitHub issue / 状态</span>
+      <span><i class="dot" style="background:#0f6f7a"></i>看板 / 人</span>
+    </div>
+  </header>
+
+  <div class="flow">
+    <!-- 1 -->
+    <div class="col">
+      <div class="phase p1">① 采集<small>找到今天失败的 job</small></div>
+      <div class="card trigger">
+        <h3>每小时开工</h3>
+        <p>GitHub Actions 每小时跑一次 <code>ci-monitor.yml</code>。盯着 AMD 的 PR Test、Nightly、Docker 构建、Miles、AITER Scout 和其他仓的 workflow。</p>
+      </div>
+      <div class="card code">
+        <h3>找出失败 job</h3>
+        <p>看还没结束的 run + 最近 24 小时完成的失败 run；失败 job 一出现就开始处理，不等整个 run 结束。</p>
+      </div>
+    </div>
+    <div class="arrow">→</div>
+
+    <!-- 2 -->
+    <div class="col">
+      <div class="phase p2">② 把失败变成事实<small>先读准，不急着下结论</small></div>
+      <div class="card code">
+        <h3>读日志 → 读成事实</h3>
+        <p><b>CI ledger</b> 用代码读 job log：哪个 test file、哪个 test function、报什么错、哪个 run / commit / 镜像。不是 AI 猜。</p>
+      </div>
+      <div class="card code">
+        <h3>同类失败归成一个问题</h3>
+        <p>同一个 test + 同一个错误归成一组，给内部编号 <code>Rxxx</code>（只给机器看）。再看它是今天新出现、又回来、还是一直在。</p>
+      </div>
+      <div class="card code">
+        <h3>准备证据包</h3>
+        <p>翻上次通过到首次失败的 commit、相关代码、PR、已经开的 fix PR、artifact/配置；整理成“证据”，交给下一步的 AI。</p>
+      </div>
+    </div>
+    <div class="arrow">→</div>
+
+    <!-- 3 -->
+    <div class="col">
+      <div class="phase p3">③ AI 写判断<small>不是替人做决定，是帮人缩小范围</small></div>
+      <div class="card ai">
+        <h3>Claude Code agent 读证据</h3>
+        <p>agent 在自托管 runner 上跑（走 AMD LLM Gateway），按公开的 <b>prompt</b> 去读证据、翻代码、查提交历史，找“可疑 PR / commit”。</p>
+        <p>要写：原因假设、把握多大、反面证据、fix 候选、下一步建议；必须落到 test file + function。Bot 不给优先级。</p>
+      </div>
+      <div class="card ai">
+        <h3>两种跑法</h3>
+        <p><b>当前主模式：</b>ledger 给事实，<b>Daily Summary Notes</b> agent 只写标题、假设、fix/triage 和今天该做什么。</p>
+        <p><b>经典模式：</b>每个失败 job 一个 <b>Job Failure Analysis</b> agent，再做 Cross-Job / Cross-Run / Daily Summary。两种都用 prompt，不用 Claude Code skill。</p>
+      </div>
+    </div>
+    <div class="arrow">→</div>
+
+    <!-- 4 -->
+    <div class="col">
+      <div class="phase p4">④ 代码把关 &amp; 发布<small>AI 可以出错，代码不能乱发</small></div>
+      <div class="card code">
+        <h3>代码校验</h3>
+        <p>检查 SHA/链接；失败表里 log 没出现的行会被丢掉或重查；证据不够的 hypothesis 会把 confidence 降级；suspect/fix 必须符合规则。</p>
+        <p>AI 失败就不发，宁缺毋滥（fail closed）。</p>
+      </div>
+      <div class="card git">
+        <h3>写进 Daily Report issue</h3>
+        <p>每天一个 GitHub issue（bot 仓，label <code>ci-monitor</code>）。</p>
+        <p>正文顶部是 TL;DR + 问题列表；每个 workflow 的详细报告放 comments；还有给机器看的隐藏标记（<code>R</code> 编号、job→问题、suspect PR 证据）。</p>
+        <p><b>Issue 本身就是状态</b>，每小时更新；后面的分析和评论都从它读。</p>
+      </div>
+    </div>
+    <div class="arrow">→</div>
+
+    <!-- 5 -->
+    <div class="col">
+      <div class="phase p5">⑤ 看板 &amp; 人<small>把报告变成能看的页面和行动</small></div>
+      <div class="card page">
+        <h3>导出给看板</h3>
+        <p>AMD dashboard 从 issue 的 body/comments 解析出 <code>daily-report/&lt;date&gt;.json</code>、<code>pr-leaderboard.json</code>。页面读 JSON，不直接读 issue。</p>
+      </div>
+      <div class="card page">
+        <h3>页面展示</h3>
+        <p>Nightly CI 页显示：CI Monitor Daily Report、Cause &amp; Fix PRs、PR leaderboard、issue 外链、Snapshot / 更新时间。</p>
+      </div>
+      <div class="card git">
+        <h3>工程师行动</h3>
+        <p>看 “Today's ask” 决定 review / merge / rerun。Bot 只给建议：不排优先级、不自动批准、不替人做决定。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="bottom">
+    <div class="note">
+      <b>看 issue 时怎么读：</b>正文看“今天 CI 健康吗、有哪些问题”；comments 看每条 workflow 的细节；看 issue 源码（编辑/原始内容）能看到隐藏的机器标记；页脚的 “How this report is generated” 写着置信度和统计规则。<br>
+      <b>置信度：</b><code>FACT</code>（已验证） / <code>HIGH</code>（多条证据） / <code>MEDIUM</code>（一条+时间） / <code>LOW</code>（只有时间） / <code>SPECULATION</code>（猜测）；默认 LOW。<br>
+      <b>重要：</b>“可疑 PR”是带证据和把握程度的假设，不是已经做完 bisect 的结论；只有完成 run 才进趋势。<br>
+      <b>NPU 边界：</b>AMD 另有 auto-rerun（纯网络/基础设施错误先由代码重跑一次）；<b>NPU v1 不启用该能力</b>——分析器只读日志，不触发重跑、不 dispatch、不修改流水线。
+    </div>
+    <div class="note">
+      <span class="tag">示例 issue</span><br>
+      <b>2026-12-27 完整日报：</b><a href="https://github.com/bingxche/sglang-ci-bot/issues/445">bingxche/sglang-ci-bot#445</a>（48 条评论）<br>
+      <b>2026-12-28 实时日报：</b><a href="https://github.com/bingxche/sglang-ci-bot/issues/448">bingxche/sglang-ci-bot#448</a>（更新中）<br>
+      <b>经典逐 job 模式：</b><a href="https://github.com/bingxche/sglang-ci-bot/issues/320">bingxche/sglang-ci-bot#320</a>（2026-11-30）<br>
+      <b>Prompt / 规则：</b><a href="https://github.com/bingxche/sglang-ci-bot/blob/main/agent/ground-rules.md">ground-rules.md</a> · <a href="https://github.com/bingxche/sglang-ci-bot/blob/main/agent/tasks/daily-summary-notes.md">daily-summary-notes.md</a> · <a href="https://github.com/bingxche/sglang-ci-bot/blob/main/agent/tasks/job-failure-analysis.md">job-failure-analysis.md</a><br>
+      <b>流程说明：</b><a href="https://github.com/bingxche/sglang-ci-bot/blob/main/README.md">sglang-ci-bot README</a>
+    </div>
+  </div>
+  <div class="source">来源：AMD <a href="https://github.com/bingxche/sglang-ci-bot">sglang-ci-bot</a> 公开 README / prompts / issues，以及 AMD Nightly CI 页面和数据（<a href="https://rocm.github.io/sglang-ci/nightly-ci/">rocm.github.io/sglang-ci/nightly-ci</a>）。当前模式：ledger 事实 + summary agent 判断；经典模式：逐 job agent 分析。整理：2026-12-28。</div>
+</div>
+</body>
+</html>

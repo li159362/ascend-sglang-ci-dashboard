@@ -538,3 +538,10 @@ NEXT_SESSION_PROMPT.md
 - 验证：全量 **1046 passed, 4 skipped**（含并发 Coverage 未提交编辑的 1 个测试）；Node 68；Day0 110/1；Nightly 576/2；smoke 146/146；fixture 33/33；P-09 22/22。
 - 本地**未 push**；并发未提交 Coverage 编辑（`collector/coverage/parser.py`、`tests/unit/coverage/test_parser.py`、`web/static/js/coverage.js`）未纳入 P-11 commit。
 - **确认粒度列表**：`昇腾SGLang-CI看板-确认粒度列表.xlsx`（仓库根目录，本地保留/不 push；每个页面一个 sheet + 跨页通用/待业务确认/已知差距）。P-11 待业务确认表更新因 Excel 占用暂存 `C:/Users/lxb/.dsh/tmp/昇腾SGLang-CI看板-需业务确认事项-p11.xlsx`。
+
+**NPU AI 分析（2026-12-28，A/B/C/D + Phase 0）**
+- 新 bot 仓库：<https://github.com/li159362/ascend-sglang-ci-bot>（public）；v1 workflow = nightly-test-npu + nightly-pr-test-npu；agent 暂定 OpenCode；临时 owner 用户（业务/规则）+ 实现侧（工程），P-08 仍待正式 owner。
+- Phase 0 完成：真实 scheduled-main 失败 run 52134850847/job 161209963211（nightly-test-8 Qwen3-30B-A3B GSM8K 0.85/0.82 < 0.86）→ OpenCode + deepseek-v4-pro → 合规 notes JSON（LOW、无 suspect/fix、6 证据链接、triage）；无 issue 发布、无重跑、无流水线改动。报告 bot repo docs/phase0-poc.md / phase0/。
+- 用户要求：**暂时去掉 auto-rerun 能力**；NPU v1 不调用 rerun API、不 dispatch workflow；AMD 图已注明 AMD 有、NPU v1 不启用；bot README/decisions/ground-rules 已明确禁止。
+- 下一步 Phase 1：自动采集两 workflow 的 facts/ledger（test file+function+error、history、stable IDs）；再 Phase 2 notes+校验+issue。
+- 看板仓库改动（docs/图/本记录）本地 commit，**未 push**；bot 仓库已 push。
