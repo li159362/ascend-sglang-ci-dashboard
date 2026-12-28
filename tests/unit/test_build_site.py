@@ -643,11 +643,12 @@ def test_test_results_card_clones_amd_controls_and_job_table(nightly_html: str) 
     assert 'id="test-results"' in html
     assert "Test Results" in html
     assert 'id="selected-jobs-label"' in html
-    # AMD's Daily report slot is present as a pending (disabled) control; NPU has no CI Monitor report.
+    # AMD's Daily report slot starts as a pending (disabled) control until the
+    # AI-report index/report for the selected run's UTC date is loaded.
     assert 'id="runReportLink"' in html
     assert 'id="runReportLabel"' in html
     assert "Daily report (pending)" in html
-    assert "CI Monitor daily report is not collected for NPU yet" in html
+    assert "Pending — no CI Monitor daily report is available for the selected run's UTC date yet" in html
     assert 'id="jobs-placeholder"' in html
     assert 'id="jobs-content"' in html
     assert 'id="job-rows"' in html
@@ -676,8 +677,10 @@ def test_test_results_card_clones_amd_controls_and_job_table(nightly_html: str) 
     assert headers == ["Job Name", "Status", "Duration", "Log", "Cause PR", "In-flight fix"]
     assert "Click a row in Daily Run Overview to see job details" in html
     assert 'style="width: 68px;"' in html and 'style="width: 64px;"' in html and 'style="width: 34px;"' in html
-    assert "Pending — CI Monitor cause PR analysis" in html
-    assert "Pending — CI Monitor in-flight fix analysis" in html
+    # The CI Monitor column tooltips now describe the real Cause PR / In-flight
+    # fix semantics; the pending state is rendered in the cells, not the header.
+    assert "The PR the CI monitor thinks broke this job (or whose new test first caught it)" in html
+    assert "The PR fixing it: green = the bot confirmed it, yellow = a candidate it has not" in html
 
 
 def test_job_status_matrix_clones_amd_card_and_controls(nightly_html: str) -> None:
@@ -746,7 +749,8 @@ def test_nightly_page_is_npu_only_and_drops_old_custom_sections(nightly_html: st
     assert "How to read this page" not in html
 
 
-def test_amd_only_report_modules_are_pending_placeholders(nightly_html: str) -> None:
+def test_amd_only_report_modules_start_as_pending_placeholders(nightly_html: str) -> None:
+    """The static HTML keeps honest pending fallbacks until the AI API is fetched."""
     html = nightly_html
     # AMD's order: overview/trend + Test Results row, Cause & Fix PRs, CI Monitor Daily Report,
     # Job Status Matrix, CI Failures by PR Author.
@@ -764,11 +768,10 @@ def test_amd_only_report_modules_are_pending_placeholders(nightly_html: str) -> 
     assert '<i class="bi bi-people"></i> CI Failures by PR Author' in html
     assert "PRs linked to CI failures" in html
     assert "Fixes for CI failures" in html
-    assert "No CI Monitor report is collected for NPU yet" in html
-    assert "No CI Monitor daily report is collected for NPU yet" in html
-    assert "No CI Monitor report is collected for NPU yet — pending." in html
+    assert "CI Monitor report data is not loaded yet" in html
+    assert "CI Monitor report data is not loaded yet — pending." in html
     assert "no PR data is fabricated" in html
-    assert "no narrative, clusters or run analysis are fabricated" in html
+    assert "no narrative, problems or run analysis are fabricated" in html
 
     # Empty count slots (no invented PR/cluster numbers).
     for slot in ("prCount", "reportStatus", "boardCausesCount", "boardFixesCount"):
@@ -792,7 +795,8 @@ def test_amd_only_report_modules_are_pending_placeholders(nightly_html: str) -> 
         toggle = re.search(rf'<button\b[^>]*\bid="{toggle_id}"[^>]*>', html).group(0)
         assert "d-none" in toggle, toggle_id
 
-    # No fabricated PR / issue links or numbers in the pending bodies.
+    # The report card's body also starts with the honest pending fallback, and
+    # no PR / issue links or numbers are fabricated there.
     pr_body = re.search(r'id="prBody">([\s\S]*?)</div>', html).group(1)
     report_body = re.search(r'id="reportBody">([\s\S]*?)</div>', html).group(1)
     board_causes = re.search(r'id="boardCauses">([\s\S]*?)</div>', html).group(1)

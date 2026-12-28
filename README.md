@@ -23,16 +23,18 @@ the local-only `昇腾SGLang-CI看板-需业务确认事项.xlsx` (not committed
 
 All four pages + the shared shell now mirror their AMD counterparts 1:1 under **Option A**: AMD's structure,
 modules, controls, interactions and visual style; NPU data only; AMD slots with no NPU data show honest
-empty/pending states (never fake 0); AMD-only modules (Nightly AI reports, extra repos/sections, Day-0
-models/CI/checkpoints) remain as AMD-style pending placeholders. No NVIDIA pipelines were added; Coverage's
-NVIDIA test comparison and real PR/commit text remain.
+empty/pending states (never fake 0); AMD-only modules (extra repos/sections, Day-0 models/CI/checkpoints)
+remain as AMD-style pending placeholders. Nightly's three AI report cards are now filled from the bot-published
+static reports (see the Phase 3 section below), keeping honest pending/empty states where data is missing. No
+NVIDIA pipelines were added; Coverage's NVIDIA test comparison and real PR/commit text remain.
 
 - **Shared shell**: AMD static-snapshot banner, Last Updated in AMD locale, Local/UTC/Asia-Shanghai timezone
   switch, live GitHub Status dot/text, AMD footer (`— visitors` placeholder), per-page `<title>`, NPU 3-line
   workflow dropdown prefilled on every page.
 - **Nightly CI**: Copy as image (local html2canvas), AMD 9-column overview with Run column, AMD Test Results
   columns + gate/Daily report slots, Pass/Total footer, AI report cards (`Cause & Fix`, `CI Monitor Daily
-  Report`, `Board`) as pending placeholders; NPU 3 lines and run-based semantics unchanged.
+  Report`, `Board`) filled from the bot-published reports when present (pending/empty otherwise); NPU 3 lines
+  and run-based semantics unchanged.
 - **Coverage**: AMD header/actions (Copy as image, `ci_coverage_report.py`, Daily workflow, test/registered),
   4 AMD-role cards, Backend Summary default columns + chart, Tiers table, folder roles, Excluded/Gap pending
   slots, disabled, day detail + PRs, Recently Added, Roadmap placeholder. NQ-15 keeps card 4 as Disabled Tests
@@ -50,6 +52,59 @@ NVIDIA test comparison and real PR/commit text remain.
 - **Verification**: `pytest` **1046 passed, 4 skipped**; Node **68 passed**; page smokes Coverage 164/164,
   Nightly 60/60, NPU PRs 128/0, Day-0 90/90 + fixture 33/33; 1440/500 screenshots in
   `.superpowers/sdd/{2026-12-25-amd-parity,2026-12-24-nightly-ci}/`.
+
+### 2026-12-28 Phase 3 AI report modules (dashboard side)
+
+The bot repo (`li159362/ascend-sglang-ci-bot`) publishes one CI Monitor daily issue per UTC day and exports
+report JSON; the dashboard only reads those files and never generates AI text, comments on PRs, reruns or
+dispatches anything. Files live under `site/api/nightly-ci/ai-report/` (site/ is untracked; root copies the
+real export there):
+
+- `index.json` — published dates (newest first), `latest`, `source_issue_repo` and each date's bot issue
+  metadata (`number`, `url`, `status`, `updated_at`).
+- `ai-report-<date>.json` (real export name) or `<date>.json` (contract/sample name) — one `ai-report-v1`
+  report: `status`, `tldr`, `ask`, `summary`, `problems` (`tests`, `jobs`, `evidence`, hypothesis /
+  disconfirming / triage / fix note), `prs` (`problem_id`, `kind` cause|exposed|fix|fix_candidate, repo,
+  number, URL, author, state), `board` (`window`, `authors[].causes/fixes`) and `issue_comments`.
+- `python scripts/build_ai_report_index.py [--check]` derives/validates `index.json` from the dated reports
+  (fails closed on malformed data; prefers `ai-report-<date>.json` when both names exist).
+
+The page fetches `index.json` and the selected report (tries `ai-report-<date>.json`, falls back to
+`<date>.json`):
+
+- **Cause & Fix PRs** — dates from the index, `prGroup` filters by PR kind (`All PRs`, `Cause / Exposed`,
+  `Fix / Fix?`, `Merged fixes`; ai-report-v1 has no workflow field), `prImage` filters by failed-job
+  hardware, rows link jobs/tests/problem → cause PRs and in-flight fixes, closed fixes are hidden, copy as
+  image; `prs: []` renders `No cause/fix PRs identified in this report.`
+- **CI Monitor Daily Report** — status badge + summary, TL;DR, Today's ask, expandable problems with test /
+  error table, job and evidence links, issue comments (toggled from the PR card) and the issue link. Markdown
+  is limited to inline code, bold and http(s) links; everything is escaped first.
+- **CI Failures by PR Author** — two-column board built from `board.authors`; empty authors keep the honest
+  empty state. No per-author job/day counts are invented (the contract has none).
+- **Run link + job table** — the selected run's `Daily report` link follows the run's **UTC date** (opens the
+  issue, else targets the on-page report card, else stays pending); the job table maps failed jobs to report
+  problems by GitHub job id (run's UTC-date report plus the next day's) and shows Cause PR / In-flight fix
+  badges, otherwise an em dash with an honest tooltip. Overview date cells link to published report dates.
+- Dates without a report, an absent/unreadable index, `prs: []` and `board.authors: []` stay honest
+  pending/empty; no PR, issue, count or date is fabricated.
+
+**Files/data**: committed test data is `tests/fixtures/ai-report/{2026-12-27.json,index.json}` (the
+contract-shaped sample built from the bot dry-run: 4 problems, `prs: []`, `board.authors: []`); the real
+export is copied by root to `site/api/nightly-ci/ai-report/` as `ai-report-<date>.json` + `index.json`
+(a leftover `<date>.json` sample never shadows it). `site/` is untracked/ignored, so local sample files are
+not committed. The builder is `scripts/build_ai_report_index.py` (accepts both names, prefers
+`ai-report-<date>.json`); tests are `tests/js/nightly-ai-report.test.mjs`,
+`tests/unit/test_ai_report_index.py` and `tests/contract/test_ai_report_contract.py` (the last also validates
+the live `site/` export when present).
+
+**Verification (2026-12-28)**: `pytest` **1082 passed, 4 skipped**; Node **86 passed**
+(`nightly-render` 46, `nightly-ai-report` 16, `npu-prs-render` 24);
+`scripts/build_ai_report_index.py --check` passes on the live export (real `ai-report-2026-12-27.json` +
+`index.json`, real issue #1); headless-Chrome smoke **21/21** on the real export (cards, empty states, date
+switching, 12-25 pending date, refresh, no overflow at 1440/500) and **21/21** on a synthetic run→report
+mapping fixture (run link to issue #1/#2, overview date-badge navigation, job Cause PR / In-flight fix
+badges incl. closed-fix hiding and gate, PR card filters, board authors, comments toggle). Evidence
+(screenshots/logs) is under `.superpowers/phase3/` (gitignored).
 
 ## Scope
 
@@ -172,12 +227,14 @@ vendor's pipelines are configured, collected, or rendered.
 
 ### Out of scope
 
-- **No AI or failure analysis**: no AI Analysis/Fix/Review, CI Monitor Daily Report, failure clustering,
-  cause-fix, Suspect PR comments, `Analyze failure report`, `failure_report.md`, or PR-author failure
-  rankings. AMD's **Cause & Fix PRs**, **CI Monitor Daily Report** and **CI Failures by PR Author** cards
-  are absent (the upstream CI monitor report is not collected; never faked). Failure-analysis and
-  test-recommendation jobs are filtered out of collection and rendering. Failure information is limited
-  to job status, links, failed files, exit codes and parse warnings.
+- **No AI generation or auto-rerun in this repo**: the dashboard does not call an LLM, comment on PRs,
+  approve/merge, rerun or dispatch workflows, or modify `sgl-project/sglang`. It only renders the report JSON
+  published by the bot repo under `site/api/nightly-ci/ai-report/` (Cause & Fix PRs, CI Monitor Daily Report,
+  CI Failures by PR Author, run link, job-table Cause PR / In-flight fix, overview report badges). When a
+  report is missing the cards keep honest pending/empty states; no PR, issue, count or date is fabricated.
+  Failure-analysis / test-recommendation jobs (`Analyze failure report`, `Recommend tests from coverage`) stay
+  filtered out of collection and rendering; failure facts remain job status, links, failed files, exit codes
+  and parse warnings.
 - Other pages (Benchmarks, Runner Health, Docker Images, PR Test page) and excluded workflows
   (`full-test-npu`, `pr-test-npu`, `coverage-collection-npu`, `release-docker-npu`,
   `ci-failure-monitor-*`). Their navbar tabs are disabled "Coming soon". Coverage, Day-0 and NPU PRs are
@@ -187,7 +244,8 @@ vendor's pipelines are configured, collected, or rendered.
   NPU-Excluded rules (pending P-06), NPU tier mapping (pending P-07), Day-0 model/required-cell/checkpoint
   inputs (pending P-01/P-09/P-03; workflows P-02 answered), Model Inventory gate, AI analysis.
 - 30-day window, Copy/CSV/export, run-number/date search and status filter, trend tooltip links,
-  AI report data (placeholders present, no collector),
+  AI report generation/export (owned by the bot repo/root; the dashboard only renders copied reports and can
+  rebuild `index.json` with `scripts/build_ai_report_index.py`),
   PR/issue creation, re-running workflows, or modifying upstream workflows.
 - Production deployment, scheduling, dedicated tokens, and GitHub Pages/static hosting automation.
 

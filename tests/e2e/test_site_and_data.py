@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -632,6 +633,17 @@ def write_fixture_snapshot(site_dir: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
+    # Publish the AI report fixtures under the real export's
+    # ai-report-<date>.json name; the page also accepts <date>.json as a
+    # fallback, so serving the real name here exercises the primary path.
+    ai_dir = api_dir / "ai-report"
+    ai_dir.mkdir(parents=True, exist_ok=True)
+    ai_fixtures = REPO_ROOT / "tests" / "fixtures" / "ai-report"
+    shutil.copyfile(ai_fixtures / "index.json", ai_dir / "index.json")
+    shutil.copyfile(
+        ai_fixtures / "2026-12-27.json",
+        ai_dir / "ai-report-2026-12-27.json",
+    )
 
 
 def http_get(url: str) -> tuple[int, dict[str, str], bytes]:
@@ -849,12 +861,14 @@ def test_served_page_references_vendored_stack_and_amd_clone_hooks(
     assert '<i class="bi bi-git"></i> Cause &amp; Fix PRs' in html
     assert '<i class="bi bi-journal-text"></i> CI Monitor Daily Report' in html
     assert '<i class="bi bi-people"></i> CI Failures by PR Author' in html
-    assert "No CI Monitor report is collected for NPU yet" in html
-    assert "No CI Monitor daily report is collected for NPU yet" in html
+    # The static HTML keeps honest pending fallbacks; the controller replaces
+    # them from the published AI-report API once it loads.
+    assert "CI Monitor report data is not loaded yet" in html
+    assert "CI Monitor report data is not loaded yet — pending." in html
     assert "no PR data is fabricated" in html
-    assert "no narrative, clusters or run analysis are fabricated" in html
+    assert "no narrative, problems or run analysis are fabricated" in html
     assert "Daily report (pending)" in html
-    assert "CI Monitor daily report is not collected for NPU yet" in html
+    assert "Pending — no CI Monitor daily report is available for the selected run's UTC date yet" in html
     assert "Copy as image" in html
     assert html.count("data-no-capture") >= 10
     assert html.count('data-no-capture') == html.lower().count('data-no-capture')
@@ -964,6 +978,105 @@ def test_served_page_references_vendored_stack_and_amd_clone_hooks(
         b'el("window-range")',
     ):
         assert stale not in nightly_js, f"stale hook {stale!r} in nightly.js"
+
+
+def test_served_ai_report_api_and_page_hooks(served_site: dict[str, Any]) -> None:
+    base_url = served_site["base_url"]
+
+    status, headers, raw = http_get(
+        f"{base_url}/api/nightly-ci/ai-report/index.json"
+    )
+    assert status == 200
+    assert "application/json" in headers.get("content-type", "")
+    index = json.loads(raw.decode("utf-8"))
+    assert index["available"] is True
+    assert index["latest"] == "2026-12-27"
+    assert index["dates"] == ["2026-12-27"]
+    assert index["source_issue_repo"] == "li159362/ascend-sglang-ci-bot"
+    assert isinstance(index["generated_at"], str) and index["generated_at"]
+    issue = index["issues"][0]
+    assert issue["date"] == "2026-12-27"
+    assert issue["number"] == 1
+    assert issue["url"] == "https://github.com/li159362/ascend-sglang-ci-bot/issues/1"
+    assert issue["status"] == "open"
+
+    # The real export's file name is ai-report-<date>.json.
+    status, headers, raw = http_get(
+        f"{base_url}/api/nightly-ci/ai-report/ai-report-2026-12-27.json"
+    )
+    assert status == 200
+    assert "application/json" in headers.get("content-type", "")
+    report = json.loads(raw.decode("utf-8"))
+    assert report["schema_version"] == "ai-report-v1"
+    assert report["date"] == "2026-12-27"
+    assert report["status"] == "RED"
+    assert report["issue"] == {
+        "number": 1,
+        "url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/1",
+        "state": "open",
+        "updated_at": "2026-12-28T11:30:00Z",
+    }
+    # Honest empty state for the first report: no cause/fix PRs or board authors.
+    assert report["prs"] == []
+    assert report["board"] == {"window": "latest report", "authors": []}
+    assert report["issue_comments"] == []
+    assert len(report["problems"]) == 4
+    for problem in report["problems"]:
+        assert problem["tests"] and problem["jobs"] and problem["evidence"]
+        assert problem["hypothesis"] and problem["confidence"] in {"LOW", "MEDIUM", "HIGH"}
+        for job in problem["jobs"]:
+            assert job["url"].startswith("https://github.com/")
+        for evidence in problem["evidence"]:
+            assert evidence.startswith("https://github.com/")
+
+    # The legacy/contract <date>.json name is not served in this fixture: the
+    # controller tries ai-report-<date>.json first and treats all-404 as
+    # unpublished (not as an invented report).
+    missing_status, _, _ = http_get(
+        f"{base_url}/api/nightly-ci/ai-report/2026-12-27.json"
+    )
+    assert missing_status == 404
+
+    status, headers, js = http_get(f"{base_url}/static/js/nightly-ai-report.js")
+    assert status == 200
+    assert "javascript" in headers.get("content-type", "")
+    for marker in (
+        b"export function renderReportBody",
+        b"export function renderPrCardBody",
+        b"export function renderBoard",
+        b"export function jobCauseFixCells",
+        b"export function runReportTarget",
+        b"export function aiReportFileNames",
+        b"export function reportDateOptions",
+        b"export function selectReportDate",
+        b"No cause/fix PRs identified in this report.",
+    ):
+        assert marker in js, f"AI report module missing {marker!r}"
+    assert b"cdn.jsdelivr" not in js.lower()
+    assert b"NVIDIA" not in js
+
+    status, headers, nightly_js = http_get(f"{base_url}/static/js/nightly.js")
+    assert status == 200
+    assert b'from "./nightly-ai-report.js"' in nightly_js
+    for marker in (
+        b"/api/nightly-ci/ai-report/",
+        b"ai-report-",
+        b"aiReportFileNames",
+        b"reportDate",
+        b"prDate",
+        b"prGroup",
+        b"prImage",
+        b"data-report-date",
+        b"data-retry-report",
+        b"selectReportDate",
+        b"runReportTarget",
+        b"renderReportBody",
+        b"renderPrCardBody",
+        b"renderBoard",
+        b"jobCauseFixCells",
+    ):
+        assert marker in nightly_js, f"nightly.js missing AI report hook {marker!r}"
+    assert b"NVIDIA" not in nightly_js
 
 
 def test_served_site_exposes_snapshot_run_detail_and_local_assets(

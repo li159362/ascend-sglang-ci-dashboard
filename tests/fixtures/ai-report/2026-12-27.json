@@ -1,0 +1,155 @@
+{
+  "schema_version": "ai-report-v1",
+  "date": "2026-12-27",
+  "generated_at": "2026-12-28T11:24:47Z",
+  "issue": {
+    "number": 1,
+    "url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/1",
+    "state": "open",
+    "updated_at": "2026-12-28T11:30:00Z"
+  },
+  "status": "RED",
+  "tldr": [
+    "First dry-run: 4 NPU failures in run 52134850847 at commit 699b344fc7, all previously passing (last pass 51972598113).",
+    "All 4 failures are on hardware a3 and first appeared in the same run.",
+    "Three of four are accuracy/performance regressions; one (kimi_k3 gpqa) reports only a generic test failure with no assertion."
+  ],
+  "summary": {
+    "problems": 4,
+    "covered": 4,
+    "test_problems": 4,
+    "failing": 4
+  },
+  "problems": [
+    {
+      "id": "R26166e8d",
+      "title": "kimi_k3 w4a8 decode prefix latency regressed to 74.2 vs 31.0 threshold",
+      "kind": "test",
+      "status": "new",
+      "confidence": "LOW",
+      "hypothesis": "Decode-prefix latency nearly doubled above threshold; a scheduler/attention change in the 101-commit range is the likely cause, but none of the in-range commits listed obviously touch the NPU decode path.",
+      "disconfirming": "none of the 20 in-range commits listed are NPU-tagged; they are AMD/scheduler/spec/mem_cache changes with no obvious decode-prefix link.",
+      "triage": "Open the job log to confirm the measured metric and whether the slowdown is prefill vs decode; bisect the commit range and rerun this single perf test at a midpoint commit.",
+      "fix_note": "",
+      "tests": [
+        {
+          "file": "test/registered/npu/performance/kimi_k3/test_npu_kimi_k3_w4a8_32p_mix_in128k_out1k_decode_prefix.py",
+          "function": "test_npu_kimi_k3_w4a8_32p_mix_in128k_out1k_decode_prefix",
+          "error": "AssertionError: 74.2 not less than or equal to 31.0"
+        }
+      ],
+      "jobs": [
+        {
+          "id": 161365501311,
+          "name": "multi-node-mix-poc (kimi_k3_w4a8_32p_mix_in128k_out1k_decode_prefix, 4, test/registered/npu/perfo... / kimi_k3_w4a8_32p_mix_in128k_out1k_decode_prefix",
+          "url": "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161365501311",
+          "hardware": "a3"
+        }
+      ],
+      "evidence": [
+        "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161365501311",
+        "https://github.com/sgl-project/sglang/compare/5e7e60ed1ad2eb6bd01f959ffd6b85239544dac3...699b344fc796b024ac3a96d2e6a167d23645d96d",
+        "https://github.com/sgl-project/sglang/blob/699b344fc796b024ac3a96d2e6a167d23645d96d/test/registered/npu/performance/kimi_k3/test_npu_kimi_k3_w4a8_32p_mix_in128k_out1k_decode_prefix.py"
+      ]
+    },
+    {
+      "id": "R6b87cc72",
+      "title": "EPLB min-rebalancing gsm8k accuracy drops to 0.82 vs 0.86 threshold (Qwen3-30B-A3B-w8a8)",
+      "kind": "test",
+      "status": "new",
+      "confidence": "LOW",
+      "hypothesis": "Accuracy fell below the 0.86 threshold; a change to expert-parallel load-balancing (EPLB) rebalancing behavior or the w8a8 quantization path in the 101-commit range may have reduced model accuracy.",
+      "disconfirming": "the in-range commits listed do not mention EPLB or Qwen3 quantization, so the offending change is not yet identified.",
+      "triage": "Check the test's rebalancing threshold configuration and whether the w8a8 weights changed; bisect the commit range on this gsm8k accuracy test.",
+      "fix_note": "",
+      "tests": [
+        {
+          "file": "test/registered/npu/basic_function/parallel_strategy/expert_parallelism/test_npu_eplb_min_rebalancing_utilization_threshold.py",
+          "function": "test_gsm8k",
+          "error": "AssertionError: np.float64(0.82) not greater than or equal to 0.86 : Accuracy of /root/.cache/modelscope/hub/models/Qwen/Qwen3-30B-A3B-w8a8 is 0.82, is lower than 0.86"
+        }
+      ],
+      "jobs": [
+        {
+          "id": 161209963211,
+          "name": "nightly-test-8-npu-a3 / nightly-test-8-npu-a3 (0)",
+          "url": "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161209963211",
+          "hardware": "a3"
+        }
+      ],
+      "evidence": [
+        "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161209963211",
+        "https://github.com/sgl-project/sglang/compare/5e7e60ed1ad2eb6bd01f959ffd6b85239544dac3...699b344fc796b024ac3a96d2e6a167d23645d96d",
+        "https://github.com/sgl-project/sglang/blob/699b344fc796b024ac3a96d2e6a167d23645d96d/test/registered/npu/basic_function/parallel_strategy/expert_parallelism/test_npu_eplb_min_rebalancing_utilization_threshold.py"
+      ]
+    },
+    {
+      "id": "R9bfccee5",
+      "title": "kimi_k3 w4a8 gpqa accuracy test fails (generic script/test failure)",
+      "kind": "test",
+      "status": "new",
+      "confidence": "LOW",
+      "hypothesis": "Only a generic 'test result FAILED' is captured with no assertion, so the actual failure mode is unknown; needs the full job log to determine whether it is an accuracy drop, a crash, or an infra/eval harness error.",
+      "disconfirming": "none found",
+      "triage": "Open the job log to extract the real assertion or stack trace; compare against the passing run 51972598113 for the same test.",
+      "fix_note": "",
+      "tests": [
+        {
+          "file": "test/registered/npu/accuracy/kimi_k3/test_npu_kimi_k3_w4a8_32p_gpqa.py",
+          "function": "",
+          "error": "script/test failed: The test result was FAILED!"
+        }
+      ],
+      "jobs": [
+        {
+          "id": 161336051410,
+          "name": "multi-node-mix-poc (kimi_k3_w4a8_32p_gpqa, 4, test/registered/npu/accuracy/kimi_k3/test_npu_kimi_... / kimi_k3_w4a8_32p_gpqa",
+          "url": "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161336051410",
+          "hardware": "a3"
+        }
+      ],
+      "evidence": [
+        "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161336051410",
+        "https://github.com/sgl-project/sglang/actions/runs/51972598113",
+        "https://github.com/sgl-project/sglang/blob/699b344fc796b024ac3a96d2e6a167d23645d96d/test/registered/npu/accuracy/kimi_k3/test_npu_kimi_k3_w4a8_32p_gpqa.py"
+      ]
+    },
+    {
+      "id": "Rcd40d610",
+      "title": "deepseek_v4_pro w4a8 pd gpqa accuracy 0.0 vs 0.9108 threshold",
+      "kind": "test",
+      "status": "new",
+      "confidence": "MEDIUM",
+      "hypothesis": "A 0.0 score suggests the eval produced no valid predictions rather than a small accuracy drop, pointing to a model/eval setup or load failure more than a subtle regression.",
+      "disconfirming": "none found",
+      "triage": "Open the job log to check whether the model loaded and eval ran (vs empty predictions); rerun against the last-pass commit to isolate environment vs code.",
+      "fix_note": "",
+      "tests": [
+        {
+          "file": "test/registered/npu/accuracy/deepseek_v4_pro/test_npu_deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa.py",
+          "function": "test_npu_deepseek_v4_pro_w4a8_pd_sep_gpqa_high",
+          "error": "AssertionError: 0.0 not greater than or equal to 0.9108 : Accuracy check failed. Expected >= 0.9108, Got: 0.0"
+        }
+      ],
+      "jobs": [
+        {
+          "id": 161268437350,
+          "name": "multi-node-poc (deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa, 2, 2, 1, test/registered/npu/accuracy/de... / deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa",
+          "url": "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161268437350",
+          "hardware": "a3"
+        }
+      ],
+      "evidence": [
+        "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161268437350",
+        "https://github.com/sgl-project/sglang/actions/runs/51972598113",
+        "https://github.com/sgl-project/sglang/blob/699b344fc796b024ac3a96d2e6a167d23645d96d/test/registered/npu/accuracy/deepseek_v4_pro/test_npu_deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa.py"
+      ]
+    }
+  ],
+  "prs": [],
+  "board": {
+    "window": "latest report",
+    "authors": []
+  },
+  "issue_comments": []
+}

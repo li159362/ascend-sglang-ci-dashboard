@@ -805,7 +805,7 @@ tr.pr-fixed-head th { background: #e8f3ee !important; }
 #matrix-body tr.matrix-total-row > td { background: #f8f9fa; font-weight: 700; }
 #matrix-body tr.matrix-total-row > td.matrix-task { background: #f8f9fa !important; z-index: 2; }
 
-/* --- Pending AMD-only report modules -------------------------------------- */
+/* --- AI report modules (Cause & Fix PRs / Daily Report / PR Author) ------- */
 #prCard .pr-legend,
 #boardCard .pr-legend { line-height: 1.5; }
 #prCard .card-body > .text-muted,
@@ -820,3 +820,18 @@ tr.pr-fixed-head th { background: #e8f3ee !important; }
   display: inline;
   margin-top: 0;
 }
+
+
+/* --- AI report data: report date badges, problem details, PR rows, board ---- */
+.report-date-badge.has-report { color: var(--bs-primary); }
+.report-date-badge.has-report:hover { text-decoration: underline; }
+.report-summary { line-height: 1.5; }
+.report-tldr { margin-bottom: 0.25rem; }
+.report-ask { margin-top: 0.35rem; margin-bottom: 0.25rem; }
+.report-comment { background: #fbfbfd; }
+.report-comment__body { font-size: 0.85rem; }
+.report-comment__body p:last-child { margin-bottom: 0; }
+.report-test-error { color: #b02a37; overflow-wrap: anywhere; }
+.pr-test-item + .pr-test-item { margin-top: 4px; padding-top: 4px; border-top: 1px dashed #e9ecef; }
+.pr-row td { vertical-align: top; }
+#boardCard .report-table td { vertical-align: top; }

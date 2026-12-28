@@ -110,7 +110,7 @@
         <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
           <h5 class="mb-0">Test Results</h5>
           <div class="d-flex gap-2 align-items-center flex-wrap">
-            <a class="btn btn-outline-secondary btn-sm disabled" id="runReportLink" role="link" aria-disabled="true" title="CI Monitor daily report is not collected for NPU yet (pending)">
+            <a class="btn btn-outline-secondary btn-sm disabled" id="runReportLink" role="link" aria-disabled="true" title="Pending — no CI Monitor daily report is available for the selected run's UTC date yet">
               <i class="bi bi-journal-text"></i> <span id="runReportLabel">Daily report (pending)</span>
             </a>
             <span class="badge bg-light text-dark" id="selected-jobs-label">Select a run</span>
@@ -130,8 +130,8 @@
                     <th class="text-center" style="width: 68px;">Status</th>
                     <th class="text-center" style="width: 64px;">Duration</th>
                     <th class="text-center" style="width: 34px;">Log</th>
-                    <th style="width: 24%;" title="Pending — CI Monitor cause PR analysis is not collected for NPU yet">Cause PR</th>
-                    <th style="width: 24%;" title="Pending — CI Monitor in-flight fix analysis is not collected for NPU yet">In-flight fix</th>
+                    <th style="width: 24%;" title="The PR the CI monitor thinks broke this job (or whose new test first caught it); hover for its problem ID">Cause PR</th>
+                    <th style="width: 24%;" title="The PR fixing it: green = the bot confirmed it, yellow = a candidate it has not">In-flight fix</th>
                   </tr>
                 </thead>
                 <tbody id="job-rows"></tbody>
@@ -143,8 +143,9 @@
     </div>
   </div>
 
-  <!-- Cause & fix PRs: AMD's CI-monitor module. NPU does not collect the report yet; keep AMD's
-       card, controls and legend as an empty/pending placeholder (no invented PR data). -->
+  <!-- Cause & fix PRs: AMD's CI-monitor module, filled from the published AI report
+       (static /api/nightly-ci/ai-report/<date>.json). Missing/unpublished data keeps an
+       honest pending/empty state; no PR is ever invented. -->
   <div class="card mb-4" id="prCard">
     <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
       <h5 class="mb-0"><i class="bi bi-git"></i> Cause &amp; Fix PRs <span class="text-muted fw-normal fs-6" id="prCount"></span>
@@ -152,18 +153,17 @@
       <div class="d-flex align-items-center gap-2 flex-wrap">
         <div class="d-flex align-items-center gap-2 flex-wrap flex-md-nowrap">
           <small class="text-muted text-nowrap" data-no-capture>CI Monitor report</small>
-          <select class="form-select form-select-sm" id="prDate" style="width: auto;" data-no-capture disabled title="Which day's CI Monitor report to read the PRs from. No CI Monitor report is collected for NPU yet.">
+          <select class="form-select form-select-sm" id="prDate" style="width: auto;" data-no-capture disabled title="Which day's CI Monitor report to read the PRs from. The report card below follows it.">
             <option value="">pending</option>
           </select>
-          <small class="text-muted text-nowrap" id="prUpdated" title="When the bot last updated this day's CI Monitor report issue (pending — not collected for NPU)">pending</small>
-          <select class="form-select form-select-sm" id="prGroup" style="width: auto;" data-no-capture disabled title="Which kind of workflow's failures to list">
-            <option value="all" selected>All workflows</option>
-            <option value="pr">PR Test</option>
-            <option value="nightly">Nightly Test</option>
-            <option value="image">Release Docker Images</option>
-            <option value="fixed">Fixed</option>
+          <small class="text-muted text-nowrap" id="prUpdated" title="When the bot last updated this day's CI Monitor report issue">pending</small>
+          <select class="form-select form-select-sm" id="prGroup" style="width: auto;" data-no-capture disabled title="Which PRs to list: all, cause/exposed, fix/fix candidates, or merged fixes">
+            <option value="all" selected>All PRs</option>
+            <option value="cause">Cause / Exposed</option>
+            <option value="fix">Fix / Fix?</option>
+            <option value="fixed">Merged fixes</option>
           </select>
-          <select class="form-select form-select-sm" id="prImage" style="width: auto;" data-no-capture disabled title="Which hardware's failed jobs to list. No CI Monitor report is collected for NPU yet.">
+          <select class="form-select form-select-sm" id="prImage" style="width: auto;" data-no-capture disabled title="Which hardware's failed jobs to list. Rows with no hardware stay visible.">
             <option value="all" selected>All hardware</option>
             <option value="a3">A3</option>
             <option value="a5">A5</option>
@@ -171,8 +171,8 @@
           </select>
         </div>
         <button class="btn btn-outline-secondary btn-sm d-none" id="prUnlinked" data-no-capture title="Clusters the report only lists as carry-overs, with no failed job this page could link to"></button>
-        <button class="btn btn-outline-secondary btn-sm d-none" id="prBotComments" data-no-capture title="Show or hide the badges for the comments the CI monitor posted on cause PRs"></button>
-        <button class="btn btn-outline-secondary btn-sm" id="prShot" disabled data-no-capture title="Copy a picture of this card, as filtered, to paste into a chat or email (downloads a PNG where the browser cannot copy images) — pending until CI Monitor data is collected for NPU">
+        <button class="btn btn-outline-secondary btn-sm d-none" id="prBotComments" data-no-capture title="Show or hide the comments on this report's bot issue"></button>
+        <button class="btn btn-outline-secondary btn-sm" id="prShot" disabled data-no-capture title="Copy a picture of this card, as filtered, to paste into a chat or email (downloads a PNG where the browser cannot copy images)">
           <i class="bi bi-image"></i> <span>Copy as image</span>
         </button>
       </div>
@@ -187,29 +187,30 @@
       <span class="pr-state merged">merged</span> · fixes closed without merging are hidden
     </div>
     <div class="card-body p-0" id="prBody">
-      <div class="text-muted p-3">No CI Monitor report is collected for NPU yet. This report module is an empty placeholder; cause/fix PR analysis stays pending and no PR data is fabricated.</div>
+      <div class="text-muted p-3">CI Monitor report data is not loaded yet. This card fills from the published AI report API (latest report by default); until then it stays an honest pending placeholder and no PR data is fabricated.</div>
     </div>
   </div>
 
-  <!-- CI Monitor daily report: AMD's triage narrative. NPU does not collect it; pending placeholder. -->
+  <!-- CI Monitor daily report: AMD's triage narrative, filled from the published AI report
+       for the selected date. A date without a report keeps an honest pending/empty state. -->
   <div class="card mb-4" id="reportCard">
     <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
       <div class="d-flex align-items-center gap-2 flex-wrap">
         <h5 class="mb-0"><i class="bi bi-journal-text"></i> CI Monitor Daily Report</h5>
-        <select class="form-select form-select-sm" id="reportDate" style="width: auto;" disabled title="Which day's CI Monitor report to read. No CI Monitor report is collected for NPU yet.">
+        <select class="form-select form-select-sm" id="reportDate" style="width: auto;" disabled title="Which day's CI Monitor report to read. The PR card above follows it.">
           <option value="">pending</option>
         </select>
         <span id="reportStatus"></span>
       </div>
       <div class="d-flex align-items-center gap-2">
-        <small class="text-muted" id="reportSnapshot">pending</small>
-        <a class="btn btn-outline-secondary btn-sm disabled" id="reportIssueLink" role="link" aria-disabled="true" title="CI Monitor report issue is not collected for NPU yet (pending)">
+        <small class="text-muted" id="reportSnapshot" title="When this CI Monitor report was generated">pending</small>
+        <a class="btn btn-outline-secondary btn-sm disabled" id="reportIssueLink" role="link" aria-disabled="true" title="Pending — no CI Monitor report issue is available for this date yet">
           <i class="bi bi-github"></i> <span id="reportIssueLabel">issue</span>
         </a>
       </div>
     </div>
     <div class="card-body report-body" id="reportBody">
-      <div class="text-muted p-3">No CI Monitor daily report is collected for NPU yet. This report module is an empty placeholder; no narrative, clusters or run analysis are fabricated.</div>
+      <div class="text-muted p-3">CI Monitor report data is not loaded yet. This card fills from the published AI report API for the selected date; until then it stays an honest pending placeholder and no narrative, problems or run analysis are fabricated.</div>
     </div>
   </div>
 
@@ -261,27 +262,27 @@
     </div>
   </div>
 
-  <!-- CI failures by PR author: AMD's CI-monitor leaderboard. NPU does not collect it; pending placeholder. -->
+  <!-- CI failures by PR author: AMD's CI-monitor leaderboard, filled from the published
+       report's board block (authors + causes/fixes). Empty authors keep the honest empty state. -->
   <div class="card mb-4" id="boardCard">
     <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
       <h5 class="mb-0"><i class="bi bi-people"></i> CI Failures by PR Author</h5>
       <small class="text-muted" id="boardRange">pending</small>
     </div>
     <div class="pr-legend text-muted px-3 py-1 border-bottom">
-      Every cause and fix PR the CI monitor reports named in this window, grouped by the PR's author.
+      Every cause and fix PR the CI monitor named in this report, grouped by the PR's author.
       A <strong>cause</strong> is the bot's hypothesis (its confidence is on each badge), not a verified bisect;
-      <strong>exposed</strong> counts PRs whose new test first caught an existing break. Jobs are failed jobs the
-      reports tie to the PR; days are report days it was named on.
+      <strong>exposed</strong> counts PRs whose new test first caught an existing break.
     </div>
     <div class="card-body p-0">
       <div class="row g-0">
         <div class="col-lg-6 border-end">
           <div class="px-3 pt-2 fw-semibold small">PRs linked to CI failures <span class="text-muted fw-normal" id="boardCausesCount"></span></div>
-          <div id="boardCauses"><div class="text-muted p-3 small">No CI Monitor report is collected for NPU yet — pending.</div></div>
+          <div id="boardCauses"><div class="text-muted p-3 small">CI Monitor report data is not loaded yet — pending.</div></div>
         </div>
         <div class="col-lg-6">
           <div class="px-3 pt-2 fw-semibold small">Fixes for CI failures <span class="text-muted fw-normal" id="boardFixesCount"></span></div>
-          <div id="boardFixes"><div class="text-muted p-3 small">No CI Monitor report is collected for NPU yet — pending.</div></div>
+          <div id="boardFixes"><div class="text-muted p-3 small">CI Monitor report data is not loaded yet — pending.</div></div>
         </div>
       </div>
     </div>

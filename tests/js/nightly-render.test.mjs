@@ -1529,6 +1529,53 @@ test("renderDailyOverviewRows marks slow runs against the median duration", () =
   assert.doesNotMatch(prPassRow, /text-warning-emphasis/);
 });
 
+test("renderDailyOverviewRows links date cells to published UTC report dates", () => {
+  const status = makeStatus();
+  // Local 12/24 runs span two UTC days: nightly 12/23T16:05Z, PR 12/23T20:05Z
+  // and 12/24T08:05Z. Local 12/23 runs span UTC 12/22 and 12/23.
+  const one = renderDailyOverviewRows(status, {
+    selectedRunId: PR_FAIL,
+    reportDates: ["2026-12-23"],
+  });
+  const dateCells = (html) =>
+    html.match(/<td rowspan="\d+" class="overview-date">[\s\S]*?<\/td>/g) || [];
+  const dec24 = dateCells(one).find((cell) => cell.includes('datetime="2026-12-24"'));
+  assert.ok(dec24);
+  assert.match(dec24, /class="report-date-badge has-report"/);
+  assert.match(dec24, /data-report-date="2026-12-23"/);
+  assert.match(dec24, /href="#reportCard"/);
+  assert.match(dec24, /title="Open the 2026-12-23 CI Monitor daily report"/);
+  assert.doesNotMatch(dec24, /data-report-date="2026-12-24"/);
+  const dec23 = dateCells(one).find((cell) => cell.includes('datetime="2026-12-23"'));
+  assert.match(dec23, /data-report-date="2026-12-23"/);
+  assert.doesNotMatch(dec23, /data-report-date="2026-12-22"/);
+  const dec22 = dateCells(one).find((cell) => cell.includes('datetime="2026-12-22"'));
+  assert.match(dec22, /report-date-badge is-pending/);
+  assert.match(dec22, /CI Monitor daily report pending/);
+  assert.doesNotMatch(dec22, /data-report-date=/);
+
+  const two = renderDailyOverviewRows(status, {
+    selectedRunId: PR_FAIL,
+    reportDates: ["2026-12-23", "2026-12-24"],
+  });
+  const dec24Two = dateCells(two).find((cell) => cell.includes('datetime="2026-12-24"'));
+  assert.equal((dec24Two.match(/data-report-date="/g) || []).length, 2);
+  assert.ok(
+    dec24Two.indexOf('data-report-date="2026-12-24"') <
+      dec24Two.indexOf('data-report-date="2026-12-23"'),
+    "report badges are newest UTC date first",
+  );
+  // The report link never opens a new tab; external issue links are not part
+  // of the overview date badge.
+  assert.doesNotMatch(dec24Two, /target="_blank"/);
+
+  // No report dates keeps every date on the honest pending icon (existing
+  // behavior); an empty/invalid list changes nothing.
+  const none = renderDailyOverviewRows(status, { selectedRunId: PR_FAIL });
+  assert.equal((none.match(/data-report-date="/g) || []).length, 0);
+  assert.equal((none.match(/report-date-badge is-pending/g) || []).length, 5);
+});
+
 /* --- selected-run KPIs ------------------------------------------------------- */
 
 test("runKpiData computes the six KPIs for a failed run and keeps unknown rules", () => {
@@ -1717,9 +1764,10 @@ test("renderJobRows mirrors AMD's columns and folds NPU tests/files into Job Nam
   assert.match(failRow, /actions\/runs\/51104596975\/job\/2003/);
   assert.match(failRow, /rel="noopener"/);
   assert.match(failRow, /bi-box-arrow-up-right/);
-  // Failed non-gate job: CI Monitor Cause PR / In-flight fix slots are pending.
-  assert.match(failRow, /title="Pending — CI Monitor cause PR analysis is not collected for NPU yet">—<\/span>/);
-  assert.match(failRow, /title="Pending — CI Monitor in-flight fix analysis is not collected for NPU yet">—<\/span>/);
+  // Failed non-gate job without a report callback: an honest pending dash
+  // until the AI-report index/date report has loaded.
+  assert.match(failRow, /title="Pending — the CI Monitor report for this run's UTC date has not loaded yet">—<\/span>/);
+  assert.equal((failRow.match(/CI Monitor report for this run's UTC date has not loaded yet/g) || []).length, 2);
 
   const cancelledRow = jobRowHtml(html, 2006);
   assert.match(cancelledRow, /class="badge status-badge cancelled"/);
@@ -1787,8 +1835,58 @@ test("a failed gate-ish job shows AMD's gate cell and an empty In-flight fix", (
   const gateRow = jobRowHtml(html, 50);
   assert.match(gateRow, /<td><span class="text-muted small" title="Fails when a job it waits on failed; the CI monitor does not analyse it">gate<\/span><\/td>\s*<td><\/td>/);
   const testRow = jobRowHtml(html, 51);
-  assert.match(testRow, /Pending — CI Monitor cause PR analysis is not collected for NPU yet">—<\/span><\/td>/);
-  assert.match(testRow, /Pending — CI Monitor in-flight fix analysis is not collected for NPU yet">—<\/span><\/td>/);
+  assert.match(testRow, /Pending — the CI Monitor report for this run's UTC date has not loaded yet">—<\/span><\/td>/);
+  assert.equal((testRow.match(/CI Monitor report for this run's UTC date has not loaded yet/g) || []).length, 2);
+});
+
+test("renderJobRows maps failed jobs through the AI-report causeFix callback", () => {
+  const html = renderJobRows(makeFailDetail(), {
+    causeFix: (job) =>
+      job.id === 2003
+        ? {
+            cause:
+              '<a class="badge pr-badge cause" href="https://github.com/sgl-project/sglang/pull/1">Cause #1</a>',
+            fix: '<span class="text-muted" title="Problem R1 in the 2026-12-27 report — no fix PR identified">—</span>',
+          }
+        : { cause: "—", fix: "—" },
+  });
+  const failRow = jobRowHtml(html, 2003);
+  assert.match(failRow, /<td><a class="badge pr-badge cause" href="https:\/\/github\.com\/sgl-project\/sglang\/pull\/1">Cause #1<\/a><\/td>/);
+  assert.match(failRow, /Problem R1 in the 2026-12-27 report — no fix PR identified/);
+  // Passing/gate jobs never ask the callback: a failed gate keeps its gate
+  // cell and an empty In-flight fix (a throwing callback proves it is not run).
+  const gateHtml = renderJobRows(
+    {
+      run_id: 1,
+      jobs: [
+        makeJob({
+          id: 50,
+          name: "pr-test-npu / pr-test-npu-finish",
+          suite: "pr-test-npu-finish",
+          kind: "gate",
+          hardware: null,
+          conclusion: "failure",
+        }),
+      ],
+    },
+    {
+      causeFix: () => {
+        throw new Error("causeFix must not run for gate jobs");
+      },
+    },
+  );
+  const gateRow = jobRowHtml(gateHtml, 50);
+  assert.match(gateRow, /<td><span class="text-muted small" title="Fails when a job it waits on failed; the CI monitor does not analyse it">gate<\/span><\/td>\s*<td><\/td>/);
+  const passRow = jobRowHtml(html, 2002);
+  assert.match(passRow, /<td><\/td>\s*<td><\/td>\s*<\/tr>/);
+  // A callback result missing one cell falls back to an honest dash.
+  const partial = renderJobRows(
+    { run_id: 1, jobs: [makeJob({ id: 77, conclusion: "failure" })] },
+    { causeFix: () => ({ cause: "cause-html" }) },
+  );
+  const partialRow = jobRowHtml(partial, 77);
+  assert.match(partialRow, /<td>cause-html<\/td>/);
+  assert.match(partialRow, /No cause PR identified|No fix PR identified/);
 });
 
 test("renderJobRows returns an empty-state row for a run without jobs", () => {

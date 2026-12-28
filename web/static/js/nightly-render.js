@@ -319,6 +319,25 @@ export function formatWeekday(value) {
   return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][date.getDay()];
 }
 
+/**
+ * UTC calendar date of an ISO timestamp (or a valid date string), else "".
+ * The bot files a run's failures in the CI Monitor report for the run's UTC
+ * date, while the overview groups runs by the snapshot's local date, so the
+ * run's UTC date is what links it to a report/issue.
+ */
+export function utcDateOf(value) {
+  if (typeof value !== "string" || !value.trim()) return "";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    const head = value.trim().slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(head) &&
+      !Number.isNaN(new Date(`${head}T00:00:00Z`).getTime())
+      ? head
+      : "";
+  }
+  return parsed.toISOString().slice(0, 10);
+}
+
 /** Human label for a hardware value: "A3", "A5", "950", "CPU", or "—". */
 export function formatHardware(value) {
   if (value === null || value === undefined) return DASH;
@@ -1162,6 +1181,29 @@ function renderPlaceholderRow(row, dateCell) {
       </tr>`;
 }
 
+function reportDateBadges(date, rows, reportDates) {
+  const utcDates = [];
+  if (reportDates.size > 0) {
+    for (const row of rows) {
+      if (row.date !== date || row.kind !== "run") continue;
+      const utc = utcDateOf(row.run && row.run.created_at);
+      if (utc && reportDates.has(utc) && !utcDates.includes(utc)) {
+        utcDates.push(utc);
+      }
+    }
+  }
+  utcDates.sort().reverse();
+  if (utcDates.length === 0) {
+    return '<span class="report-date-badge is-pending" title="CI Monitor daily report pending — no published report for this date" aria-label="CI Monitor daily report pending"><i class="bi bi-journal-text"></i></span>';
+  }
+  return utcDates
+    .map(
+      (utc) =>
+        `<a class="report-date-badge has-report" href="#reportCard" data-report-date="${escapeHtml(utc)}" title="${escapeHtml(`Open the ${utc} CI Monitor daily report`)}" aria-label="${escapeHtml(`Open the ${utc} CI Monitor daily report`)}"><i class="bi bi-journal-text"></i></a>`,
+    )
+    .join(" ");
+}
+
 /**
  * Render the tbody rows of the Daily Run Overview (AMD columns: Date,
  * Workflow, Jobs Passed, Failed, Skip/Cncl, Tests Passed, Pass Rate,
@@ -1169,8 +1211,10 @@ function renderPlaceholderRow(row, dateCell) {
  * row carries `data-run-id`/`data-line-id`/`data-date`/`data-valid` and
  * `tabindex="0"` for row selection. Selected runs get the `selected` class.
  * The Run column holds the status icon + `#run_number` link (AMD's ninth
- * column); Scheduled rows link `runs` to the workflow. Date cells carry the
- * pending daily-report icon slot (no CI Monitor report is collected for NPU).
+ * column); Scheduled rows link `runs` to the workflow. Date cells carry a
+ * CI Monitor report icon: `options.reportDates` links each UTC report date
+ * covered by that local date's runs to the report card (`data-report-date`),
+ * while dates without a published report keep the honest pending icon.
  */
 export function renderDailyOverviewRows(status, options = {}) {
   const opts = options && typeof options === "object" ? options : {};
@@ -1183,6 +1227,11 @@ export function renderDailyOverviewRows(status, options = {}) {
     return `<tr><td colspan="9" class="text-center text-muted py-3">${escapeHtml(message)}</td></tr>`;
   }
   const timezone = (status && status.timezone) || DISPLAY_TIMEZONE;
+  const reportDates = new Set(
+    Array.isArray(opts.reportDates)
+      ? opts.reportDates.filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(String(date)))
+      : [],
+  );
   const perDate = new Map();
   for (const row of rows) perDate.set(row.date, (perDate.get(row.date) || 0) + 1);
   const seenDates = new Set();
@@ -1191,9 +1240,8 @@ export function renderDailyOverviewRows(status, options = {}) {
     if (!seenDates.has(row.date)) {
       seenDates.add(row.date);
       const span = perDate.get(row.date) || 1;
-      const pendingReport =
-        '<span class="report-date-badge is-pending" title="CI Monitor daily report pending — not collected for NPU" aria-label="CI Monitor daily report pending"><i class="bi bi-journal-text"></i></span>';
-      dateCell = `<td rowspan="${span}" class="overview-date"><time datetime="${escapeHtml(row.date)}" title="${escapeHtml(`${row.date} (${timezone})`)}"><strong>${escapeHtml(formatDateShort(row.date))}</strong> <span class="text-muted">${escapeHtml(formatWeekday(row.date))}</span></time> ${pendingReport}</td>`;
+      const dateReportBadges = reportDateBadges(row.date, rows, reportDates);
+      dateCell = `<td rowspan="${span}" class="overview-date"><time datetime="${escapeHtml(row.date)}" title="${escapeHtml(`${row.date} (${timezone})`)}"><strong>${escapeHtml(formatDateShort(row.date))}</strong> <span class="text-muted">${escapeHtml(formatWeekday(row.date))}</span></time> ${dateReportBadges}</td>`;
     }
     if (row.kind === "run") return renderRunRowCells(row, dateCell);
     return renderPlaceholderRow(row, dateCell);
@@ -1479,10 +1527,18 @@ function jobSortOrder(job) {
   return 5;
 }
 
-const PENDING_CAUSE_TITLE = "Pending — CI Monitor cause PR analysis is not collected for NPU yet";
-const PENDING_FIX_TITLE = "Pending — CI Monitor in-flight fix analysis is not collected for NPU yet";
+const PENDING_CAUSE_TITLE =
+  "Pending — the CI Monitor report for this run's UTC date has not loaded yet";
+const PENDING_FIX_TITLE =
+  "Pending — the CI Monitor report for this run's UTC date has not loaded yet";
+const NO_CAUSE_TITLE =
+  "No cause PR identified for this job in the CI Monitor report";
+const NO_FIX_TITLE =
+  "No fix PR identified for this job in the CI Monitor report";
 
-function renderJobRow(job) {
+function renderJobRow(job, options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const causeFix = typeof opts.causeFix === "function" ? opts.causeFix : null;
   const name = job.name || job.suite || `job ${job.id === null || job.id === undefined ? DASH : job.id}`;
   const isFailed = FAIL_CONCLUSIONS.has(job.conclusion);
   const info = jobStateInfo(job);
@@ -1499,17 +1555,31 @@ function renderJobRow(job) {
   const blockDetail = inlineDetail ? "" : details;
   const metaLine = [meta, inlineDetail].filter(Boolean).join(" ");
   const gate = isFailed && isGateJob(job);
-  // AMD's Cause PR / In-flight fix are CI Monitor columns. NPU does not collect
-  // that report yet: failed gate jobs mirror AMD's "gate"; other failed jobs get
-  // a pending dash; passing rows keep the cells empty like AMD.
+  // AMD's Cause PR / In-flight fix are CI Monitor columns. Failed gate jobs
+  // mirror AMD's "gate"; other failed jobs get cells from the AI-report
+  // callback (problem/job mapping) when one is supplied; without it the cells
+  // stay an honest pending dash (report index/date not loaded yet). Passing
+  // rows keep the cells empty like AMD.
   let causeCell = "";
   let fixCell = "";
   if (gate) {
     causeCell =
       '<span class="text-muted small" title="Fails when a job it waits on failed; the CI monitor does not analyse it">gate</span>';
   } else if (isFailed) {
-    causeCell = `<span class="text-muted" title="${PENDING_CAUSE_TITLE}">${DASH}</span>`;
-    fixCell = `<span class="text-muted" title="${PENDING_FIX_TITLE}">${DASH}</span>`;
+    if (causeFix) {
+      const cells = causeFix(job) || {};
+      causeCell =
+        typeof cells.cause === "string"
+          ? cells.cause
+          : `<span class="text-muted" title="${escapeHtml(NO_CAUSE_TITLE)}">${DASH}</span>`;
+      fixCell =
+        typeof cells.fix === "string"
+          ? cells.fix
+          : `<span class="text-muted" title="${escapeHtml(NO_FIX_TITLE)}">${DASH}</span>`;
+    } else {
+      causeCell = `<span class="text-muted" title="${PENDING_CAUSE_TITLE}">${DASH}</span>`;
+      fixCell = `<span class="text-muted" title="${PENDING_FIX_TITLE}">${DASH}</span>`;
+    }
   }
   return `<tr class="job-row${isFailed ? " job-row-fail" : ""}" data-job-id="${escapeHtml(jobId)}" data-hardware="${escapeHtml(hardware)}" data-state="${escapeHtml(info.state)}">
         <td class="job-name"><span class="job-name__main">${escapeHtml(name)}</span>${metaLine ? `<span class="job-name__meta">${metaLine}</span>` : ""}${blockDetail}</td>
@@ -1526,10 +1596,13 @@ function renderJobRow(job) {
  * Columns mirror AMD: Job Name (NPU test/file details folded in), Status,
  * Duration, Log, Cause PR, In-flight fix. Rows are worst-first (failed/timed
  * out, cancelled, running, success, skipped) then by suite/partition. An
- * empty run returns a colspan=6 table row.
+ * empty run returns a colspan=6 table row. `options.causeFix(job)` (supplied
+ * by the AI-report controller) returns `{cause, fix}` HTML for failed non-gate
+ * jobs; without it those cells are an honest pending dash.
  */
-export function renderJobRows(runDetail) {
+export function renderJobRows(runDetail, options = {}) {
   const detail = runDetail && typeof runDetail === "object" ? runDetail : {};
+  const opts = options && typeof options === "object" ? options : {};
   const allJobs = Array.isArray(detail.jobs) ? detail.jobs.filter(Boolean) : [];
   if (allJobs.length === 0) {
     return '<tr class="table-empty-row"><td colspan="6" class="text-center text-muted py-4">No jobs were recorded for this run. The job list may have failed to fetch.</td></tr>';
@@ -1543,7 +1616,7 @@ export function renderJobRows(runDetail) {
     if (nameDiff !== 0) return nameDiff;
     return (Number(left.partition) || 0) - (Number(right.partition) || 0);
   });
-  return sorted.map((job) => renderJobRow(job)).join("\n      ");
+  return sorted.map((job) => renderJobRow(job, opts)).join("\n      ");
 }
 
 /* --- run filters and notes -------------------------------------------------- */

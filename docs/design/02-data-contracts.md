@@ -377,6 +377,62 @@ JobRecord = {
 - **持续失败标记（FR-NC-06）**：每行给出 `failure_count`（窗口内 `state == fail` 的单元格数）、`trailing_fail_streak`（从最新一列向前连续 `fail` 单元格数）、`persistent_failure`（`failure_count >= 3 or trailing_fail_streak >= 2`）；`missing`/`conditional`/`not_scheduled` 不计为 fail，也中断 trailing streak。页面在行上显示 `Persistent failure (N fails)` 徽章并高亮整行。
 - **顶层 `slot_coverage`**：按 `line_id` 映射到与 `LineSummary.slot_coverage` 相同的对象，用于在矩阵区域暴露线路级 missed 槽位；矩阵 cell 仍严格表示 run/job 结果，不被槽位覆盖。
 
+### 3.6 AI report — `api/nightly-ci/ai-report/`（2026-12-28，Phase 3）
+
+由 bot repo（`li159362/ascend-sglang-ci-bot`）生成/发布，root 复制到 `site/api/nightly-ci/ai-report/`；dashboard
+只读并渲染，不生成 AI 文本、不评论 PR、不重跑/派发。`site/` 不入库。
+
+文件：
+
+- `index.json`：`available`（bool）、`generated_at`、`dates`（已发布日期，新→旧）、`latest`、
+  `source_issue_repo`、`issues[]`（`date`、`number`、`url`、`status`、`updated_at`）。仅含日期与 issue 元数据，
+  不重复 PR/计数数据。空目录时 `available:false`、`dates:[]`、`latest:""`、`issues:[]`（不伪造日期）。
+- `ai-report-<date>.json`（真实导出命名）或 `<date>.json`（契约/样例命名）：单日 `ai-report-v1` 报告：
+
+```json
+{
+  "schema_version": "ai-report-v1", "date": "2026-12-27", "generated_at": "…",
+  "issue": {"number": 1, "url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/1",
+            "state": "open", "updated_at": "…"},
+  "status": "RED", "tldr": ["…"], "ask": ["…（可选；真实导出有，样例可无）"],
+  "summary": {"problems": 4, "covered": 4, "test_problems": 4, "failing": 4},
+  "problems": [{"id": "R6b87cc72", "title": "…", "kind": "test", "status": "new", "confidence": "LOW",
+    "hypothesis": "…", "disconfirming": "…", "triage": "…", "fix_note": null,
+    "tests": [{"file": "…", "function": "…", "error": "…"}],
+    "jobs": [{"id": 161209963211, "name": "…", "url": "https://github.com/…/job/…", "hardware": "a3"}],
+    "evidence": ["https://github.com/…"]}],
+  "prs": [{"problem_id": "R…", "kind": "cause|exposed|fix|fix_candidate", "repo": "sgl-project/sglang",
+           "number": 123, "url": "https://github.com/sgl-project/sglang/pull/123", "title": "…",
+           "author": "…", "state": "open"}],
+  "board": {"window": "latest report", "authors": [{"author": "…", "causes": [{"number": 123, "title": "…", "url": "…"}], "fixes": []}]},
+  "issue_comments": [{"author": "…", "url": "…", "body": "…"}]
+}
+```
+
+- 真实导出另有可选/扩展字段：`model`、`ask`、`summary.failed_jobs`（等价于契约的 `failing`）、
+  `summary.target_run`/`workflow`、`problems[].notes_status`/`history`、`validation`、`generated_by`；页面容忍并
+  渲染 `ask`，`failing` 缺失时用 `failed_jobs`；`tests[].function` 可为 `null`（泛化失败），`fix_note` 可为
+  `null`。校验器（`scripts/build_ai_report_index.py`）同样接受这些可选字段。
+- 两种命名同时存在时，导出器与页面都优先 `ai-report-<date>.json`；页面先取真实命名，404 再回退
+  `<date>.json`；两者都 404 → 该日期视为未发布（pending/empty）。`index.json` 由
+  `python scripts/build_ai_report_index.py` 生成，`--check` 校验报告契约并对比现有 index（忽略
+  `generated_at`）；格式错误 fail closed（非 0 退出）。
+- 渲染口径：`status` → `RED`/`AMBER`/`GREEN` 徽章 + 摘要计数；`tldr`/`ask`/problem 文本按固定 Markdown 子集
+  渲染（先转义，仅允许行内 code、`**bold**`、`http(s)` 链接；裸 http(s) URL 自动成链）；`problems[]` 对应
+  Cause & Fix PRs 卡的行与 Daily Report 的折叠块；`prs[]` 按 `problem_id` 关联 problem（`problem_id` 不在
+  problems 中的孤儿 PR 仍展示并标 `not in problems`，不丢弃）；`kind: fix|fix_candidate` 且 `state: closed`
+  的 fix 隐藏（与 AMD 图例一致）；`board.authors[]` 只展示作者与其 causes/fixes，不伪造 Jobs/Days 计数。
+- 诚实空态：`prs: []` → `No cause/fix PRs identified in this report.`；`board.authors: []` → 同样空态；无
+  report/日期未发布/index 不可读 → pending/空态，不显示假 PR/issue/计数/日期。`issue` 为可选对象（缺失时
+  页面 issue 链接保持 pending）。issue 链接仅在 URL 为 http(s) 时启用。
+- 运行链接与 job 表映射：选中 run 的 `Daily report` 链接按 run 的 **UTC 日期**（`created_at` 的 UTC 日，
+  而非快照本地日）指向当天 report：有 issue URL → 打开 issue；有 report 无 issue → 指向页内 `#reportCard`；
+  都没有 → pending。job 表 Cause PR / In-flight fix 用 report `problems[].jobs[].id` 按 GitHub job id
+  映射（先查该 run 的 UTC 日 report，再查次日 report，覆盖跨 UTC 午夜完成的 job）；映射到 problem 但无
+  cause/fix PR → `—` + tooltip 说明；无 report / job 未出现在 report → `—` + 对应诚实 tooltip；gate job 维持
+  `gate`；非失败行保持空白。overview 日期单元格按该本地日 run 的 UTC 日期链接已发布 report（可多个），无
+  发布 report 保留 pending 图标。
+
 ---
 
 ## 4. Day-0 — `api/day0/status.json`

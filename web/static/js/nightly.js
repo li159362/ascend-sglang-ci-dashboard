@@ -16,9 +16,13 @@
  *     controls equivalents); NPU's tests/files data lives in the Job Name cell;
  *   - Pass Rate / Duration trend toggle and Hide trend (localStorage);
  *   - AMD's page-local time zone select (Local / Beijing / Pacific / UTC) and
- *     "Copy as image" (local html2canvas), plus the pending AMD-only report
- *     modules (Cause & Fix PRs / CI Monitor Daily Report / CI Failures by PR
- *     Author) which stay empty placeholders because NPU does not collect them;
+ *     "Copy as image" (local html2canvas);
+ *   - the CI Monitor AI report modules fed by the static
+ *     `/api/nightly-ci/ai-report/index.json` + `<date>.json` API: Cause & Fix
+ *     PRs, CI Monitor Daily Report, CI Failures by PR Author, the shared report
+ *     date selectors, the selected run's Daily report link and the job table's
+ *     Cause PR / In-flight fix cells. Missing data keeps honest pending/empty
+ *     states; nothing is fabricated;
  *   - loading, error (including a missing run detail file), empty, degraded /
  *     warning, and static-snapshot states;
  *   - local Chart.js trend for test lines only (image build excluded).
@@ -30,9 +34,26 @@
  */
 
 import {
+  aiReportFileNames,
+  jobCauseFixCells,
+  nextDate,
+  normalizeReport,
+  normalizeReportIndex,
+  renderBoard,
+  renderPrCardBody,
+  renderReportBody,
+  renderReportEmpty,
+  renderReportStatus,
+  reportDateOptions,
+  runReportTarget,
+  selectReportDate,
+  utcDateOf,
+} from "./nightly-ai-report.js";
+import {
   applyFilters,
   escapeHtml,
   formatDuration,
+  formatTimestamp,
   githubMenuLinks,
   hasAnyRuns,
   jobsBadge,
@@ -82,6 +103,31 @@ const state = {
   generatedAt: "",
   statusRequest: 0,
   runRequest: 0,
+  /* CI Monitor AI reports (index + selected report + the run's job mapping). */
+  reportIndex: null,
+  reportIndexLoaded: false,
+  reportIndexError: "",
+  reportDates: [],
+  selectedReportDate: "",
+  reportDetail: null,
+  reportDetailDate: "",
+  reportError: "",
+  reportUnpublished: false,
+  reportLoading: false,
+  reportCache: {},
+  reportRequests: {},
+  reportRequestSeq: 0,
+  reportIndexSeq: 0,
+  prGroup: "all",
+  prImage: "all",
+  commentsShown: true,
+  jobReportKey: "",
+  jobReportDate: "",
+  jobReportCandidates: [],
+  jobReports: [],
+  jobReportPending: false,
+  jobReportChecked: false,
+  jobReportSeq: 0,
 };
 
 let trendChart = null;
@@ -328,6 +374,7 @@ function renderDailySection() {
       selectedLine: state.selectedLine,
       selectedRunId: state.selectedRunId,
       medians: state.medians,
+      reportDates: state.reportDates,
       now: Date.now(),
     }),
   );
@@ -366,6 +413,7 @@ function renderKpiSection() {
 }
 
 function renderTestResults() {
+  updateRunReportLink();
   const run = selectedRun();
   const placeholder = el("jobs-placeholder");
   const content = el("jobs-content");
@@ -430,7 +478,24 @@ function renderTestResults() {
   const detail = state.runDetail;
   if (placeholder) placeholder.classList.add("d-none");
   if (content) content.classList.remove("d-none");
-  setHtml("job-rows", renderJobRows(detail));
+  // Cause PR / In-flight fix cells come from the report's problem/job map,
+  // matched by GitHub job id across the run's UTC-date report and the next
+  // day's report (for jobs that finished after midnight). Anything unmapped
+  // stays an em dash with an honest tooltip.
+  const key = jobReportKey(run);
+  const synced = state.jobReportKey === key;
+  setHtml(
+    "job-rows",
+    renderJobRows(detail, {
+      causeFix: (job) =>
+        jobCauseFixCells(job, {
+          reports: synced ? state.jobReports : [],
+          reportDate: synced ? state.jobReportDate : utcDateOf(run.created_at) || run.date || "",
+          candidates: synced ? state.jobReportCandidates : [],
+          checked: synced && state.jobReportChecked && !state.jobReportPending,
+        }),
+    }),
+  );
 }
 
 function renderMatrixSection() {
@@ -752,6 +817,7 @@ function showStatusLoading(days) {
   }
   const content = el("jobs-content");
   if (content) content.classList.add("d-none");
+  updateRunReportLink();
   destroyTrendChart();
 }
 
@@ -796,6 +862,7 @@ function showStatusError(days, message) {
       { retryAttr: "data-retry-status", retryLabel: "Retry" },
     );
   }
+  updateRunReportLink();
 }
 
 async function loadStatus(days, options = {}) {
@@ -892,6 +959,7 @@ function renderStatus(doc, options = {}) {
   }
 
   syncFilterControls();
+  syncRunReports(selectedRun());
   renderWarningsSection(doc);
   renderDailySection();
   renderKpiSection();
@@ -899,6 +967,7 @@ function renderStatus(doc, options = {}) {
   renderTestResults();
   renderTrend();
   hideStatusLoading();
+  renderAiReportSection();
   if (state.selectedRunId && (runChanged || options.refetchRun)) {
     loadRun(state.selectedRunId);
   }
@@ -967,6 +1036,7 @@ async function loadRun(runId) {
   state.runDetail = detail;
   state.runError = "";
   state.loadingRunId = "";
+  syncRunReports(selectedRun());
   renderTestResults();
 }
 
@@ -988,6 +1058,7 @@ function selectRun(runId) {
   state.runDetail = null;
   state.runError = "";
   state.loadingRunId = "";
+  syncRunReports(selectedRun());
   renderKpiSection();
   renderDailySection();
   renderTestResults();
@@ -1016,6 +1087,7 @@ function selectLine(lineId) {
     state.runError = "";
     state.loadingRunId = "";
   }
+  syncRunReports(selectedRun());
   renderLineControls(state.status);
   syncFilterControls();
   renderDailySection();
@@ -1173,11 +1245,685 @@ function copyOverviewImage() {
 }
 
 function copyPrImage() {
-  // AMD enables this button only when a CI Monitor report has loaded; NPU does
-  // not collect the report yet, so the button stays disabled (no fake data).
+  // AMD enables this button only when a report with visible PR rows is loaded.
   const card = el("prCard");
-  if (!card) return;
-  copyScreenshot(el("prShot"), card, "nightly-ci-cause-fix-prs", Promise.resolve());
+  const button = el("prShot");
+  if (!card || !button || button.disabled) return;
+  const day = state.selectedReportDate || new Date().toISOString().slice(0, 10);
+  copyScreenshot(
+    button,
+    card,
+    `nightly-ci-cause-fix-prs-${day}-${state.prGroup}-${state.prImage}`,
+    Promise.resolve(),
+  );
+}
+
+
+/* --- CI Monitor AI reports (Cause & Fix PRs, Daily Report, PR-author board) - */
+
+function reportApiUrls(date) {
+  return aiReportFileNames(date).map((name) =>
+    apiUrl(`/api/nightly-ci/ai-report/${name}`),
+  );
+}
+
+function indexIssueForDate(date) {
+  const issues =
+    state.reportIndex && Array.isArray(state.reportIndex.issues)
+      ? state.reportIndex.issues
+      : [];
+  return issues.find((issue) => issue && issue.date === date) || null;
+}
+
+function jobReportKey(run) {
+  if (!run) return "";
+  const date = utcDateOf(run.created_at) || run.date || "";
+  return `${run.run_id}|${date}`;
+}
+
+function cachedReportForRun(run) {
+  if (!run) return null;
+  const date = utcDateOf(run.created_at) || run.date || "";
+  return date && state.reportCache[date] ? state.reportCache[date] : null;
+}
+
+// One fetch per date however it is asked for: the report picker, the PR card,
+// the run's report link and the job table all share the same document. A 404
+// (or available:false) is an unpublished date, not an error the page should
+// pretend to have PR data for.
+function loadReport(date, options = {}) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) {
+    return Promise.resolve({ ok: false, error: "Invalid CI Monitor report date." });
+  }
+  if (!options.refresh && state.reportCache[date]) {
+    return Promise.resolve({ ok: true, report: state.reportCache[date] });
+  }
+  if (!options.refresh && state.reportRequests[date]) {
+    return state.reportRequests[date];
+  }
+  const request = (async () => {
+    // The real export names files ai-report-<date>.json; the contract sample
+    // uses <date>.json. Try the real name first and fall back on 404 so both
+    // layouts work without guessing from index.json.
+    let response = null;
+    let lastStatus = 0;
+    let networkError = null;
+    for (const url of reportApiUrls(date)) {
+      try {
+        const candidate = await fetch(url, {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        lastStatus = candidate.status;
+        if (candidate.ok || candidate.status !== 404) {
+          response = candidate;
+          break;
+        }
+      } catch (error) {
+        networkError = error;
+        break;
+      }
+    }
+    if (!response) {
+      if (networkError) {
+        return {
+          ok: false,
+          error: `Network error while loading the ${date} CI Monitor report: ${errorMessage(networkError)}.`,
+        };
+      }
+      return {
+        ok: false,
+        unpublished: true,
+        error: `No CI Monitor report is published for ${date} yet.`,
+      };
+    }
+    if (!response.ok) {
+      return {
+        ok: false,
+        unpublished: false,
+        error: `The ${date} CI Monitor report could not be loaded (HTTP ${lastStatus}).`,
+      };
+    }
+    let raw;
+    try {
+      raw = await response.json();
+    } catch (error) {
+      return { ok: false, error: `The ${date} CI Monitor report is not valid JSON.` };
+    }
+    if (raw && typeof raw === "object" && raw.available === false) {
+      return {
+        ok: false,
+        unpublished: true,
+        error: `No CI Monitor report is published for ${date} yet.`,
+      };
+    }
+    if (
+      !raw ||
+      typeof raw !== "object" ||
+      !Array.isArray(raw.problems) ||
+      !Array.isArray(raw.prs) ||
+      !raw.board ||
+      typeof raw.board !== "object"
+    ) {
+      return {
+        ok: false,
+        error: `The ${date} CI Monitor report has an unexpected shape (missing problems/prs/board).`,
+      };
+    }
+    const report = normalizeReport(raw, date);
+    if (!report) {
+      return {
+        ok: false,
+        unpublished: true,
+        error: `No CI Monitor report is published for ${date} yet.`,
+      };
+    }
+    state.reportCache[date] = report;
+    return { ok: true, report };
+  })();
+  state.reportRequests[date] = request;
+  const clear = () => {
+    if (state.reportRequests[date] === request) delete state.reportRequests[date];
+  };
+  request.then(clear, clear);
+  return request;
+}
+
+// Match the selected run's jobs against its UTC-date report and (like AMD) the
+// next day's report: a run that starts late in the UTC day has jobs that finish
+// after midnight and the bot files those in the next day's report.
+function syncRunReports(run) {
+  const key = jobReportKey(run);
+  if (!run || !key) {
+    state.jobReportKey = "";
+    state.jobReportDate = "";
+    state.jobReportCandidates = [];
+    state.jobReports = [];
+    state.jobReportPending = false;
+    state.jobReportChecked = false;
+    state.jobReportSeq += 1;
+    return;
+  }
+  const date = utcDateOf(run.created_at) || run.date || "";
+  const candidates = [date, nextDate(date)].filter(
+    (item) => item && state.reportDates.includes(item),
+  );
+  const cached = candidates
+    .map((item) => state.reportCache[item])
+    .filter(Boolean);
+  const missing = candidates.filter((item) => !state.reportCache[item]);
+  state.jobReportKey = key;
+  state.jobReportDate = date;
+  state.jobReportCandidates = candidates;
+  state.jobReports = cached;
+  state.jobReportPending = missing.length > 0;
+  state.jobReportChecked = state.reportIndexLoaded;
+  const seq = ++state.jobReportSeq;
+  if (missing.length === 0) return;
+  Promise.all(
+    missing.map((item) =>
+      loadReport(item).then(
+        (result) => result,
+        () => null,
+      ),
+    ),
+  ).then(() => {
+    if (seq !== state.jobReportSeq || state.jobReportKey !== key) return;
+    state.jobReports = candidates
+      .map((item) => state.reportCache[item])
+      .filter(Boolean);
+    state.jobReportPending = false;
+    state.jobReportChecked = true;
+    if (state.selectedRunId) renderTestResults();
+  });
+}
+
+function applyReportIndexUnavailable(message) {
+  state.reportIndex = {
+    published: false,
+    available: false,
+    generated_at: "",
+    dates: [],
+    latest: "",
+    issues: [],
+    source_issue_repo: "",
+  };
+  state.reportDates = [];
+  state.reportIndexLoaded = true;
+  state.reportIndexError = message || "";
+  state.selectedReportDate = "";
+  state.reportDetail = null;
+  state.reportDetailDate = "";
+  state.reportError = "";
+  state.reportUnpublished = false;
+  state.reportLoading = false;
+  state.reportRequestSeq += 1;
+  syncRunReports(selectedRun());
+  renderReportPickers();
+  renderAiReportSection();
+  renderDailySection();
+  if (state.runDetail) renderTestResults();
+}
+
+async function loadReportIndex(options = {}) {
+  const refresh = Boolean(options.refresh);
+  const seq = ++state.reportIndexSeq;
+  if (refresh) {
+    state.reportCache = {};
+    state.reportRequests = {};
+    state.reportDetail = null;
+    state.reportDetailDate = "";
+    state.reportLoading = false;
+    state.reportError = "";
+    state.reportUnpublished = false;
+    state.jobReports = [];
+    state.jobReportPending = false;
+    state.jobReportChecked = false;
+  }
+  let response;
+  try {
+    response = await fetch(apiUrl("/api/nightly-ci/ai-report/index.json"), {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+  } catch (error) {
+    if (seq !== state.reportIndexSeq) return;
+    applyReportIndexUnavailable(
+      `Network error while loading CI Monitor reports: ${errorMessage(error)}.`,
+    );
+    return;
+  }
+  if (seq !== state.reportIndexSeq) return;
+  if (!response.ok) {
+    applyReportIndexUnavailable(
+      response.status === 404
+        ? "No CI Monitor reports have been published yet (index.json is not in the static snapshot)."
+        : `CI Monitor reports could not be loaded (HTTP ${response.status}).`,
+    );
+    return;
+  }
+  let raw;
+  try {
+    raw = await response.json();
+  } catch (error) {
+    if (seq !== state.reportIndexSeq) return;
+    applyReportIndexUnavailable("The CI Monitor report index is not valid JSON.");
+    return;
+  }
+  if (seq !== state.reportIndexSeq) return;
+  const index = normalizeReportIndex(raw);
+  if (!index.published && index.dates.length === 0) {
+    applyReportIndexUnavailable("No CI Monitor reports have been published yet.");
+    return;
+  }
+  state.reportIndex = index;
+  state.reportDates = index.available ? index.dates : [];
+  state.reportIndexLoaded = true;
+  state.reportIndexError = "";
+  state.selectedReportDate = selectReportDate(
+    state.reportDates,
+    state.selectedReportDate,
+    index.latest,
+  );
+  syncRunReports(selectedRun());
+  renderReportPickers();
+  renderAiReportSection();
+  renderDailySection();
+  if (state.runDetail) renderTestResults();
+  if (state.selectedReportDate) {
+    await loadSelectedReport({ refresh });
+  } else {
+    state.reportDetail = null;
+    state.reportDetailDate = "";
+    state.reportLoading = false;
+    state.reportError = "";
+    renderAiReportSection();
+  }
+}
+
+async function loadSelectedReport(options = {}) {
+  const date = state.selectedReportDate;
+  const seq = ++state.reportRequestSeq;
+  state.reportError = "";
+  state.reportUnpublished = false;
+  if (!date) {
+    state.reportDetail = null;
+    state.reportDetailDate = "";
+    state.reportLoading = false;
+    renderAiReportSection();
+    return;
+  }
+  if (!options.refresh && state.reportCache[date]) {
+    state.reportDetail = state.reportCache[date];
+    state.reportDetailDate = date;
+    state.reportLoading = false;
+    renderAiReportSection();
+    if (state.selectedRunId) {
+      syncRunReports(selectedRun());
+      if (state.runDetail) renderTestResults();
+    }
+    return;
+  }
+  state.reportDetail = null;
+  state.reportDetailDate = date;
+  state.reportLoading = true;
+  renderAiReportSection();
+  let result;
+  try {
+    result = await loadReport(date, options);
+  } catch (error) {
+    result = { ok: false, error: errorMessage(error) };
+  }
+  if (seq !== state.reportRequestSeq || state.selectedReportDate !== date) return;
+  state.reportLoading = false;
+  if (result.ok) {
+    state.reportDetail = result.report;
+    state.reportError = "";
+    state.reportUnpublished = false;
+  } else {
+    state.reportDetail = null;
+    state.reportError =
+      result.error || `No CI Monitor report is available for ${date} yet.`;
+    state.reportUnpublished = Boolean(result.unpublished);
+  }
+  renderAiReportSection();
+  if (state.selectedRunId) {
+    syncRunReports(selectedRun());
+    if (state.runDetail) renderTestResults();
+  }
+}
+
+function selectReport(date) {
+  const previous = state.selectedReportDate;
+  const next = selectReportDate(
+    state.reportDates,
+    date,
+    state.reportIndex ? state.reportIndex.latest : "",
+  );
+  if (!next) return;
+  state.selectedReportDate = next;
+  syncReportPickers();
+  if (next === previous && state.reportDetail && state.reportDetailDate === next) {
+    renderAiReportSection();
+    return;
+  }
+  loadSelectedReport();
+}
+
+function syncReportPickers() {
+  const dates = state.reportDates;
+  const published = Boolean(state.reportIndex && state.reportIndex.published);
+  const optionsHtml = dates.length
+    ? reportDateOptions(dates, state.selectedReportDate)
+    : `<option value="">${published ? "no reports" : "pending"}</option>`;
+  for (const id of ["reportDate", "prDate"]) {
+    const select = el(id);
+    if (!select) continue;
+    select.innerHTML = optionsHtml;
+    select.disabled = dates.length === 0;
+    select.value = dates.length ? state.selectedReportDate : "";
+  }
+  const group = el("prGroup");
+  if (group) {
+    group.disabled = dates.length === 0;
+    group.value = state.prGroup;
+  }
+  const hardware = el("prImage");
+  if (hardware) {
+    hardware.disabled = dates.length === 0;
+    hardware.value = state.prImage;
+  }
+}
+
+function renderReportMeta() {
+  const date = state.selectedReportDate;
+  const index = state.reportIndex;
+  const report = state.reportDetail;
+  const issue =
+    (report && report.issue) || (date ? indexIssueForDate(date) : null);
+  const issueUrl = safeUrl(issue && issue.url);
+  const issueNumber =
+    issue && Number.isFinite(Number(issue.number)) && Number(issue.number) > 0
+      ? Number(issue.number)
+      : null;
+
+  const issueLink = el("reportIssueLink");
+  const issueLabel = el("reportIssueLabel");
+  if (issueLink) {
+    if (issueUrl) {
+      issueLink.href = issueUrl;
+      issueLink.target = "_blank";
+      issueLink.rel = "noopener";
+      issueLink.classList.remove("disabled");
+      issueLink.removeAttribute("aria-disabled");
+      issueLink.removeAttribute("tabindex");
+      issueLink.removeAttribute("role");
+      issueLink.title = `Open the ${date || "CI Monitor"} report issue on GitHub${issueNumber ? ` (issue #${issueNumber})` : ""}`;
+    } else {
+      issueLink.removeAttribute("href");
+      issueLink.removeAttribute("target");
+      issueLink.removeAttribute("rel");
+      issueLink.classList.add("disabled");
+      issueLink.setAttribute("aria-disabled", "true");
+      issueLink.setAttribute("tabindex", "-1");
+      issueLink.setAttribute("role", "link");
+      issueLink.title = "No CI Monitor report issue is available for this date yet";
+    }
+  }
+  if (issueLabel) {
+    issueLabel.textContent = issueUrl
+      ? issueNumber
+        ? `issue #${issueNumber}`
+        : "issue"
+      : "issue (pending)";
+  }
+  const statusNode = el("reportStatus");
+  if (statusNode) statusNode.innerHTML = report ? renderReportStatus(report) : "";
+  const snapshotNode = el("reportSnapshot");
+  if (snapshotNode) {
+    if (report && report.generated_at) {
+      snapshotNode.textContent = `generated ${formatTimestamp(report.generated_at)}`;
+      snapshotNode.title = "When this CI Monitor report was generated";
+    } else if (state.reportLoading) {
+      snapshotNode.textContent = "loading\u2026";
+      snapshotNode.removeAttribute("title");
+    } else if (!date) {
+      snapshotNode.textContent = "pending";
+      snapshotNode.removeAttribute("title");
+    } else {
+      snapshotNode.textContent = "\u2014";
+      snapshotNode.removeAttribute("title");
+    }
+  }
+  const updatedNode = el("prUpdated");
+  if (updatedNode) {
+    const updated = issue && issue.updated_at ? issue.updated_at : "";
+    if (updated) {
+      updatedNode.textContent = `updated ${formatTimestamp(updated)}`;
+      updatedNode.title = "When the bot last updated this day's CI Monitor report issue";
+    } else {
+      updatedNode.textContent = date && report ? "\u2014" : "pending";
+      updatedNode.removeAttribute("title");
+    }
+  }
+}
+
+function renderReportBodySection() {
+  const node = el("reportBody");
+  if (!node) return;
+  const date = state.selectedReportDate;
+  const published = Boolean(state.reportIndex && state.reportIndex.published);
+  if (!published) {
+    node.innerHTML = state.reportIndexError
+      ? renderReportEmpty({
+          reason: "error",
+          date: "",
+          error: `CI Monitor report data is unavailable (${state.reportIndexError})`,
+          retryable: false,
+        })
+      : renderReportEmpty({ reason: "pending", date: "", issue: null });
+    return;
+  }
+  if (!state.reportDates.length) {
+    node.innerHTML = renderReportEmpty({ reason: "unavailable", date: "" });
+    return;
+  }
+  if (state.reportLoading) {
+    node.innerHTML = renderReportEmpty({ reason: "loading", date });
+    return;
+  }
+  if (state.reportError) {
+    node.innerHTML = renderReportEmpty({
+      reason: state.reportUnpublished ? "unavailable" : "error",
+      date,
+      issue: indexIssueForDate(date),
+      error: state.reportError,
+      retryable: !state.reportUnpublished,
+    });
+    return;
+  }
+  if (state.reportDetail) {
+    node.innerHTML = renderReportBody(state.reportDetail, {
+      showComments: state.commentsShown,
+    });
+    return;
+  }
+  node.innerHTML = renderReportEmpty({
+    reason: "pending",
+    date,
+    issue: indexIssueForDate(date),
+  });
+}
+
+function renderPrSection() {
+  const body = el("prBody");
+  const count = el("prCount");
+  const filter = el("prFilterLabel");
+  const shot = el("prShot");
+  const commentsBtn = el("prBotComments");
+  const date = state.selectedReportDate;
+  const published = Boolean(state.reportIndex && state.reportIndex.published);
+  if (count) count.textContent = "";
+  if (filter) {
+    filter.textContent = "";
+    filter.classList.add("d-none");
+  }
+  if (shot) shot.disabled = true;
+  if (commentsBtn) commentsBtn.classList.add("d-none");
+  if (!body) return;
+  if (!published) {
+    body.innerHTML =
+      '<div class="text-muted p-3">CI Monitor report data is not loaded yet (pending); no PR data is fabricated.</div>';
+    return;
+  }
+  if (!state.reportDates.length) {
+    body.innerHTML =
+      '<div class="text-muted p-3">No CI Monitor reports have been published yet (pending); no PR data is fabricated.</div>';
+    return;
+  }
+  if (state.reportLoading) {
+    body.innerHTML =
+      '<div class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Loading CI Monitor report\u2026</div>';
+    return;
+  }
+  if (state.reportError || !state.reportDetail) {
+    body.innerHTML = state.reportError
+      ? '<div class="text-muted p-3">No CI Monitor report is available for this date yet.</div>'
+      : '<div class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Loading CI Monitor report\u2026</div>';
+    return;
+  }
+  const report = state.reportDetail;
+  const result = renderPrCardBody(report, {
+    date,
+    group: state.prGroup,
+    hardware: state.prImage,
+  });
+  body.innerHTML = result.html;
+  if (count) count.textContent = `(${result.count})`;
+  if (filter) {
+    filter.textContent = result.filterLabel;
+    filter.classList.remove("d-none");
+  }
+  if (shot) shot.disabled = result.visibleRows === 0;
+  if (commentsBtn) {
+    const comments = report.issue_comments.length;
+    commentsBtn.classList.toggle("d-none", comments === 0);
+    if (comments > 0) {
+      commentsBtn.innerHTML = `<i class="bi bi-${state.commentsShown ? "eye-slash" : "chat-left-text"}"></i> ${state.commentsShown ? "Hide" : "Show"} issue comments (${comments})`;
+      commentsBtn.title = "Show or hide the comments on this report's bot issue";
+    }
+  }
+}
+
+function renderBoardSection() {
+  const range = el("boardRange");
+  const causes = el("boardCauses");
+  const fixes = el("boardFixes");
+  const causesCount = el("boardCausesCount");
+  const fixesCount = el("boardFixesCount");
+  const published = Boolean(state.reportIndex && state.reportIndex.published);
+  if (causesCount) causesCount.textContent = "";
+  if (fixesCount) fixesCount.textContent = "";
+  const pendingText =
+    '<div class="text-muted p-3 small">No CI Monitor report data is loaded yet (pending).</div>';
+  if (!published || !state.reportDates.length) {
+    if (range) range.textContent = "pending";
+    if (causes) causes.innerHTML = pendingText;
+    if (fixes) fixes.innerHTML = pendingText;
+    return;
+  }
+  if (state.reportLoading && !state.reportDetail) {
+    if (range) range.textContent = "loading\u2026";
+    if (causes) {
+      causes.innerHTML =
+        '<div class="text-muted p-3 small">Loading CI Monitor report\u2026</div>';
+    }
+    if (fixes) {
+      fixes.innerHTML =
+        '<div class="text-muted p-3 small">Loading CI Monitor report\u2026</div>';
+    }
+    return;
+  }
+  if (state.reportError || !state.reportDetail) {
+    if (range) range.textContent = state.selectedReportDate || "pending";
+    const unavailable =
+      '<div class="text-muted p-3 small">No CI Monitor report is available for this date yet.</div>';
+    if (causes) causes.innerHTML = unavailable;
+    if (fixes) fixes.innerHTML = unavailable;
+    return;
+  }
+  const report = state.reportDetail;
+  const board = renderBoard(report.board, {
+    date: report.date || state.selectedReportDate,
+  });
+  if (range) range.textContent = board.range;
+  if (causes) causes.innerHTML = board.causesHtml;
+  if (fixes) fixes.innerHTML = board.fixesHtml;
+  if (causesCount) causesCount.textContent = board.causesCount;
+  if (fixesCount) fixesCount.textContent = board.fixesCount;
+}
+
+// The selected run's "Daily report" link follows the run's UTC date (not the
+// snapshot's local date). It opens the bot issue when one exists, targets the
+// on-page report card when the report is published without an issue URL, and
+// otherwise keeps the honest pending placeholder.
+function updateRunReportLink() {
+  const link = el("runReportLink");
+  const label = el("runReportLabel");
+  if (!link || !label) return;
+  const run = selectedRun();
+  const cached = cachedReportForRun(run);
+  const target = runReportTarget(run, {
+    dates: state.reportDates,
+    issues: state.reportIndex ? state.reportIndex.issues : [],
+    cachedReport: cached,
+  });
+  if (target.href) {
+    link.href = target.href;
+    link.classList.remove("disabled");
+    link.removeAttribute("aria-disabled");
+    link.removeAttribute("tabindex");
+    link.removeAttribute("role");
+    link.title = target.title;
+    if (target.external) {
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.removeAttribute("data-report-date");
+    } else {
+      link.removeAttribute("target");
+      link.removeAttribute("rel");
+      link.setAttribute("data-report-date", target.date);
+    }
+    label.textContent = target.label;
+  } else {
+    link.removeAttribute("href");
+    link.removeAttribute("target");
+    link.removeAttribute("rel");
+    link.removeAttribute("data-report-date");
+    link.classList.add("disabled");
+    link.setAttribute("aria-disabled", "true");
+    link.setAttribute("tabindex", "-1");
+    link.setAttribute("role", "link");
+    link.title = run
+      ? target.title
+      : "Select a run to open its UTC date's CI Monitor daily report";
+    label.textContent = "Daily report (pending)";
+  }
+}
+
+function renderReportPickers() {
+  // Kept as a named entry point so the controller can refresh the pickers
+  // without re-rendering a report body (used after an index refresh).
+  syncReportPickers();
+}
+
+function renderAiReportSection() {
+  renderReportPickers();
+  renderReportMeta();
+  renderReportBodySection();
+  renderPrSection();
+  renderBoardSection();
+  updateRunReportLink();
 }
 
 /* --- events and boot -------------------------------------------------------- */
@@ -1201,8 +1947,36 @@ function handleDocumentClick(event) {
     copyPrImage();
     return;
   }
+  // A report-date icon/badge in the overview, or the selected run's report
+  // link when it targets the on-page report card (no bot issue URL): select
+  // that report and scroll to it. External issue links keep their default.
+  const reportDateLink = target.closest("[data-report-date]");
+  if (reportDateLink) {
+    const date = reportDateLink.getAttribute("data-report-date") || "";
+    const href = reportDateLink.getAttribute("href") || "";
+    if (date && href.startsWith("#")) {
+      event.preventDefault();
+      selectReport(date);
+      const card = el("reportCard");
+      if (card && typeof card.scrollIntoView === "function") {
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      return;
+    }
+  }
+  if (target.closest("[data-retry-report]")) {
+    loadSelectedReport({ refresh: true });
+    return;
+  }
+  if (target.closest("#prBotComments")) {
+    state.commentsShown = !state.commentsShown;
+    renderReportBodySection();
+    renderPrSection();
+    return;
+  }
   if (target.closest("#refresh-button")) {
     loadStatus(state.days);
+    loadReportIndex({ refresh: true });
     return;
   }
   if (target.closest("#trend-toggle")) {
@@ -1266,6 +2040,28 @@ function bindEvents() {
       setOnlyFailed(!event.target.checked);
     });
   }
+  for (const id of ["reportDate", "prDate"]) {
+    const select = el(id);
+    if (select) {
+      select.addEventListener("change", (event) => {
+        selectReport(event.target.value);
+      });
+    }
+  }
+  const prGroup = el("prGroup");
+  if (prGroup) {
+    prGroup.addEventListener("change", (event) => {
+      state.prGroup = event.target.value || "all";
+      renderPrSection();
+    });
+  }
+  const prImage = el("prImage");
+  if (prImage) {
+    prImage.addEventListener("change", (event) => {
+      state.prImage = event.target.value || "all";
+      renderPrSection();
+    });
+  }
   document.addEventListener("click", handleDocumentClick);
   document.addEventListener("keydown", handleKeyDown);
 }
@@ -1282,6 +2078,7 @@ function init() {
   syncTrendMetricButtons();
   bindEvents();
   applyTrendVisibility(hidden);
+  loadReportIndex();
   loadStatus(state.days);
 }
 
