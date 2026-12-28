@@ -1,24 +1,25 @@
 {
   "schema_version": "ai-report-v1",
   "date": "2026-12-27",
-  "generated_at": "2026-12-28T13:55:44Z",
-  "model": "deepseek/deepseek-v4-pro",
+  "generated_at": "2026-12-28T23:41:41Z",
+  "model": "火山AI网关/dashscope/deepseek-v4.1-flash",
   "issue": {
     "number": 1,
     "url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/1",
     "state": "open",
-    "updated_at": "2026-12-28T13:55:44Z"
+    "updated_at": "2026-12-28T23:41:40Z"
   },
   "status": "RED",
   "tldr": [
-    "4 NPU failures in run 52134850847 at commit 699b344fc7, all previously passing (last pass 51972598113).",
-    "All 4 failures are on hardware a3 and first appeared in the same run.",
-    "Three of four are accuracy/performance regressions; one (kimi_k3 gpqa) reports only a generic test failure with no assertion."
+    "Four A3 tests failed for the first time in run 52134850847: Qwen3-30B-A3B EPLB gsm8k accuracy 0.82 vs 0.86, DeepSeek-V4-Pro 1P1D GPQA-high accuracy 0.0 vs 0.9108, and two Kimi-K3 multi-node cases (perf TPOT 74.2 ms vs 31 ms gate; GPQA script failure).",
+    "All four failing jobs ran on A3 with modelslim-quantized models against commit 699b344f.",
+    "Two Kimi-K3 failures and the DeepSeek-V4-Pro failure share the 101-commit range 5e7e60ed1a...699b344fc7 after five passing nightly runs."
   ],
   "ask": [
-    "Inspect the failing job logs to get the real assertion/stack for the kimi_k3 gpqa failure.",
-    "Bisect the 101-commit range between 5e7e60ed1a and 699b344fc7 for each regression.",
-    "Confirm the deepseek_v4_pro gpqa 0.0 score is an eval/model-load issue, not a code regression."
+    "Rerun the four failed jobs in run 52134850847 to separate reproducible failures from transient environment issues: https://github.com/sgl-project/sglang/actions/runs/52134850847",
+    "Retrieve the pod logs for DeepSeek-V4-Pro job 161268437350 and Kimi-K3 job 161336051410 to capture the inner assertion and any request/generation errors: https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161268437350 and https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161336051410",
+    "Inspect the 101 commits between last pass 51972598913-era commit 5e7e60ed1a and first fail 699b344fc7, prioritizing NPU attention/KV-pool/spec-decode changes if failures reproduce: https://github.com/sgl-project/sglang/compare/5e7e60ed1ad2eb6bd01f959ffd6b85239544dac3...699b344fc796b024ac3a96d2e6a167d23645d96d",
+    "Check the EPLB gsm8k eval output in job 161209963211 for request errors before treating 0.82 as a real accuracy regression: https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161209963211"
   ],
   "summary": {
     "problems": 4,
@@ -31,14 +32,14 @@
   "problems": [
     {
       "id": "R26166e8d",
-      "title": "kimi_k3 w4a8 decode prefix latency regressed to 74.2 vs 31.0 threshold",
+      "title": "Kimi-K3 W4A8 32p 128k decode-prefix perf test misses TPOT gate (74.2 ms vs 31 ms)",
       "kind": "test",
       "status": "new",
-      "notes_status": "first seen today",
+      "notes_status": "First seen in run 52134850847 on a3; five prior nightly runs passed.",
       "confidence": "LOW",
-      "hypothesis": "Decode-prefix latency nearly doubled above threshold; a scheduler/attention change in the 101-commit range is the likely cause, but none of the in-range commits listed obviously touch the NPU decode path.",
-      "disconfirming": "none of the 20 in-range commits listed are NPU-tagged; they are AMD/scheduler/spec/mem_cache changes with no obvious decode-prefix link.",
-      "triage": "Open the job log to confirm the measured metric and whether the slowdown is prefill vs decode; bisect the commit range and rerun this single perf test at a midpoint commit.",
+      "hypothesis": "Mean TPOT was 74.2 ms against a 31.0 ms gate (30 ms + 1 ms tolerance), a 2.4x miss, while the previous five nightly runs passed. A uniform slowdown that large is more consistent with a decode-path or environment regression than measurement drift, but the context has no per-step timing or pod log to separate draft/target graph, cache hit rate, or node issue.",
+      "disconfirming": "No step-level timing or pod log is available to attribute the slowdown to code rather than an A3 node/resource issue, and no single commit in the range is tied to this test by the provided evidence.",
+      "triage": "Rerun job 161365501311 to check reproducibility; if it repeats, compare pod logs for CUDA-graph capture, DSPARK draft timing, prefix-cache hit rate and per-step latency, then bisect the 101-commit range from 51972598113 to 52134850847.",
       "fix_note": null,
       "tests": [
         {
@@ -64,20 +65,22 @@
       },
       "evidence": [
         "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161365501311",
+        "https://github.com/sgl-project/sglang/actions/runs/52134850847",
+        "https://github.com/sgl-project/sglang/actions/runs/51972598113",
         "https://github.com/sgl-project/sglang/compare/5e7e60ed1ad2eb6bd01f959ffd6b85239544dac3...699b344fc796b024ac3a96d2e6a167d23645d96d",
         "https://github.com/sgl-project/sglang/blob/699b344fc796b024ac3a96d2e6a167d23645d96d/test/registered/npu/performance/kimi_k3/test_npu_kimi_k3_w4a8_32p_mix_in128k_out1k_decode_prefix.py"
       ]
     },
     {
       "id": "R6b87cc72",
-      "title": "EPLB min-rebalancing gsm8k accuracy drops to 0.82 vs 0.86 threshold (Qwen3-30B-A3B-w8a8)",
+      "title": "Qwen3-30B-A3B-w8a8 EPLB gsm8k accuracy 0.82 falls below 0.86 threshold",
       "kind": "test",
       "status": "new",
-      "notes_status": "first seen today",
+      "notes_status": "First seen in run 52134850847 (2 attempts); five prior nightly runs passed.",
       "confidence": "LOW",
-      "hypothesis": "Accuracy fell below the 0.86 threshold; a change to expert-parallel load-balancing (EPLB) rebalancing behavior or the w8a8 quantization path in the 101-commit range may have reduced model accuracy.",
-      "disconfirming": "the in-range commits listed do not mention EPLB or Qwen3 quantization, so the offending change is not yet identified.",
-      "triage": "Check the test's rebalancing threshold configuration and whether the w8a8 weights changed; bisect the commit range on this gsm8k accuracy test.",
+      "hypothesis": "The gsm8k score was 0.82 against the 0.86 threshold, a 4-point shortfall that failed on both attempts, while the other two tests in the same job passed. This is consistent with either a real accuracy regression or systematic eval/request failures, but the context has no per-example output or server log to distinguish them.",
+      "disconfirming": "Five previous nightly runs passed this test and the other two tests in job 161209963211 passed in this run, which argues against a broad runner outage; no code path in the commit range is tied to this test by evidence.",
+      "triage": "Inspect the failed attempt's gsm8k report and server logs for request errors or malformed completions; rerun the EPLB test to check whether 0.82 repeats before bisecting the commit range.",
       "fix_note": null,
       "tests": [
         {
@@ -103,20 +106,22 @@
       },
       "evidence": [
         "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161209963211",
+        "https://github.com/sgl-project/sglang/actions/runs/52134850847",
+        "https://github.com/sgl-project/sglang/actions/runs/51972598113",
         "https://github.com/sgl-project/sglang/compare/5e7e60ed1ad2eb6bd01f959ffd6b85239544dac3...699b344fc796b024ac3a96d2e6a167d23645d96d",
         "https://github.com/sgl-project/sglang/blob/699b344fc796b024ac3a96d2e6a167d23645d96d/test/registered/npu/basic_function/parallel_strategy/expert_parallelism/test_npu_eplb_min_rebalancing_utilization_threshold.py"
       ]
     },
     {
       "id": "R9bfccee5",
-      "title": "kimi_k3 w4a8 gpqa accuracy test fails (generic script/test failure)",
+      "title": "Kimi-K3 W4A8 32p GPQA multi-node script fails without assertion detail",
       "kind": "test",
       "status": "new",
-      "notes_status": "first seen today",
+      "notes_status": "First seen in run 52134850847; five prior nightly runs passed.",
       "confidence": "LOW",
-      "hypothesis": "Only a generic 'test result FAILED' is captured with no assertion, so the actual failure mode is unknown; needs the full job log to determine whether it is an accuracy drop, a crash, or an infra/eval harness error.",
-      "disconfirming": "none found",
-      "triage": "Open the job log to extract the real assertion or stack trace; compare against the passing run 51972598113 for the same test.",
+      "hypothesis": "Job 161336051410 failed through the E2E harness raising 'The test result was FAILED!', and neither the context nor the job annotations identify which test in the file failed (the file also defines an L2/L3 hit-rate bench). The Kimi-K3 W4A8 path uses hybrid linear attention and HiCache L2/L3, and the commit range contains changes in mamba/KDA and draft/HiCache areas, but no link to this failure is established.",
+      "disconfirming": "No inner pod log or assertion line is available, and the same harness wording is used for unrelated failures, so neither the failing test function nor a cause is confirmed.",
+      "triage": "Retrieve the pod logs referenced in job 161336051410 to identify the failing test function and assertion; if generation/accuracy is affected, check the mamba/KDA commits in range (e.g. 82e470d86b) and if cache metrics are affected, check the draft/HiCache pool refactors (e.g. 05de8d791e).",
       "fix_note": null,
       "tests": [
         {
@@ -142,20 +147,22 @@
       },
       "evidence": [
         "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161336051410",
+        "https://github.com/sgl-project/sglang/actions/runs/52134850847",
         "https://github.com/sgl-project/sglang/actions/runs/51972598113",
+        "https://github.com/sgl-project/sglang/compare/5e7e60ed1ad2eb6bd01f959ffd6b85239544dac3...699b344fc796b024ac3a96d2e6a167d23645d96d",
         "https://github.com/sgl-project/sglang/blob/699b344fc796b024ac3a96d2e6a167d23645d96d/test/registered/npu/accuracy/kimi_k3/test_npu_kimi_k3_w4a8_32p_gpqa.py"
       ]
     },
     {
       "id": "Rcd40d610",
-      "title": "deepseek_v4_pro w4a8 pd gpqa accuracy 0.0 vs 0.9108 threshold",
+      "title": "DeepSeek-V4-Pro W4A8 1P1D GPQA-high accuracy drops to 0.0 (expected >= 0.9108)",
       "kind": "test",
       "status": "new",
-      "notes_status": "first seen today",
-      "confidence": "MEDIUM",
-      "hypothesis": "A 0.0 score suggests the eval produced no valid predictions rather than a small accuracy drop, pointing to a model/eval setup or load failure more than a subtle regression.",
-      "disconfirming": "none found",
-      "triage": "Open the job log to check whether the model loaded and eval ran (vs empty predictions); rerun against the last-pass commit to isolate environment vs code.",
+      "notes_status": "First seen in run 52134850847; five prior nightly runs passed.",
+      "confidence": "LOW",
+      "hypothesis": "Accuracy was exactly 0.0 against the 0.9108 check, which points to empty or failed generations rather than a marginal quality drop, but the inner pod logs are not in the context. dce7d11ff7 (PR #59149) changes the NPU DeepSeek-V4 attention/multi-stream prepare path and enables decoder SWA replay for low-ratio layers on A3 shortly before this run, a plausible way to corrupt decode output, but this is not confirmed.",
+      "disconfirming": "The commit is titled for DeepSeek-V4.1 while this test runs DeepSeek-V4-Pro-0813, and for non-V4.1 layers the code retains the previous multi-stream condition; no pod log shows request errors or corrupted output.",
+      "triage": "Retrieve the pod logs for job 161268437350 (prefill/decode/server logs) to confirm whether generations were empty, timed out, or produced corrupted answers; if corrupted, check whether dce7d11ff7 is present in a rerun of the same test at 5e7e60ed1a versus 699b344fc7.",
       "fix_note": null,
       "tests": [
         {
@@ -181,7 +188,10 @@
       },
       "evidence": [
         "https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161268437350",
+        "https://github.com/sgl-project/sglang/actions/runs/52134850847",
         "https://github.com/sgl-project/sglang/actions/runs/51972598113",
+        "https://github.com/sgl-project/sglang/commit/dce7d11ff7638b62551a0adc62c8622ad0344a51",
+        "https://github.com/sgl-project/sglang/compare/5e7e60ed1ad2eb6bd01f959ffd6b85239544dac3...699b344fc796b024ac3a96d2e6a167d23645d96d",
         "https://github.com/sgl-project/sglang/blob/699b344fc796b024ac3a96d2e6a167d23645d96d/test/registered/npu/accuracy/deepseek_v4_pro/test_npu_deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa.py"
       ]
     }
