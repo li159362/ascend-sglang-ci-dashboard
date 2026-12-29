@@ -218,4 +218,4 @@ ew；R6b87cc72（test_npu_eplb...::test_gsm8k，attempts 2，0.82<0.86）last pa
 
 - **2026-12-29**: 校验器改为允许 suspect evidence 为文字（要求问题 evidence 含 GitHub URL）；publish 只读 GET PR metadata 填 title/author/state；PR #59149（merged, xiedeyantu, LOW）进入 Cause & Fix/PR Author；仍无 fix PR、无 auto-rerun、无 sglang 写入。
 
-- **2026-12-29**: 12/28 UTC report (issue #2) published as **partial** (run 52332886488 in_progress; 3 failed jobs → 3 test problems; fix PR #62322; no suspects; LOW); history bug fixed to use per-problem job bases; partial marker added. 12/29 UTC runs not yet started; local 12/29 = 12/28 UTC run.
+- **2026-12-29**: 12/28 UTC report (issue #2) published as **partial** (run 52332886488 in_progress; 3 failed jobs → 3 test problems; fix PR #62322; no suspects; LOW); history bug fixed to use per-problem job bases; partial marker added. **UTC consistency fix `1fb11e1`**: page run rows/report dates now all UTC, auto-follow selected run; no local-date mixing. 12/29 UTC runs not yet started.

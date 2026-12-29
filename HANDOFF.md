@@ -568,4 +568,6 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 
 - **2026-12-29 fix**: validator accepted prose suspect evidence; read-only PR metadata fetch; PR #59149 (merged, author xiedeyantu, LOW confidence cause candidate) now in issue #1/export/Cause & Fix/PR Author; no fix PR yet; no sglang writes.
 
-- **2026-12-29 12/28 report**: issue #2 `[CI Monitor] NPU Daily Report - 2026-12-28` published (partial; run 52332886488 still in_progress; 3 failed jobs → 3 problems; fix PR #62322 by EdwardXuy; LOW-confidence hypotheses; partial marker; no auto-rerun); export `ai-reports/ai-report-2026-12-28.json`; index latest 12/28. Note: 12/29 UTC runs have not started yet; 12/28 UTC run = local 12/29 00:06.
+- **2026-12-29 UTC consistency fix (`1fb11e1`)**: page runs/reports now consistently use GitHub **UTC** dates. Daily Run Overview groups each run by its UTC day and labels `UTC`; selecting a run auto-follows the matching UTC-date report/issue (12/27 UTC run 52134850847 → issue #1; 12/28 UTC run 52332886488 → issue #2). Reports remain UTC: #1=12/27, #2=12/28. 12/28 report is partial while run 52332886488 is in_progress; 12/29 UTC runs have not started. No local-date conversion.
+
+- **2026-12-29 UTC fix**: root cause was page run rows grouped by Asia/Shanghai local day while AI reports used UTC (plus auto-follow did not switch). Fixed in `1fb11e1`; tests 1082/4, Node 88, headless smoke 19/19; no sglang writes/no auto-rerun.
