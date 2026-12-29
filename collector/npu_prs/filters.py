@@ -47,7 +47,11 @@ __all__ = [
     "window_local_dates",
 ]
 
-# Field order of a normalized NPU PR (contract §5.2 NpuPR).
+# Field order of a normalized NPU PR (contract §5.2 NpuPR). ``updated_at`` is
+# the Search item's last-update timestamp; ``coauthors``/``reviewers``/
+# ``merged_by`` are filled for merged PRs by :mod:`collector.npu_prs.roles`
+# (``null`` when unknown, never a fake empty list). Open PRs keep them null:
+# the AMD columns that use roles are the merged By Author table.
 PR_FIELDS: tuple[str, ...] = (
     "number",
     "repo",
@@ -59,9 +63,13 @@ PR_FIELDS: tuple[str, ...] = (
     "created_at",
     "merged_at",
     "closed_at",
+    "updated_at",
     "labels",
     "criteria",
     "sections",
+    "coauthors",
+    "reviewers",
+    "merged_by",
 )
 
 
@@ -223,9 +231,13 @@ def normalize_merged_pr(
         "created_at": _utc_iso(item.get("created_at")),
         "merged_at": _utc_iso(merged),
         "closed_at": _utc_iso(item.get("closed_at")),
+        "updated_at": _utc_iso(item.get("updated_at")),
         "labels": item_labels(item),
         "criteria": criteria,
         "sections": [],
+        "coauthors": None,
+        "reviewers": None,
+        "merged_by": None,
     }
 
 
@@ -270,9 +282,13 @@ def normalize_open_pr(
         "created_at": created_at,
         "merged_at": None,
         "closed_at": None,
+        "updated_at": _utc_iso(item.get("updated_at")),
         "labels": item_labels(item),
         "criteria": criteria,
         "sections": [],
+        "coauthors": None,
+        "reviewers": None,
+        "merged_by": None,
     }
 
 

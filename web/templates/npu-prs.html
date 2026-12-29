@@ -133,11 +133,11 @@
                   <tr>
                     <th style="width: 2.6em;">#</th>
                     <th>Person</th>
-                    <th class="rank-col text-end active" data-rank="total" title="NPU PRs merged into main in the chart's range that they authored or co-authored. Co-author data is not collected for NPU, so Total equals Author.">Total</th>
+                    <th class="rank-col text-end active" data-rank="total" title="Unique NPU PRs merged into main in the chart's range that they authored or co-authored (a PR they both authored and co-authored counts once).">Total</th>
                     <th class="rank-col text-end" data-rank="authored" title="NPU PRs they authored that merged into main in the chart's range">Author</th>
-                    <th class="rank-col text-end rank-unavailable" data-rank="coauthored" title="Not collected for NPU PRs (co-author data needs extra GitHub API calls; out of scope)">Co-auth</th>
-                    <th class="rank-col text-end rank-unavailable" data-rank="reviewed" title="Not collected for NPU PRs (reviewer data needs extra GitHub API calls; out of scope)">Review</th>
-                    <th class="rank-col text-end rank-unavailable" data-rank="merger" title="Not collected for NPU PRs (merged-by data needs extra GitHub API calls; out of scope)">Merged</th>
+                    <th class="rank-col text-end" data-rank="coauthored" title="NPU PRs they co-authored: commit authors other than the PR author plus GitHub Co-authored-by trailers. Unavailable role data is shown as —, never 0.">Co-auth</th>
+                    <th class="rank-col text-end" data-rank="reviewed" title="Merged NPU PRs they reviewed (not their own; automated Bot accounts excluded). Unavailable role data is shown as —, never 0.">Review</th>
+                    <th class="rank-col text-end" data-rank="merger" title="Merged NPU PRs they pressed merge on (GitHub merged_by). Unavailable role data is shown as —, never 0.">Merged</th>
                   </tr>
                 </thead>
                 <tbody id="author-rows"></tbody>
@@ -145,8 +145,8 @@
             </div>
           </div>
           <p class="text-muted small mb-0 mt-2" id="author-note">
-            Over the NPU PRs merged into <code>main</code> in the chart's range: <strong>Total</strong> authored or co-authored, <strong>Author</strong> authored, <strong>Co-auth</strong> a co-author of, <strong>Review</strong> reviewed, <strong>Merged</strong> pressed merge on. Open PRs don't count. Click Total or Author to rank by it, and a person to list their PRs. Follows the selected section.
-            For NPU, co-author, reviewer and merger data are not collected, so Co-auth/Review/Merged show <strong>&mdash;</strong> and Total equals Author.
+            Over the NPU PRs merged into <code>main</code> in the chart's range: <strong>Total</strong> unique authored or co-authored, <strong>Author</strong> authored, <strong>Co-auth</strong> a commit author or GitHub <code>Co-authored-by</code> trailer (never the PR's own author), <strong>Review</strong> reviewed (not their own; automated Bot accounts excluded), <strong>Merged</strong> pressed merge on (<code>merged_by</code>). Open PRs don't count. Click any role column to rank by it, and a person to list their PRs grouped by role. Follows the selected section.
+            Roles are collected read-only for merged PRs from PR commits, reviews and <code>merged_by</code>; a role that could not be fetched for a PR is shown as <strong>&mdash;</strong> (never 0) and the summary notes how many PRs lack role data.
           </p>
         </div>
       </div>
@@ -210,7 +210,7 @@
                         <th>Title</th>
                         <th style="width: 190px;">Section</th>
                         <th style="width: 120px;">Author</th>
-                        <th style="width: 90px;">Merged</th>
+                        <th style="width: 90px;" title="Merged date: merged_at in Asia/Shanghai">Merged</th>
                         <th>Labels</th>
                       </tr>
                     </thead>
@@ -255,7 +255,7 @@
               </div>
               <p class="text-muted small mb-0 mt-2" id="open-note">
                 Open snapshot at collection time: open + draft + bot PRs carrying <code>label:npu</code>; closed-unmerged and merged PRs are not open; open PRs are not windowed.
-                The <strong>Updated</strong> column and <strong>AI Review</strong> are not collected for NPU PRs: their AMD slots show <strong>&mdash;</strong> and a disabled Review placeholder.
+                The <strong>Updated</strong> column is each PR's GitHub <code>updated_at</code> (from the Search item, shown in Asia/Shanghai) and the header range is the earliest–latest updated date in the current section; <strong>AI Review</strong> is still not available for NPU and keeps a disabled Review placeholder. Co-auth/Review/Merged roles apply to merged PRs only.
               </p>
             </div>
           </div>

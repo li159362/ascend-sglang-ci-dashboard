@@ -1,10 +1,11 @@
-"""Tests for the shared multi-page shell, routes and placeholder pages.
+"""Tests for the shared multi-page shell, routes and page assets.
 
 The dashboard mirrors the AMD SGLang CI navbar order from ``config/app.yml``:
-Coverage, Nightly CI, Day-0 and NPU PRs are enabled; Summary, Benchmarks,
-Docker Images and Runner Health stay disabled "Coming soon" spans. Only enabled
-pages are rendered, the root redirect honours ``home_page`` and the three new
-placeholder pages expose pending/empty states without fake data.
+Summary (first tab), Coverage, Nightly CI, Day-0 and NPU PRs are enabled and
+rendered. Benchmarks, Docker Images and Runner Health were removed from the
+navbar, so no "Coming soon" spans remain on the real site. The root redirect
+honours ``home_page`` (still nightly-ci), and the builder still supports
+disabled placeholder pages for custom configs.
 """
 
 from __future__ import annotations
@@ -31,13 +32,10 @@ APP_CONFIG_PATH = REPO_ROOT / "config" / "app.yml"
 STATIC_DIR = WEB_DIR / "static"
 
 REPO_PAGES = [
-    ("summary", "Summary", "/summary/", "bi-grid-1x2", False),
+    ("summary", "Summary", "/summary/", "bi-grid-1x2", True),
     ("coverage", "Coverage", "/coverage/", "bi-bar-chart-steps", True),
-    ("benchmarks", "Benchmarks", "/benchmarks/", "bi-speedometer2", False),
     ("nightly-ci", "Nightly CI", "/nightly-ci/", "bi-moon-stars", True),
     ("day0", "Day-0", "/day0/", "bi-rocket-takeoff", True),
-    ("docker-images", "Docker Images", "/docker-images/", "bi-box-seam", False),
-    ("runner-health", "Runner Health", "/runner-health/", "bi-heart-pulse", False),
     ("npu-prs", "NPU PRs", "/npu-prs/", "bi-git", True),
 ]
 NAV_LABELS = [page[1] for page in REPO_PAGES]
@@ -45,6 +43,19 @@ NAV_ICONS = [page[3] for page in REPO_PAGES]
 ENABLED_PAGE_IDS = [page[0] for page in REPO_PAGES if page[4]]
 DISABLED_PAGE_IDS = [page[0] for page in REPO_PAGES if not page[4]]
 PLACEHOLDER_PAGES = {
+    "summary": {
+        "title": "SGLang Ascend NPU CI Summary",
+        "icon": "bi-grid-1x2",
+        "header": "sum-header",
+        "markers": (
+            "Needs attention",
+            "Copy as image",
+            "Open Coverage",
+            "Open Nightly CI",
+            "Open Day-0",
+            "Open NPU PRs",
+        ),
+    },
     "coverage": {
         "title": "Coverage Overview",
         "icon": "bi-bar-chart-steps",
@@ -496,7 +507,7 @@ def test_enabled_page_has_amd_header_and_local_hooks(
     assert f'<body data-page="{page_id}">' in html
     assert spec["title"] in html
     assert spec["icon"] in html
-    assert f'id="{page_id}-header"' in html
+    assert f'id="{spec.get("header", f"{page_id}-header")}"' in html
     assert "http://" not in html and "https://" not in html
     assert "cdn" not in html.lower()
 
@@ -533,13 +544,14 @@ def test_enabled_page_assets_are_local_and_copied(
     assert built_css.read_bytes() == css_path.read_bytes()
 
 
-def test_shell_nav_does_not_hardcode_nightly_only_links(full_site: Path) -> None:
+def test_shell_nav_links_the_five_pages_and_drops_removed_tabs(full_site: Path) -> None:
     html = read_page(full_site, "coverage")
-    assert 'href="/nightly-ci/"' in html  # enabled nav link
-    assert 'href="/summary/"' not in html  # disabled span, no href
-    assert 'href="/benchmarks/"' not in html
-    assert 'href="/docker-images/"' not in html
-    assert 'href="/runner-health/"' not in html
+    for href in ("/summary/", "/coverage/", "/nightly-ci/", "/day0/", "/npu-prs/"):
+        assert f'href="{href}"' in html, f"missing nav link {href}"
+    # Removed tabs are gone from the navbar (and no Coming-soon span replaces them).
+    for removed in ("/benchmarks/", "/docker-images/", "/runner-health/"):
+        assert f'href="{removed}"' not in html, f"removed nav link still present: {removed}"
+    assert "Coming soon" not in html
 
 
 # --- base_path and shared shell ---------------------------------------------

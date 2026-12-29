@@ -42,6 +42,7 @@ const DISPLAY_TIMEZONE = "Asia/Shanghai";
  * viewer's own zone, like AMD's timezone select). */
 let activeTimeZone = DISPLAY_TIMEZONE;
 const FAIL_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
+const RUN_STATUS_FILTERS = new Set(["failed", "passed", "running", "skipped", "cancelled"]);
 const ABNORMAL_MATRIX_STATES = new Set(["fail", "missing", "running"]);
 const TEST_JOB_KINDS = new Set(["test", "perf", "accuracy", "multi-node"]);
 const BUILD_JOB_KINDS = new Set(["build", "merge"]);
@@ -466,6 +467,117 @@ function runStatusIcon(run) {
   return '<i class="bi bi-dash-circle text-secondary" title="Unknown"></i>';
 }
 
+/* --- run search and status filter ------------------------------------------ */
+
+/** Map a run to the status filter bucket: failed, passed, running, skipped or cancelled. */
+export function runStatusBucket(run) {
+  const record = run && typeof run === "object" ? run : {};
+  if (record.ongoing || (record.status && record.status !== "completed")) return "running";
+  switch (record.conclusion) {
+    case "success":
+      return "passed";
+    case "failure":
+    case "timed_out":
+    case "startup_failure":
+      return "failed";
+    case "skipped":
+      return "skipped";
+    case "cancelled":
+      return "cancelled";
+    default:
+      return "other";
+  }
+}
+
+/** Lower-cased haystack of the run facts the run search matches. */
+function runSearchText(status, run) {
+  const record = run && typeof run === "object" ? run : {};
+  const lineId = record.lineId || record.workflow_id || "";
+  const meta = lineId ? workflowMeta(lineId, status) : null;
+  const workflow = meta && meta.workflow ? meta.workflow : {};
+  const workflowUrlName =
+    typeof workflow.html_url === "string"
+      ? (workflow.html_url.split("/").filter(Boolean).pop() || "")
+      : "";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(record.date || ""))
+    ? String(record.date)
+    : runLocalDate(record);
+  const bucket = runStatusBucket(record);
+  const bits = [
+    record.run_id,
+    record.run_number,
+    record.run_number !== null && record.run_number !== undefined ? `#${record.run_number}` : "",
+    record.run_id !== null && record.run_id !== undefined ? `#${record.run_id}` : "",
+    date,
+    date ? `${date.slice(5)} ${formatDateShort(date)}` : "",
+    record.sourceDate,
+    record.created_at,
+    record.run_started_at,
+    record.updated_at,
+    record.head_sha,
+    typeof record.head_sha === "string" ? record.head_sha.slice(0, 7) : "",
+    record.display_title,
+    record.status,
+    record.conclusion,
+    record.valid === true ? "valid" : record.valid === false ? "invalid" : "",
+    bucket,
+    bucket === "passed" ? "passed pass" : "",
+    bucket === "failed" ? "failed fail" : "",
+    bucket === "running" ? "running" : "",
+    bucket === "skipped" ? "skipped skip" : "",
+    bucket === "cancelled" ? "cancelled cancel" : "",
+    lineId,
+    meta ? meta.label : "",
+    workflow.label,
+    workflow.api_name,
+    workflow.name,
+    workflow.workflow_file,
+    workflow.path,
+    workflowUrlName,
+  ];
+  return bits
+    .filter((value) => value !== null && value !== undefined && value !== "")
+    .join(" ")
+    .toLowerCase();
+}
+
+/**
+ * True when every whitespace-separated token of `search` appears in the run's
+ * id, number, Beijing date, commit, status/conclusion, workflow or title.
+ * An empty search matches every run.
+ */
+export function runMatchesSearch(status, run, search) {
+  const tokens = String(search === null || search === undefined ? "" : search)
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+  const haystack = runSearchText(status, run);
+  return tokens.every((token) => haystack.includes(token));
+}
+
+/**
+ * True when the run passes the Daily Run Overview search and status filters.
+ * `filters.status` is one of failed/passed/running/skipped/cancelled (or
+ * "all"/empty); unknown values are ignored like "all".
+ */
+export function runMatchesFilters(status, run, filters = {}) {
+  const opts = filters && typeof filters === "object" ? filters : {};
+  const search = typeof opts.search === "string" ? opts.search : "";
+  const rawStatus = opts.status ? String(opts.status).trim().toLowerCase() : "all";
+  if (RUN_STATUS_FILTERS.has(rawStatus) && runStatusBucket(run) !== rawStatus) return false;
+  return runMatchesSearch(status, run, search);
+}
+
+/** True when a run search or status filter is active (not the default view). */
+export function runFiltersActive(filters = {}) {
+  const opts = filters && typeof filters === "object" ? filters : {};
+  const search = typeof opts.search === "string" ? opts.search.trim() : "";
+  const rawStatus = opts.status ? String(opts.status).trim().toLowerCase() : "all";
+  return search !== "" || RUN_STATUS_FILTERS.has(rawStatus);
+}
+
 /* --- line and run lookup ---------------------------------------------------- */
 
 function workflowsOf(status) {
@@ -606,8 +718,13 @@ export function pickLatestValidRun(runs) {
  * rendered overview order (newest date, line order, newest run), preferring
  * valid runs. `selectedLine` may be "" for All NPU lines.
  */
-export function pickDefaultRun(status, selectedLine) {
-  const rows = overviewRows(status, { selectedLine: selectedLine || "" });
+export function pickDefaultRun(status, selectedLine, options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const rows = overviewRows(status, {
+    selectedLine: selectedLine || "",
+    search: opts.search,
+    status: opts.status,
+  });
   const runRows = rows.filter((row) => row.kind === "run");
   const preferred = runRows.find((row) => row.run.valid !== false) || runRows[0];
   if (!preferred) return null;
@@ -969,6 +1086,9 @@ export function overviewRows(status, options = {}) {
       : String(opts.selectedRunId);
   const medians = opts.medians && typeof opts.medians === "object" ? opts.medians : {};
   const now = typeof opts.now === "number" && Number.isFinite(opts.now) ? opts.now : Date.now();
+  const search = typeof opts.search === "string" ? opts.search : "";
+  const runStatus = opts.status ? String(opts.status) : "all";
+  const filtering = runFiltersActive({ search, status: runStatus });
   const configured = lineOrder(status);
   const selectedLines = selectedLine
     ? configured.includes(selectedLine)
@@ -987,6 +1107,13 @@ export function overviewRows(status, options = {}) {
       const workflowUrl = safeUrl(meta.workflow && meta.workflow.html_url);
       const runs = (Array.isArray(block.runs) ? block.runs.filter(Boolean) : [])
         .filter(isScheduleRun)
+        .map((run) => ({
+          ...run,
+          date: runLocalDate(run) || date,
+          sourceDate: date,
+          lineId,
+        }))
+        .filter((run) => runMatchesFilters(status, run, { search, status: runStatus }))
         .sort(compareRunsDesc);
       const coverage = coverageOf(block);
       const missed = coverage ? toCount(coverage.missed) : 0;
@@ -1034,7 +1161,7 @@ export function overviewRows(status, options = {}) {
             pendingSlotAt: index === 0 ? pendingSlotAt : null,
           });
         });
-      } else if (missed > 0) {
+      } else if (!filtering && missed > 0) {
         rows.push({
           kind: "placeholder",
           reason: "missed",
@@ -1050,7 +1177,7 @@ export function overviewRows(status, options = {}) {
           pendingDetails,
           pendingSlotAt,
         });
-      } else if (pending > 0) {
+      } else if (!filtering && pending > 0) {
         rows.push({
           kind: "placeholder",
           reason: "scheduled",
@@ -1275,9 +1402,16 @@ export function renderDailyOverviewRows(status, options = {}) {
   const rows = overviewRows(status, opts);
   if (rows.length === 0) {
     const selectedLine = opts.selectedLine ? String(opts.selectedLine) : "";
-    const message = selectedLine
-      ? "No scheduled runs for the selected line in this window yet."
-      : "No scheduled runs found.";
+    const scopedRuns = runsForSelection(status, selectedLine).length;
+    const filtering = runFiltersActive({ search: opts.search, status: opts.status });
+    let message = "No scheduled runs found.";
+    if (scopedRuns === 0) {
+      message = selectedLine
+        ? "No scheduled runs for the selected line in this window yet."
+        : "No scheduled runs found.";
+    } else if (filtering) {
+      message = "No runs match the current search / status filters.";
+    }
     return `<tr><td colspan="9" class="text-center text-muted py-3">${escapeHtml(message)}</td></tr>`;
   }
   const reportDates = new Set(

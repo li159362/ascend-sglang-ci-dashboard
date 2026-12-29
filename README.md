@@ -704,3 +704,14 @@ site/                 generated static site + API JSON (gitignored)
 - Handoff: `HANDOFF.md`
 
 - **P-11 临时 required（2026-12-26，未 push）**：Day-0 required 暂按 模型/子模型 + 硬件（A3/A5；A2 不排除）；Nightly 多机 job 归 A3；Day-0 CI 分 22 dedicated / 14 shared，20/22=90.9%，8 passing / 2 failing / 3 shared_only；矩阵 A2/A3/A5；required 13（covered 8 / missing 5 / shared_only 2 / passing 4 / failing 2 / not_required 26）；P-09 正式仍待。确认粒度列表见根目录 `昇腾SGLang-CI看板-确认粒度列表.xlsx`（本地、不 push）。
+
+### 2026-12-29 feature wave (user-confirmed)
+
+- **Nav/Summary**: added `/summary/` (AMD Summary layout; 4 cards using only existing Coverage/Nightly/Day-0/NPU PRs JSON; `home_page` remains Nightly); removed Benchmarks, Docker Images and Runner Health nav entries (not built). Nav is now Summary, Coverage, Nightly CI, Day-0, NPU PRs.
+- **Coverage**: card 4 is now **All Registrations** (all registered tests, e.g. 5,653; disabled count kept in caption/tooltip — 131); P-06/P-07 remain pending.
+- **NPU PRs**: collects/displays **Co-authors, Reviewers, Merged, Updated** via batched read-only GraphQL (REST fallback, persistent per-PR role cache); full-year role backfill not yet run; first-100 review/commit cap flagged; other repos/sections remain P-04/P-05 pending.
+- **Day-0**: CI image selector uses cookbook recipe images (5 images / 7 models; CI results are not filtered by image because CI jobs carry no image metadata); **Cause/Fix** badges link AI-report problems/PRs via exact job id / multi-node case / exact test file (6/8 problems mapped; 2 unmapped honest); deployment/HF/business items stay pending.
+- **Nightly**: added run search (id/date/commit/status/workflow, multi-token) + status filter; Cause & Fix now filters by **workflow** (`All workflows / Nightly Test / PR Test / Workflow unknown`) alongside kind; issue comments render with toggle; AI reports now carry `prs[].workflow(s)` and `issue_comments`.
+- **AI automation (bot repo)**: `.github/workflows/npu-ci-ai-automation.yml` does hourly change-triggered flow (schedule **disabled**, manual `workflow_dispatch` only); `prepare` compares signatures and only changed days invoke OpenCode; evidence-first publish + per-problem deep matrix + merge + timeline gate; issue comments read-only; secrets `VOLC_API_KEY`/`VOLC_BASE_URL` (optional `SGLANG_READ_TOKEN`); see bot `docs/ai-automation.md`. Deep results are not published until the workflow is enabled/verified; current #1/#2 remain evidence-based.
+- **Deep local test (12/29)**: ~22 min, 1.69 MB; found #54400 (timeline valid, LOW) and #53224 (invalid for first fail — rejected by gate); fix #62653/#62487 candidates; missed #62322, so evidence+deep merge is required.
+- **Deliberately not done**: Docker/PR-triggered AI scope, AI history backfill, full 14-day logs, 30d/Copy/CSV/live status, and the other 3 nav pages.

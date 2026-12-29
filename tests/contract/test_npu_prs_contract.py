@@ -39,9 +39,13 @@ PR_FIELDS = [
     "created_at",
     "merged_at",
     "closed_at",
+    "updated_at",
     "labels",
     "criteria",
     "sections",
+    "coauthors",
+    "reviewers",
+    "merged_by",
 ]
 WARNING_FIELDS = ["code", "message", "source", "at"]
 ENVELOPE_FIELDS = [
@@ -169,6 +173,10 @@ def test_merged_trend_npu_pr_records_match_contract_and_confirmed_rules(happy) -
         assert pr["title"] and isinstance(pr["title"], str)
         assert pr["created_at"] and pr["created_at"].endswith("Z")
         assert pr["closed_at"] is not None
+        assert pr["updated_at"] and pr["updated_at"].endswith("Z")
+        assert isinstance(pr["coauthors"], list)
+        assert isinstance(pr["reviewers"], list)
+        assert isinstance(pr["merged_by"], str) and pr["merged_by"]
         # Merged date in Asia/Shanghai is inside [start, end].
         local_day = pr["merged_at"][:10]
         local_day = _shanghai_day(pr["merged_at"])
@@ -188,6 +196,30 @@ def test_merged_trend_npu_pr_records_match_contract_and_confirmed_rules(happy) -
     heidi = next(pr for pr in prs if pr["number"] == 1009)
     assert heidi["merged_at"] == "2026-12-24T15:59:00Z"
     assert _shanghai_day(heidi["merged_at"]) == "2026-12-24"
+
+    # K-07 roles: co-authors, reviewers and merger (AMD By Author columns) are
+    # collected for merged PRs, sorted case-insensitively; an empty role is an
+    # empty list (known none), never a fake 0 and never a placeholder.
+    roles = {
+        pr["number"]: (pr["coauthors"], pr["reviewers"], pr["merged_by"])
+        for pr in prs
+    }
+    assert roles[1001] == (["bob"], ["carol"], "alice")
+    assert roles[1002] == (["alice"], ["dave", "maint"], "maint")
+    assert roles[1003] == ([], ["alice"], "maint")
+    assert roles[1004] == (["dave"], ["carol", "maint"], "maint")
+    assert roles[1009] == ([], [], "heidi")
+    # The Search item's updated_at is preserved (not the role fetch time).
+    assert next(pr for pr in prs if pr["number"] == 1004)["updated_at"] == "2026-12-24T13:00:00Z"
+    metadata = doc["role_metadata"]
+    assert metadata["source"] == "injected"
+    assert metadata["available"] is True
+    assert metadata["prs_total"] == len(prs) == 5
+    assert metadata["failed"] == 0 and metadata["cache_hits"] == 0
+    assert metadata["fetched"] == 5
+    assert metadata["truncated"] == 0
+    assert doc["degraded"] is False
+    assert summary_roles(happy)["prs_total"] == 5
 
 
 def test_merged_trend_stats_are_recomputable_from_npu_prs_and_coverage(happy) -> None:
@@ -248,6 +280,8 @@ def test_open_snapshot_contract_includes_open_draft_bot_only(happy) -> None:
         assert pr["criteria"] == ["label:npu"]
         assert pr["sections"] == []
         assert pr["created_at"] and pr["created_at"].endswith("Z")
+        assert pr["updated_at"] and pr["updated_at"].endswith("Z")
+        assert pr["coauthors"] is None and pr["reviewers"] is None and pr["merged_by"] is None
         assert isinstance(pr["draft"], bool)
         assert pr["url"] == f"https://github.com/sgl-project/sglang/pull/{pr['number']}"
     numbers = {pr["number"] for pr in prs}
@@ -258,6 +292,11 @@ def test_open_snapshot_contract_includes_open_draft_bot_only(happy) -> None:
     by_number = {pr["number"]: pr for pr in prs}
     assert by_number[2002]["draft"] is True
     assert by_number[2003]["author"] == "sglang-ci-bot"
+    # Updated (updated_at) is real for the open snapshot: 2001/2002/2003 were
+    # updated on different days and keep the Search item's timestamp.
+    assert by_number[2001]["updated_at"] == "2026-12-23T00:00:00Z"
+    assert by_number[2002]["updated_at"] == "2026-12-22T00:00:00Z"
+    assert by_number[2003]["updated_at"] == "2026-12-24T01:00:00Z"
     stats = doc["stats"]
     assert stats["total"] == len(prs) == 3
     assert sum(entry["count"] for entry in stats["by_author"]) == 3
@@ -400,6 +439,37 @@ def test_open_failure_contract_is_unavailable_not_zero(tmp_path) -> None:
     assert load(tmp_path, "merged-trend.json")["degraded"] is False
 
 
+def test_role_fetch_failure_is_honest_null_plus_one_warning(tmp_path) -> None:
+    def roles_fail(number: int):
+        if number == 1002:
+            return "HTTP 502 from role metadata"
+        return None
+
+    summary, _, _ = run_collect(tmp_path, roles_fail=roles_fail)
+    merged = load(tmp_path, "merged-trend.json")
+    assert_envelope(merged)
+    assert merged["degraded"] is True
+    warning = next(w for w in merged["warnings"] if w["code"] == "NPU_PR_ROLES_FAILED")
+    assert warning["source"] == "roles"
+    assert "1 of 5" in warning["message"]
+    by_number = {pr["number"]: pr for pr in merged["npu_prs"]}
+    # The failed PR keeps null roles (rendered as —, never a fake 0); the
+    # others keep their real role data.
+    assert by_number[1002]["coauthors"] is None
+    assert by_number[1002]["reviewers"] is None
+    assert by_number[1002]["merged_by"] is None
+    assert by_number[1001]["coauthors"] == ["bob"]
+    assert by_number[1003]["reviewers"] == ["alice"]
+    metadata = merged["role_metadata"]
+    assert metadata["available"] is False
+    assert metadata["failed"] == 1 and metadata["fetched"] == 4
+    assert metadata["errors"] == [{"number": 1002, "error": "HTTP 502 from role metadata"}]
+    assert summary["roles"]["failed"] == 1
+    # Only merged-trend carries the role warning; open/upstream stay healthy.
+    assert load(tmp_path, "open.json")["degraded"] is False
+    assert load(tmp_path, "upstream.json")["degraded"] is False
+
+
 def test_no_nvidia_or_amd_content_in_published_documents(happy) -> None:
     for name in ("merged-trend.json", "open.json", "upstream.json"):
         text = (api_dir(happy["tmp"]) / name).read_text(encoding="utf-8").lower()
@@ -411,6 +481,10 @@ def test_no_nvidia_or_amd_content_in_published_documents(happy) -> None:
 
 
 # --- helpers ----------------------------------------------------------------
+
+
+def summary_roles(happy) -> dict[str, Any]:
+    return happy["summary"]["roles"]
 
 
 def _shanghai_day(iso: str) -> str:

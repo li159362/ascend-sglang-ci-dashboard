@@ -31,12 +31,17 @@ class FakeGitHub:
         open_prs: Iterable[Mapping[str, Any]] = (),
         upstream: Iterable[Mapping[str, Any]] = (),
         fail: Callable[[str, Mapping[str, Any]], Exception | None] | None = None,
+        roles_fail: Callable[[int], Any] | None = None,
     ) -> None:
         self.merged_items = [dict(item) for item in merged]
         self.open_items = [dict(item) for item in open_prs]
         self.upstream_items = [dict(item) for item in upstream]
         self.fail = fail
+        self.roles_fail = roles_fail
+        # ``calls`` stays Search-only; role metadata is tracked separately so
+        # existing request-count contracts remain about GitHub Search.
         self.calls: list[dict[str, Any]] = []
+        self.roles_calls: list[dict[str, Any]] = []
 
     def get_json(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
         if path != "/search/issues":
@@ -62,6 +67,65 @@ class FakeGitHub:
 
     def queries(self) -> list[str]:
         return [call["params"].get("q", "") for call in self.calls]
+
+    def fetch_pr_roles(
+        self, repo: str, numbers: Sequence[int]
+    ) -> tuple[dict[int, dict[str, Any]], dict[int, str]]:
+        """Synthetic commit/review/merged_by role metadata for tests.
+
+        Mirrors the service's role transport contract: returns per-PR records
+        (coauthors/reviewers/merged_by/updated_at) plus per-PR errors. Items may
+        carry extra ``reviewers``/``coauthors``/``merged_by`` fields via
+        ``make_pr``; ``merged_by`` defaults to the PR author for merged PRs.
+        """
+        self.roles_calls.append({"repo": repo, "numbers": [int(n) for n in numbers]})
+        merged = {
+            item["number"]: item
+            for item in self.merged_items
+            if isinstance(item.get("number"), int)
+        }
+        records: dict[int, dict[str, Any]] = {}
+        errors: dict[int, str] = {}
+        for raw in numbers:
+            number = int(raw)
+            if self.roles_fail is not None:
+                failure = self.roles_fail(number)
+                if failure is not None:
+                    text = f"{type(failure).__name__}: {failure}" if isinstance(failure, Exception) else str(failure)
+                    errors[number] = text
+                    continue
+            item = merged.get(number)
+            if item is None:
+                errors[number] = f"PR #{number} not found"
+                continue
+            pull_request = item.get("pull_request") if isinstance(item.get("pull_request"), Mapping) else {}
+            user = item.get("user") if isinstance(item.get("user"), Mapping) else {}
+            author = user.get("login") if isinstance(user.get("login"), str) else "ghost"
+            merged_at = pull_request.get("merged_at") if isinstance(pull_request.get("merged_at"), str) else None
+            updated_at = item.get("updated_at") or merged_at or item.get("created_at")
+            merged_by = item.get("merged_by", author if merged_at else None)
+            if merged_by is not None and not isinstance(merged_by, str):
+                merged_by = None
+            reviewers = [
+                value
+                for value in (item.get("reviewers") or [])
+                if isinstance(value, str) and value.strip()
+            ]
+            coauthors = [
+                value
+                for value in (item.get("coauthors") or [])
+                if isinstance(value, str) and value.strip()
+            ]
+            records[number] = {
+                "number": number,
+                "updated_at": updated_at,
+                "merged_at": merged_at,
+                "merged_by": merged_by,
+                "coauthors": sorted(set(coauthors), key=lambda login: (login.casefold(), login)),
+                "reviewers": sorted(set(reviewers), key=lambda login: (login.casefold(), login)),
+                "truncated": False,
+            }
+        return records, errors
 
     def _route(self, query: str) -> list[dict[str, Any]]:
         repo_match = _REPO.search(query)
@@ -117,6 +181,10 @@ def make_pr(
     state: str | None = None,
     repo: str = DEFAULT_REPO,
     html_url: str | None = None,
+    updated_at: str | None = None,
+    reviewers: Sequence[str] | None = None,
+    coauthors: Sequence[str] | None = None,
+    merged_by: str | None = None,
 ) -> dict[str, Any]:
     """Build a GitHub Search issue/PR item.
 
@@ -127,7 +195,8 @@ def make_pr(
     url = html_url or f"https://github.com/{repo}/pull/{number}"
     if state is None:
         state = "closed" if merged_at is not None else "open"
-    return {
+    resolved_closed = closed_at if closed_at is not None else merged_at
+    item: dict[str, Any] = {
         "number": number,
         "title": title or f"NPU change #{number}",
         "state": state,
@@ -135,11 +204,21 @@ def make_pr(
         "user": {"login": author},
         "labels": [{"name": label} for label in labels],
         "created_at": created_at,
-        "closed_at": closed_at if closed_at is not None else merged_at,
+        "updated_at": updated_at if updated_at is not None else (resolved_closed or created_at),
+        "closed_at": resolved_closed,
         "html_url": url,
         "repository_url": f"https://api.github.com/repos/{repo}",
         "pull_request": {"html_url": url, "merged_at": merged_at},
     }
+    # Synthetic role metadata read only by FakeGitHub.fetch_pr_roles; real
+    # Search items do not carry these fields.
+    if reviewers is not None:
+        item["reviewers"] = list(reviewers)
+    if coauthors is not None:
+        item["coauthors"] = list(coauthors)
+    if merged_by is not None:
+        item["merged_by"] = merged_by
+    return item
 
 
 def rate_limit_error() -> GitHubApiError:

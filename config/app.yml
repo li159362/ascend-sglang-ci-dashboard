@@ -17,17 +17,12 @@ pages:
     label: "Summary"
     path: "/summary/"
     icon: "bi-grid-1x2"
-    enabled: false
+    enabled: true
   - id: coverage
     label: "Coverage"
     path: "/coverage/"
     icon: "bi-bar-chart-steps"
     enabled: true
-  - id: benchmarks
-    label: "Benchmarks"
-    path: "/benchmarks/"
-    icon: "bi-speedometer2"
-    enabled: false
   - id: nightly-ci
     label: "Nightly CI"
     path: "/nightly-ci/"
@@ -38,16 +33,6 @@ pages:
     path: "/day0/"
     icon: "bi-rocket-takeoff"
     enabled: true
-  - id: docker-images
-    label: "Docker Images"
-    path: "/docker-images/"
-    icon: "bi-box-seam"
-    enabled: false
-  - id: runner-health
-    label: "Runner Health"
-    path: "/runner-health/"
-    icon: "bi-heart-pulse"
-    enabled: false
   - id: npu-prs
     label: "NPU PRs"
     path: "/npu-prs/"

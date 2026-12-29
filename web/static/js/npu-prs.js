@@ -7,12 +7,13 @@
  *   Unassigned; merged counts over the merged-list window 7d/14d);
  *   Merged per Day (criteria People/Tag/Title/Related with Tag active; chart
  *   range 7d/30d/90d/1y/2y/YTD, default 30d; upstream grey + NPU red);
- *   PRs by Author (AMD columns Total/Author/Co-auth/Review/Merged; only
- *   Author/Total are collected; the other roles show — placeholders; default
- *   rank Total; expandable rows; GitHub search links);
+ *   PRs by Author (AMD columns Total/Author/Co-auth/Review/Merged; roles are
+ *   collected from PR commits/reviews/merged_by for merged PRs and an
+ *   unavailable role renders —, never 0; default rank Total; expandable rows
+ *   grouped by role; GitHub search links);
  *   NPU PRs card: Merged (range 7d/14d default 14d, 50/page, AMD table) and
- *   Open (snapshot, 50/page, AMD columns incl. Updated — and AI Review
- *   disabled Review placeholder).
+ *   Open (snapshot, 50/page, AMD columns incl. Updated from the Search item's
+ *   updated_at, and an AI Review disabled Review placeholder).
  *
  * Loading/error states are per module like AMD: the page skeleton renders
  * immediately; each source (merged-trend.json, open.json, upstream.json) settles
@@ -28,6 +29,8 @@
 
 import {
   AUTHOR_COLUMNS,
+  AUTHOR_ROLE_HEADINGS,
+  AUTHOR_ROLE_LABELS,
   AUTHOR_SUPPORTED_RANKS,
   DEFAULT_MERGED_WINDOW,
   DEFAULT_TREND_WINDOW,
@@ -41,6 +44,7 @@ import {
   buildAuthorRows,
   buildTrendSeries,
   bucketTitle,
+  dateRange,
   escapeHtml,
   formatClock,
   formatCount,
@@ -654,18 +658,33 @@ function renderTrend() {
 
 /* --- PRs by Author (AMD columns; NPU data) -------------------------------- */
 
-function authorDetailRow(row) {
+function authorDetailRow(row, rank, availability) {
   const repo = repoName();
-  const lines = row.mergedPrs
-    .map((pr) => {
-      const url = safeUrl(pr.url) || githubPullUrl(repo, pr.number);
-      return `<li class="text-truncate" title="${escapeHtml(pr.title)}"><a href="${escapeHtml(url)}" target="_blank" rel="noopener">#${pr.number}</a> ${escapeHtml(pr.title)} <span class="text-muted">${escapeHtml(formatDate(pr.merged_at))}</span></li>`;
+  const roles = ["authored", "coauthored", "reviewed", "merger"];
+  const ranked = roles.includes(rank) ? rank : "authored";
+  const ordered = [ranked, ...roles.filter((role) => role !== ranked)];
+  const groups = ordered
+    .filter((role) => (row.prs[role] || []).length)
+    .map((role) => {
+      const prs = row.prs[role] || [];
+      const lines = prs
+        .map((pr) => {
+          const url = safeUrl(pr.url) || githubPullUrl(repo, pr.number);
+          return `<li class="text-truncate" title="${escapeHtml(pr.title)}"><a href="${escapeHtml(url)}" target="_blank" rel="noopener">#${pr.number}</a> ${escapeHtml(pr.title)} <span class="text-muted">${escapeHtml(formatDate(pr.merged_at))}</span></li>`;
+        })
+        .join("");
+      return `<div class="author-detail-group"><div class="fw-semibold">${escapeHtml(AUTHOR_ROLE_HEADINGS[role] || role)} (${prs.length})</div><ul class="list-unstyled mb-1">${lines}</ul></div>`;
     })
     .join("");
-  return `<tr class="author-detail"><td></td><td colspan="6"><div class="author-detail-body">
-    <div class="author-detail-group"><div class="fw-semibold">Authored, merged (${row.mergedPrs.length})</div><ul class="list-unstyled mb-1">${lines}</ul></div>
-    <div class="text-muted">Co-authored, Reviewed, Merged by: not collected for NPU PRs (AMD slots show ${DASH}).</div>
-  </div></td></tr>`;
+  const unavailable = ["coauthored", "reviewed", "merger"]
+    .filter((role) => availability && availability[role] === "unavailable")
+    .map((role) => AUTHOR_ROLE_LABELS[role] || role);
+  const unavailableNote = unavailable.length
+    ? `<div class="text-muted">Not available for NPU PRs in this snapshot: ${escapeHtml(unavailable.join(", "))} (role data was not collected; shown as ${DASH}, never 0).</div>`
+    : "";
+  return `<tr class="author-detail"><td></td><td colspan="6"><div class="author-detail-body">${
+    groups || `<div class="text-muted">No PRs listed for this person's roles.</div>`
+  }${unavailableNote}</div></td></tr>`;
 }
 
 function renderAuthors() {
@@ -702,15 +721,23 @@ function renderAuthors() {
   state.authorRank = built.rank;
   const rows = built.rows;
   const rank = state.authorRank;
+  const availability = built.availability || {};
 
   hide(status);
   table.style.display = "flex";
   winLabel.textContent = `${rangeLabel(trendWin)} \u00b7 ${sectionLabel(trend, state.section)}`;
   winLabel.title = `${trendWin.from} \u2192 ${trendWin.to} Asia/Shanghai`;
   document.querySelectorAll("#author-table th.rank-col").forEach((th) => {
-    const active = th.dataset.rank === rank && !th.classList.contains("rank-unavailable");
+    const key = th.dataset.rank;
+    const available = availability[key] !== "unavailable";
+    if (!th.dataset.baseTitle) th.dataset.baseTitle = th.title || "";
+    th.classList.toggle("rank-unavailable", !available);
+    const active = key === rank && available;
     th.classList.toggle("active", active);
     th.setAttribute("aria-sort", active ? "descending" : "none");
+    th.title = available
+      ? th.dataset.baseTitle
+      : `${th.dataset.baseTitle} (Unavailable in this snapshot: role data was not collected for these PRs.)`;
   });
 
   const notes = [];
@@ -720,6 +747,12 @@ function renderAuthors() {
   if (trendWin.gapDays.length) {
     notes.push(`${trendWin.gapDays.length} uncovered day${trendWin.gapDays.length === 1 ? "" : "s"}`);
   }
+  if (built.unknown && built.unknown.any) {
+    notes.push(`roles unavailable for ${built.unknown.any} PR${built.unknown.any === 1 ? "" : "s"}`);
+  }
+  for (const [key, label] of [["coauthored", "Co-auth"], ["reviewed", "Review"], ["merger", "Merged"]]) {
+    if (availability[key] === "unavailable") notes.push(`${label} unavailable`);
+  }
   summary.innerHTML =
     authorSummary(rows, state.authorRank, mergedPrs.length) +
     (notes.length ? ` <span class="text-muted">(${escapeHtml(notes.join("; "))})</span>` : "");
@@ -728,6 +761,10 @@ function renderAuthors() {
   const cell = (row, key) => {
     if (!AUTHOR_SUPPORTED_RANKS.includes(key)) {
       return `<td class="rank-col"><span class="text-muted">${DASH}</span></td>`;
+    }
+    if (availability[key] === "unavailable") {
+      const label = AUTHOR_ROLE_LABELS[key] || key;
+      return `<td class="rank-col"><span class="text-muted" title="${escapeHtml(`${label} unavailable: role data was not collected for these PRs`)}">${DASH}</span></td>`;
     }
     const value = row[key];
     if (!value) {
@@ -752,8 +789,8 @@ function renderAuthors() {
       const expanded = state.expandedAuthors.has(key);
       const others = (row.logins || []).filter((login) => login.toLowerCase() !== key);
       const title = others.length ? `${row.login} (includes ${others.join(", ")})` : row.login;
-      const url = authorSearchUrl(repo, row.login);
-      const detail = expanded ? authorDetailRow(row) : "";
+      const url = authorSearchUrl(repo, row.login, rank);
+      const detail = expanded ? authorDetailRow(row, rank, availability) : "";
       return `<tr class="author-row${expanded ? " expanded" : ""}" data-login="${escapeHtml(key)}" tabindex="0" aria-expanded="${expanded ? "true" : "false"}" title="Show ${escapeHtml(row.login)}'s PRs">
         <td class="text-muted text-nowrap"><i class="bi bi-chevron-${expanded ? "down" : "right"}"></i>${index + 1}</td>
         <td class="text-truncate" style="max-width: 8rem;"><a href="${escapeHtml(url)}" target="_blank" rel="noopener" title="${escapeHtml(title)}">${escapeHtml(row.login)}</a></td>
@@ -914,8 +951,13 @@ function renderOpenList() {
   state.openPage = page.page;
   const label = escapeHtml(sectionLabel(state.trend, state.section));
   badge.textContent = formatCount(base.length);
+  const updated = dateRange(base, "updated_at");
+  const updatedText = updated
+    ? `${escapeHtml(formatDate(updated.from))} - ${escapeHtml(formatDate(updated.to))}`
+    : DASH;
 
   if (!base.length) {
+    info.title = "";
     hide(table);
     pagination.innerHTML = "";
     show(empty);
@@ -927,8 +969,10 @@ function renderOpenList() {
   show(table, "block");
   pagination.innerHTML = paginationHtml(page, "open");
   const showing = page.total > PAGE_SIZE ? `${page.showingFrom}-${page.showingTo} of ${page.total}` : `${page.total}`;
-  info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>${showing}</strong> open ${label} PRs | <i class="bi bi-calendar-range"></i> Updated: ${DASH}</small>`;
-  info.title = "updated_at is not collected for NPU PRs; see the Created column";
+  info.innerHTML = `<small><i class="bi bi-funnel"></i> <strong>${showing}</strong> open ${label} PRs | <i class="bi bi-calendar-range"></i> Updated: ${updatedText}</small>`;
+  info.title = updated
+    ? `Open PRs' updated_at range: ${updated.from} -> ${updated.to} Asia/Shanghai`
+    : "No open PR in this snapshot has an updated_at timestamp";
 
   const repo = repoName();
   tbody.innerHTML = page.items
@@ -940,7 +984,9 @@ function renderOpenList() {
         <td class="section-cell">${sectionBadges(pr, state.trend)}</td>
         <td><small>${escapeHtml(pr.author)}</small></td>
         <td><small>${escapeHtml(formatDate(pr.created_at))}</small></td>
-        <td><small class="text-muted" title="updated_at is not collected for NPU PRs">${DASH}</small></td>
+        <td>${pr.updated_at
+          ? `<small>${escapeHtml(formatDate(pr.updated_at))}</small>`
+          : `<small class="text-muted" title="updated_at unavailable in this snapshot">${DASH}</small>`}</td>
         <td><div class="label-scroll open-labels">${labelBadges(pr.labels)}</div></td>
         <td><button type="button" class="btn btn-outline-info btn-sm py-0 px-1 pr-review-btn" disabled title="AI Review is not available for NPU PRs (out of scope; Q-B2)"><i class="bi bi-robot"></i> Review</button></td>
       </tr>`;

@@ -124,6 +124,7 @@ def merged_trend_document(
     prs: Sequence[Mapping[str, Any]],
     stats: Mapping[str, Any],
     search_coverage: Mapping[str, Any] | None = None,
+    role_metadata: Mapping[str, Any] | None = None,
     warnings: Sequence[Mapping[str, Any]] = (),
     degraded: bool | None = None,
 ) -> dict[str, Any]:
@@ -169,6 +170,8 @@ def merged_trend_document(
     }
     if search_coverage is not None:
         document["search_coverage"] = dict(search_coverage)
+    if role_metadata is not None:
+        document["role_metadata"] = dict(role_metadata)
     return document
 
 

@@ -61,6 +61,22 @@
               <span class="badge bg-secondary" id="selected-run-label">—</span>
             </div>
           </div>
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-2 run-filters" id="run-filters">
+            <div class="input-group input-group-sm run-search">
+              <span class="input-group-text" aria-hidden="true"><i class="bi bi-search"></i></span>
+              <input type="search" class="form-control" id="run-search" placeholder="Search runs: id, #, date, commit, status" aria-label="Search runs" autocomplete="off" spellcheck="false" data-no-capture title="Match run id, run number, Beijing date, commit, status or workflow. Multiple words must all match.">
+            </div>
+            <select class="form-select form-select-sm" id="run-status-filter" style="width: auto;" aria-label="Run status filter" data-no-capture title="Filter the Daily Run Overview runs by status">
+              <option value="all" selected>All statuses</option>
+              <option value="failed">Failed</option>
+              <option value="passed">Passed</option>
+              <option value="running">Running</option>
+              <option value="skipped">Skipped</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+            <button type="button" class="btn btn-outline-secondary btn-sm d-none" id="run-filters-clear" data-no-capture title="Clear the run search and status filter"><i class="bi bi-x-lg"></i> Clear</button>
+            <small class="text-muted run-filter-count d-none" id="run-filter-count" aria-live="polite"></small>
+          </div>
           <div id="selected-run-summary" class="row g-2 text-center"></div>
         </div>
         <div class="card-body p-0">
@@ -157,8 +173,14 @@
             <option value="">pending</option>
           </select>
           <small class="text-muted text-nowrap" id="prUpdated" title="When the bot last updated this day's CI Monitor report issue">pending</small>
-          <select class="form-select form-select-sm" id="prGroup" style="width: auto;" data-no-capture disabled title="Which PRs to list: all, cause/exposed, fix/fix candidates, or merged fixes">
-            <option value="all" selected>All PRs</option>
+          <select class="form-select form-select-sm" id="prGroup" style="width: auto;" data-no-capture disabled title="Which workflow's failures to list; PRs with no workflow in the report are listed under Workflow unknown">
+            <option value="all" selected>All workflows</option>
+            <option value="nightly-test-npu">Nightly Test (nightly-test-npu)</option>
+            <option value="nightly-pr-test-npu">PR Test (nightly-pr-test-npu)</option>
+            <option value="unknown">Workflow unknown</option>
+          </select>
+          <select class="form-select form-select-sm" id="prKind" style="width: auto;" data-no-capture disabled title="Which PR kind to list: all, cause/exposed, fix/fix candidates, or merged fixes">
+            <option value="all" selected>All PR kinds</option>
             <option value="cause">Cause / Exposed</option>
             <option value="fix">Fix / Fix?</option>
             <option value="fixed">Merged fixes</option>
@@ -183,6 +205,8 @@
       <span class="badge pr-badge fix">Fix</span> in-flight fix the bot confirmed (✅) ·
       <span class="badge pr-badge fix-candidate">Fix?</span> candidate it has not confirmed covers this failure (⚠️: partial, overlapping or stalled) ·
       <span class="badge pr-badge bot-comment"><i class="bi bi-chat-left-text"></i> CI monitor bot</span> the bot commented on the cause PR ·
+      <span class="badge workflow-badge workflow-badge--nightly">Nightly Test</span> / <span class="badge workflow-badge workflow-badge--pr">PR Test</span> workflow the failure came from ·
+      <span class="badge workflow-badge workflow-badge--unknown">Workflow unknown</span> report gave no workflow yet ·
       status on GitHub: <span class="pr-state draft">draft</span> <span class="pr-state open">open</span>
       <span class="pr-state merged">merged</span> · fixes closed without merging are hidden
     </div>

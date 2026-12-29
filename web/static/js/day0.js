@@ -12,16 +12,29 @@
  * and CI is computed while P-01 final/P-10, P-09 and P-03 remain pending (no
  * fake 0s, no final required-cell coverage). Multi-node jobs are labelled with
  * their exact case; P-02 workflows are confirmed and CI is not pending for it.
- * AMD-only slots we
- * do not collect (NPU PRs, registered NPU tests, CI-monitor cause/fix, Hugging
- * Face org link, CI image filter) stay present as empty/pending placeholders.
- * Recipe-parser readiness and pending business inputs are surfaced as Signals
- * notes and footnote notes instead of a custom card.
+ * AMD's CI image selector is filled from the parsed cookbook recipe images
+ * (A3/A5 tags); CI jobs carry no image metadata, so selecting an image filters
+ * the model rows that declare it and never recomputes CI results/status.
+ * Cause/Fix PRs and problems come from the published CI Monitor AI reports
+ * (exact job id / multi-node case / registered test file joins; honest
+ * pending/empty when no report or mapping exists). NPU PRs, registered NPU
+ * tests, Hugging Face org link and AI Review stay in their AMD slots; NPU
+ * checkpoints stay pending (P-03). Recipe-parser readiness and pending business
+ * inputs are surfaced as Signals notes and footnote notes, not a custom card.
  *
  * Copy as image uses a locally vendored html2canvas (loaded on first click);
  * no external scripts or network calls. All data comes from the published
  * `api/day0/status.json` via window.AppShell.appUrl (base-path aware).
  */
+
+import {
+  causeFixFootnote,
+  filterModelsByRecipeImage,
+  imageFilterNote,
+  jobCauseFixCells,
+  modelCauseFixHtml,
+  recipeImageOptions,
+} from "./day0-render.js";
 
 const config = (typeof window !== "undefined" && window.APP_CONFIG) || {};
 const COOKBOOK_URL = "https://docs.sglang.io/cookbook/autoregressive/";
@@ -32,6 +45,7 @@ const state = {
   data: null,
   family: "",
   status: "",
+  image: "",
   opened: new Set(),
   request: 0,
 };
@@ -325,22 +339,30 @@ function renderHeader(doc) {
     if (url) cookbook.href = url;
   }
 
-  // CI image selector: AMD's slot. NPU has no CI image mapping yet (P-02), so
-  // it stays visible and disabled with an honest pending label.
+  // CI image selector: AMD's slot, filled from the recipe-declared A3/A5
+  // images. CI jobs carry no image metadata, so selecting an image filters the
+  // model rows that declare it; CI results/status/summary are not recomputed.
   const imageSelect = el("day0-image");
+  const imageOptions = recipeImageOptions(doc);
   if (imageSelect) {
-    const ci = doc.ci || {};
-    if (Array.isArray(ci.images) && ci.images.length) {
-      imageSelect.innerHTML = ci.images
-        .map((item) => `<option value="${escapeHtml(item.key || "")}">${escapeHtml(item.label || item.key || "image")}</option>`)
-        .join("");
+    if (imageOptions.images.length) {
+      imageSelect.innerHTML =
+        '<option value="">All NPU (recipe images)</option>' +
+        imageOptions.images
+          .map((item) => `<option value="${escapeHtml(item.key)}">${escapeHtml(item.label)}</option>`)
+          .join("");
+      if (!imageOptions.images.some((item) => item.key === state.image)) state.image = "";
+      imageSelect.value = state.image;
       imageSelect.disabled = false;
+      imageSelect.title = "Filter models by the recipe-declared A3/A5 Docker image. CI jobs do not carry image metadata, so CI results, statuses and summary are not filtered by image.";
     } else {
-      imageSelect.innerHTML = '<option value="">CI image filter (not available)</option>';
-      imageSelect.title = "NPU CI image mapping is not provided in this payload; this AMD slot stays empty.";
+      state.image = "";
+      imageSelect.innerHTML = '<option value="">No recipe image declared (pending)</option>';
+      imageSelect.title = imageOptions.note || "No recipe image metadata is available in this payload.";
       imageSelect.disabled = true;
     }
   }
+  renderImageNote(doc);
 
   // NPU on Hugging Face stays an AMD-style empty placeholder until P-03 gives
   // a checkpoint source; Day-0 PRs links to the NPU PR Tracker (sections pending).
@@ -359,6 +381,11 @@ function renderHeader(doc) {
     if (typeof window.AppShell.setPageLastUpdated === "function") window.AppShell.setPageLastUpdated(doc.generated_at);
     else if (typeof window.AppShell.setUpdatedAt === "function") window.AppShell.setUpdatedAt(doc.generated_at);
   }
+}
+
+function renderImageNote(doc) {
+  const note = el("day0-image-note");
+  if (note) note.textContent = imageFilterNote(doc, state.image);
 }
 
 /* --- Copy as image (AMD header action; local html2canvas) ----------------- */
@@ -710,12 +737,15 @@ function renderFilters(doc) {
 
 function visibleModels() {
   const models = (state.data && state.data.models) || [];
-  return models.filter((m) => {
+  const filtered = models.filter((m) => {
     if (!m || typeof m !== "object") return false;
     if (state.family && m.family !== state.family) return false;
     if (state.status && m.status !== state.status) return false;
     return true;
   });
+  // Recipe-image filter: only models declaring the selected A3/A5 recipe image.
+  // CI results/status/summary stay global (CI jobs carry no image metadata).
+  return state.image ? filterModelsByRecipeImage(filtered, state.image) : filtered;
 }
 
 function emptyRowHtml(doc) {
@@ -826,10 +856,11 @@ function statusCell(m) {
     const cls = passing === rated ? "bg-success" : passing ? "bg-warning text-dark" : "bg-danger";
     const unrated = Math.max(0, observed - rated);
     const extra = unrated ? ` &middot; ${escapeHtml(String(unrated))} with no result` : "";
-    const cause = failing > 0
-      ? '<div class="small text-muted mt-1">Cause/Fix PRs: not collected</div>'
-      : "";
-    return `<span class="badge ${cls}" title="${escapeHtml(detail)}">${escapeHtml(String(percent))}% pass</span><div class="small text-muted mt-1">${escapeHtml(String(passing))} of ${escapeHtml(String(rated))} model job${rated === 1 ? "" : "s"} pass${extra}</div>${cause}`;
+    // Cause/Fix badges come from the CI Monitor AI report (direct failing-job
+    // mappings first, then model-level test-file mappings); unavailable or
+    // unmapped states render an explicit sentence.
+    const causeFix = failing > 0 ? modelCauseFixHtml(m) : "";
+    return `<span class="badge ${cls}" title="${escapeHtml(detail)}">${escapeHtml(String(percent))}% pass</span><div class="small text-muted mt-1">${escapeHtml(String(passing))} of ${escapeHtml(String(rated))} model job${rated === 1 ? "" : "s"} pass${extra}</div>${causeFix}`;
   }
   if (inprog > 0) {
     return `${statusBadge("in_progress", detail)}<div class="small text-muted mt-1">${escapeHtml(detail || "model CI job in progress")}</div>`;
@@ -1251,10 +1282,9 @@ function ciJobsTable(m) {
       const jobCell = job.html_url
         ? linkHtml(job.html_url, escapeHtml(suite))
         : escapeHtml(suite);
+      const cellFix = failing ? jobCauseFixCells(job, m) : null;
       const causeCells = failing
-        ? (job.scope === "model" && job.verdict === "failing"
-          ? '<td class="small text-muted" title="CI monitor report not collected for NPU">not collected</td><td class="small text-muted" title="CI monitor report not collected for NPU">not collected</td>'
-          : "<td></td><td></td>")
+        ? `<td class="small">${cellFix.cause}</td><td class="small">${cellFix.fix}</td>`
         : "";
       const caseCell = job.case
         ? `<code class="small" title="${escapeHtml(job.case)}">${escapeHtml(job.case)}</code>`
@@ -1271,9 +1301,18 @@ function ciJobsTable(m) {
     })
     .join("");
   const prHead = failing ? "<th>Cause PR</th><th>In-flight fix</th>" : "";
-  const prNote = failing
-    ? '<div class="small text-muted">Cause/Fix PRs would come from the CI monitor report for the failing run, as on the Nightly CI page; NPU does not collect CI monitor reports yet, so this slot is an empty placeholder.</div>'
-    : "";
+  const cf = (state.data && state.data.cause_fix) || {};
+  let prNote = "";
+  if (failing) {
+    if (cf.available === true) {
+      const dates = (cf.reports || []).map((report) => report.date).filter(Boolean);
+      prNote = `<div class="small text-muted">Cause PR / In-flight fix come from the CI Monitor AI report${
+        dates.length ? ` (${escapeHtml(dates.join(", "))})` : ""
+      }, mapped by exact job id, a model multi-node case in the job name, or an exact registered NPU test file path; a cause is the bot's hypothesis, not a verified bisect. Problems not mapped to a specific job are reported at the model row. The same report drives the Nightly CI page's Cause &amp; Fix PRs.</div>`;
+    } else {
+      prNote = '<div class="small text-muted">Cause/Fix: no CI Monitor AI report is published yet; the cells show &mdash; and no PR or problem is invented.</div>';
+    }
+  }
   return `<div class="table-responsive"><table class="table table-sm mb-0 day0-detail-table"><thead class="table-light"><tr><th>Job</th><th>Case</th><th>NPU</th><th>Result</th><th>Scope</th><th>Completed</th>${prHead}</tr></thead><tbody>${rows}</tbody></table></div>${prNote}`;
 }
 
@@ -1460,6 +1499,8 @@ function renderFootnote(doc) {
       requiredNote.textContent = `${p11 ? "Required recipe cells (formal P-09 pending; temporary P-11 rule)" : `Required recipe cells (${req.id || "P-09"} pending)`}: ${req.description} Current handling: ${req.current_handling}`;
     }
   }
+  const causeNote = el("day0-cause-fix-note");
+  if (causeNote) causeNote.textContent = causeFixFootnote(doc);
   const legend = el("day0-legend");
   if (!legend) return;
   const sources = doc.sources || {};
@@ -1481,6 +1522,7 @@ function render(data) {
   state.data = doc;
   state.family = "";
   state.status = "";
+  state.image = "";
   state.opened.clear();
   renderHeader(doc);
   renderSignals(doc);
@@ -1515,6 +1557,16 @@ function bindEvents() {
     statusSelect.addEventListener("change", () => {
       state.status = statusSelect.value || "";
       renderTable();
+    });
+  }
+  const imageSelect = el("day0-image");
+  if (imageSelect) {
+    imageSelect.addEventListener("change", () => {
+      state.image = imageSelect.value || "";
+      if (state.data) {
+        renderImageNote(state.data);
+        renderTable();
+      }
     });
   }
   const rows = el("day0-rows");

@@ -1,13 +1,13 @@
 {
   "schema_version": "ai-report-v1",
   "date": "2026-12-29",
-  "generated_at": "2026-12-29T06:42:06Z",
+  "generated_at": "2026-12-29T10:01:19Z",
   "model": "火山AI网关/dashscope/deepseek-v4.1-flash",
   "issue": {
     "number": 2,
     "url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/2",
     "state": "open",
-    "updated_at": "2026-12-29T06:34:10Z"
+    "updated_at": "2026-12-29T10:01:18Z"
   },
   "status": "RED",
   "tldr": [
@@ -343,11 +343,15 @@
       "repo": "sgl-project/sglang",
       "number": 62322,
       "url": "https://github.com/sgl-project/sglang/pull/62322",
-      "title": "[CI] [NPU] Disable Kimi-K3 32P multi-node prefill/decode-prefix perf suites in nightly",
+      "title": "[CI] [NPU] Temporarily disable Kimi-K3 32P multi-node nightly suites (perf + gpqa accuracy)",
       "author": "EdwardXuy",
       "state": "open",
       "confidence": null,
-      "evidence": null
+      "evidence": null,
+      "workflow": "nightly-test-npu.yml",
+      "workflows": [
+        "nightly-test-npu.yml"
+      ]
     }
   ],
   "board": {
@@ -359,7 +363,7 @@
         "fixes": [
           {
             "number": 62322,
-            "title": "[CI] [NPU] Disable Kimi-K3 32P multi-node prefill/decode-prefix perf suites in nightly",
+            "title": "[CI] [NPU] Temporarily disable Kimi-K3 32P multi-node nightly suites (perf + gpqa accuracy)",
             "url": "https://github.com/sgl-project/sglang/pull/62322"
           }
         ]
@@ -367,11 +371,21 @@
     ]
   },
   "issue_comments": [],
+  "issue_comments_meta": {
+    "total": 0,
+    "included": 0,
+    "excluded_bot": 0,
+    "excluded_bot_logins": [],
+    "issue_number": 2,
+    "include_bots": false
+  },
   "validation": {
     "errors": [],
     "warnings": [],
     "downgraded": [],
-    "dropped": []
+    "dropped": [],
+    "timeline": [],
+    "later_candidates": []
   },
   "generated_by": "npu-ci-bot phase3 (read-only facts; OpenCode notes; code validation)"
 }

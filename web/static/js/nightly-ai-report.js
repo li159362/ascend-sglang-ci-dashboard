@@ -23,12 +23,14 @@
  *   - Closed fix PRs are hidden (matching AMD's legend: fixes closed without
  *     merging are hidden). A PR can be linked to a problem in another report;
  *     such orphans are still listed, marked "not in problems", never dropped.
- *   - The Cause & Fix PRs workflow filter (PR Test / Nightly Test / Release
- *     Docker Images) cannot be honoured by ai-report-v1 because a PR carries no
- *     workflow field; the select filters by what the report does know: PR kind
- *     (Cause / Exposed, Fix / Fix?, merged fixes). The hardware selector
- *     filters each problem's failed jobs and rows with only unknown hardware
- *     stay visible.
+ *   - The Cause & Fix PRs workflow filter (All workflows / Nightly Test /
+ *     PR Test / Workflow unknown) reads each PR's ``workflow`` / ``workflows``
+ *     fields (canonical api_name, e.g. nightly-test-npu.yml). A PR with no
+ *     workflow (or an unrecognised one) stays visible under All workflows and
+ *     the Workflow unknown filter, marked honestly as unknown; it is never
+ *     assigned to a workflow the report did not name. The PR-kind filter
+ *     (Cause / Exposed, Fix / Fix?, merged fixes) and the hardware selector
+ *     are kept; rows with only unknown hardware stay visible.
  */
 
 import {
@@ -61,6 +63,31 @@ const PR_GROUPS = [
   { key: "cause", label: "Cause / Exposed", filter: "cause / exposed" },
   { key: "fix", label: "Fix / Fix?", filter: "fix / fix?" },
   { key: "fixed", label: "Merged fixes", filter: "merged fixes" },
+];
+/* NPU workflows the CI Monitor report aggregates. A PR names one or more of
+ * these in `workflow` / `workflows`; unknown values are never guessed. */
+const WORKFLOW_LABELS = {
+  "nightly-test-npu": "Nightly Test",
+  "nightly-pr-test-npu": "PR Test",
+};
+const WORKFLOW_API_NAMES = {
+  "nightly-test-npu": "nightly-test-npu.yml",
+  "nightly-pr-test-npu": "nightly-pr-test-npu.yml",
+};
+const KNOWN_WORKFLOWS = new Set(Object.keys(WORKFLOW_LABELS));
+const PR_WORKFLOW_FILTERS = [
+  { key: "all", label: "All workflows", filter: "all workflows" },
+  {
+    key: "nightly-test-npu",
+    label: "Nightly Test (nightly-test-npu)",
+    filter: "Nightly Test (nightly-test-npu)",
+  },
+  {
+    key: "nightly-pr-test-npu",
+    label: "PR Test (nightly-pr-test-npu)",
+    filter: "PR Test (nightly-pr-test-npu)",
+  },
+  { key: "unknown", label: "Workflow unknown", filter: "workflow unknown" },
 ];
 
 /* --- primitives ------------------------------------------------------------- */
@@ -226,10 +253,68 @@ function normalizeProblem(raw) {
   };
 }
 
+function cleanWorkflowName(value) {
+  let name = asString(value).trim().toLowerCase();
+  if (!name) return "";
+  name = name.replace(/\\/g, "/");
+  const parts = name.split("/");
+  name = parts[parts.length - 1] || name;
+  return name.replace(/\.ya?ml$/, "");
+}
+
+function workflowValues(value) {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap((item) => workflowValues(item));
+  const obj = asObject(value);
+  if (!obj) return [];
+  return [obj.api_name, obj.workflow, obj.name, obj.path, obj.file]
+    .flatMap((item) => workflowValues(item))
+    .filter(Boolean);
+}
+
+/**
+ * Read a PR's `workflow` / `workflows` fields (string, array, or api-name
+ * objects) and canonicalise them to nightly-test-npu / nightly-pr-test-npu.
+ * Missing or unrecognised values stay unknown: a PR is never assigned to a
+ * workflow the report did not name.
+ */
+function workflowInfoFromRaw(raw) {
+  const obj = asObject(raw) || {};
+  const rawNames = [];
+  for (const field of ["workflow", "workflows"]) {
+    for (const item of workflowValues(obj[field])) {
+      const name = cleanWorkflowName(item);
+      if (name && !rawNames.includes(name)) rawNames.push(name);
+    }
+  }
+  const keys = [...new Set(rawNames.filter((name) => KNOWN_WORKFLOWS.has(name)))];
+  return { workflows: keys, workflow_unknown: keys.length === 0, workflow_raw: rawNames };
+}
+
+/** Workflow view of a normalised (or raw) PR, used by filters and badges. */
+function prWorkflowInfo(pr) {
+  const obj = asObject(pr) || {};
+  let keys = asArray(obj.workflows)
+    .map((item) => cleanWorkflowName(item))
+    .filter((name) => KNOWN_WORKFLOWS.has(name));
+  let rawNames = asArray(obj.workflow_raw)
+    .map((item) => cleanWorkflowName(item))
+    .filter(Boolean);
+  if (keys.length === 0 && rawNames.length === 0) {
+    const derived = workflowInfoFromRaw(obj);
+    keys = derived.workflows;
+    rawNames = derived.workflow_raw;
+  }
+  keys = [...new Set(keys)];
+  rawNames = [...new Set(rawNames)];
+  return { keys, raw: rawNames, unknown: keys.length === 0 };
+}
+
 function normalizePr(raw) {
   const obj = asObject(raw);
   if (!obj) return null;
   const number = Number(obj.number);
+  const wf = workflowInfoFromRaw(obj);
   return {
     problem_id: asString(obj.problem_id).trim(),
     kind: asString(obj.kind).trim().toLowerCase(),
@@ -239,6 +324,10 @@ function normalizePr(raw) {
     title: asString(obj.title),
     author: asString(obj.author).trim(),
     state: asString(obj.state).trim().toLowerCase(),
+    workflow: wf.workflows[0] || "",
+    workflows: wf.workflows,
+    workflow_unknown: wf.workflow_unknown,
+    workflow_raw: wf.workflow_raw,
   };
 }
 
@@ -371,7 +460,7 @@ export function normalizeReport(raw, date = "") {
     },
     issue_comments: asArray(src.issue_comments)
       .map(normalizeComment)
-      .filter(Boolean),
+      .filter((comment) => comment && (comment.author || comment.url || comment.body.trim())),
   };
 }
 
@@ -828,6 +917,32 @@ export function renderReportEmpty(options = {}) {
 
 /* --- Cause & Fix PRs card --------------------------------------------------- */
 
+function workflowBadgeTitle(info) {
+  if (info.unknown) {
+    if (info.raw.length) {
+      return `Workflow unknown \u2014 the report names "${info.raw.join(", ")}", which this page does not map to an NPU workflow`;
+    }
+    return "Workflow unknown \u2014 pending: the report does not say which workflow this PR's failure came from";
+  }
+  return `Workflow named by the report: ${info.keys
+    .map((key) => `${WORKFLOW_LABELS[key]} (${WORKFLOW_API_NAMES[key]})`)
+    .join(", ")}`;
+}
+
+function workflowBadgesHtml(pr) {
+  const info = prWorkflowInfo(pr);
+  const title = escapeHtml(workflowBadgeTitle(info));
+  if (info.unknown) {
+    return `<span class="workflow-badge workflow-badge--unknown" title="${title}">Workflow unknown</span>`;
+  }
+  return info.keys
+    .map((key) => {
+      const cls = key === "nightly-pr-test-npu" ? "pr" : "nightly";
+      return `<span class="workflow-badge workflow-badge--${cls}" title="${title}">${escapeHtml(WORKFLOW_LABELS[key])}</span>`;
+    })
+    .join(" ");
+}
+
 function prBadge(pr, options = {}) {
   const opts = asObject(options) || {};
   const kind = asString(pr.kind);
@@ -863,6 +978,12 @@ function prBadge(pr, options = {}) {
   if (repoText) titleBits.push(repoText);
   if (pr.author) titleBits.push(`by @${pr.author}`);
   if (pr.state) titleBits.push(`state: ${pr.state}`);
+  const wfInfo = prWorkflowInfo(pr);
+  titleBits.push(
+    wfInfo.unknown
+      ? `workflow: unknown${wfInfo.raw.length ? ` (${wfInfo.raw.join(", ")})` : ""}`
+      : `workflow: ${wfInfo.keys.map((key) => WORKFLOW_LABELS[key]).join(", ")}`,
+  );
   const titleAttr = escapeHtml(titleBits.join(" \u00b7 "));
   const badge = url
     ? `<a class="badge pr-badge ${badgeClass}" href="${escapeHtml(url)}" target="_blank" rel="noopener" title="${titleAttr}">${escapeHtml(text)}</a>`
@@ -875,7 +996,9 @@ function prBadge(pr, options = {}) {
     opts.showAuthor && pr.author
       ? ` <span class="text-nowrap small">by ${authorLink(pr.author)}</span>`
       : "";
-  return badge + pill + author;
+  const workflow =
+    opts.showWorkflow === true ? ` ${workflowBadgesHtml(pr)}` : "";
+  return badge + workflow + pill + author;
 }
 
 function prBadges(prs, options = {}) {
@@ -942,14 +1065,41 @@ function groupProblemRows(report) {
   return rows;
 }
 
+function resolveWorkflowFilter(value) {
+  const key = asString(value).trim().toLowerCase();
+  return PR_WORKFLOW_FILTERS.some((item) => item.key === key) ? key : "all";
+}
+
+function workflowFilterInfo(value) {
+  return (
+    PR_WORKFLOW_FILTERS.find((item) => item.key === resolveWorkflowFilter(value)) ||
+    PR_WORKFLOW_FILTERS[0]
+  );
+}
+
+function prMatchesWorkflow(pr, workflowKey) {
+  if (workflowKey === "all") return true;
+  const info = prWorkflowInfo(pr);
+  if (workflowKey === "unknown") return info.unknown;
+  return info.keys.includes(workflowKey);
+}
+
 function filterProblemRows(rows, options = {}) {
   const opts = asObject(options) || {};
   const group = PR_GROUPS.some((item) => item.key === opts.group)
     ? opts.group
     : "all";
   const hardware = asString(opts.hardware).trim().toLowerCase();
+  const workflow = resolveWorkflowFilter(opts.workflow);
   return asArray(rows)
     .map((row) => {
+      // Workflow filter is applied to each PR (a row can carry PRs from
+      // different workflows); only PRs matching the chosen workflow/unknown
+      // stay in the row, and a row with none is dropped.
+      const prs = asArray(row.prs).filter((pr) => prMatchesWorkflow(pr, workflow));
+      if (!prs.length) return null;
+      const causes = prs.filter((pr) => !isFixPr(pr));
+      const fixes = prs.filter(isFixPr);
       let jobs = row.problem.jobs;
       if (hardware && hardware !== "all") {
         const known = jobs.filter((job) => asString(job.hardware).trim());
@@ -960,28 +1110,41 @@ function filterProblemRows(rows, options = {}) {
           if (!jobs.length) return null;
         }
       }
-      if (group === "cause" && !row.causes.length) return null;
-      if (group === "fix" && !row.fixes.length) return null;
+      if (group === "cause" && !causes.length) return null;
+      if (group === "fix" && !fixes.length) return null;
       if (
         group === "fixed" &&
-        !row.fixes.some((pr) => asString(pr.state).toLowerCase() === "merged")
+        !fixes.some((pr) => asString(pr.state).toLowerCase() === "merged")
       ) {
         return null;
       }
-      return { ...row, jobs };
+      return { ...row, prs, causes, fixes, jobs };
     })
     .filter(Boolean);
 }
 
-/** Filter label shown on the PR card: date, kind filter and hardware. */
-export function prFilterLabel(date, group = "all", hardware = "all") {
+/**
+ * Filter label shown on the PR card: date, workflow filter (only when one was
+ * requested, so callers that omit it keep the old date/kind/hardware label),
+ * kind filter and hardware.
+ */
+export function prFilterLabel(date, group = "all", hardware = "all", workflow) {
   const groupInfo =
     PR_GROUPS.find((item) => item.key === group) || PR_GROUPS[0];
   const hw =
     hardware && hardware !== "all"
       ? formatHardware(hardware)
       : "all hardware";
-  return [isDate(date) ? `${date} \u00b7 Asia/Shanghai (UTC+8)` : "", groupInfo.filter, hw]
+  const workflowInfo =
+    workflow === undefined || workflow === null || workflow === ""
+      ? null
+      : workflowFilterInfo(workflow);
+  return [
+    isDate(date) ? `${date} \u00b7 Asia/Shanghai (UTC+8)` : "",
+    workflowInfo ? workflowInfo.filter : "",
+    groupInfo.filter,
+    hw,
+  ]
     .filter(Boolean)
     .join(" \u00b7 ");
 }
@@ -1026,10 +1189,14 @@ function prTestCell(test) {
 export function renderPrCardBody(report, options = {}) {
   const r = asObject(report);
   const opts = asObject(options) || {};
+  const workflowProvided =
+    opts.workflow !== undefined && opts.workflow !== null && opts.workflow !== "";
+  const workflow = workflowProvided ? resolveWorkflowFilter(opts.workflow) : "all";
   const filterLabel = prFilterLabel(
     (r && r.date) || opts.date,
     opts.group,
     opts.hardware,
+    workflowProvided ? workflow : undefined,
   );
   if (!r) {
     return {
@@ -1038,12 +1205,16 @@ export function renderPrCardBody(report, options = {}) {
       visibleRows: 0,
       filterLabel,
       hasPrs: false,
+      unknownWorkflows: 0,
     };
   }
   const allRows = groupProblemRows(r);
+  const allPrs = allRows.flatMap((row) => asArray(row.prs));
+  const unknownPrs = allPrs.filter((pr) => prWorkflowInfo(pr).unknown);
   const rows = filterProblemRows(allRows, {
     group: opts.group,
     hardware: opts.hardware,
+    workflow,
   });
   if (!allRows.length) {
     return {
@@ -1052,16 +1223,35 @@ export function renderPrCardBody(report, options = {}) {
       visibleRows: 0,
       filterLabel,
       hasPrs: false,
+      unknownWorkflows: 0,
     };
   }
   if (!rows.length) {
+    let message = "No PRs match the current filters.";
+    if (workflow !== "all" && workflow !== "unknown" && unknownPrs.length > 0) {
+      message += ` Workflow info is pending/unknown for ${countWord(unknownPrs.length, "PR")}; select Workflow unknown or All workflows to see them.`;
+    } else if (workflow === "unknown" && allPrs.length > 0) {
+      message += " Every PR in this report names a known workflow.";
+    }
     return {
-      html: '<div class="text-muted p-3">No PRs match the current filters.</div>',
+      html: `<div class="text-muted p-3">${escapeHtml(message)}</div>`,
       count: 0,
       visibleRows: 0,
       filterLabel,
       hasPrs: true,
+      unknownWorkflows: unknownPrs.length,
     };
+  }
+  let workflowNote = "";
+  if (workflow === "unknown") {
+    const shownPrs = rows.reduce((total, row) => total + row.prs.length, 0);
+    workflowNote = `<div class="text-muted small px-3 py-2 workflow-note">Showing PRs whose workflow the report does not identify (${countWord(shownPrs, "PR")}).</div>`;
+  } else if (workflow !== "all") {
+    if (unknownPrs.length > 0) {
+      workflowNote = `<div class="text-muted small px-3 py-2 workflow-note">Workflow info is pending/unknown for ${countWord(unknownPrs.length, "PR")}; they stay under Workflow unknown, not under this workflow.</div>`;
+    }
+  } else if (unknownPrs.length > 0) {
+    workflowNote = `<div class="text-muted small px-3 py-2 workflow-note">Workflow info is pending/unknown for ${countWord(unknownPrs.length, "PR")}; use the Workflow unknown filter to list only them.</div>`;
   }
   const reportDate = r.date || opts.date || "this";
   const body = rows
@@ -1095,12 +1285,16 @@ export function renderPrCardBody(report, options = {}) {
       const causeTitle = `No cause PR identified for ${problem.id || "this problem"} in the ${reportDate} CI Monitor report`;
       const fixTitle = `No fix PR identified for ${problem.id || "this problem"} in the ${reportDate} CI Monitor report`;
       const causeHtml = row.causes.length
-        ? prBadges(row.causes, { showAuthor: true })
+        ? prBadges(row.causes, { showAuthor: true, showWorkflow: true })
         : `<span class="text-muted" title="${escapeHtml(causeTitle)}">${DASH}</span>`;
       const fixHtml = row.fixes.length
-        ? prBadges(row.fixes, { showAuthor: true })
+        ? prBadges(row.fixes, { showAuthor: true, showWorkflow: true })
         : `<span class="text-muted" title="${escapeHtml(fixTitle)}">${DASH}</span>`;
-      return `<tr class="pr-row" data-problem-id="${escapeHtml(problem.id || "")}">
+      const rowWorkflows = [
+        ...new Set(row.prs.flatMap((pr) => prWorkflowInfo(pr).keys)),
+      ];
+      const rowUnknown = row.prs.some((pr) => prWorkflowInfo(pr).unknown);
+      return `<tr class="pr-row" data-problem-id="${escapeHtml(problem.id || "")}" data-workflows="${escapeHtml(rowWorkflows.join(" "))}" data-workflow-unknown="${rowUnknown ? "true" : "false"}">
         <td>${jobsHtml}</td>
         <td>${testsHtml}</td>
         <td>${badges.join(" ")}${title}</td>
@@ -1109,7 +1303,7 @@ export function renderPrCardBody(report, options = {}) {
       </tr>`;
     })
     .join("");
-  const html = `<div class="table-responsive" style="max-height: none;">
+  const html = `${workflowNote}<div class="table-responsive" style="max-height: none;">
       <table class="table table-sm table-bordered table-wrap report-table pr-table mb-0">
         <colgroup><col style="width: 24%"><col style="width: 26%"><col style="width: 22%"><col style="width: 14%"><col style="width: 14%"></colgroup>
         <thead class="table-light"><tr><th>Failed jobs</th><th>Test \u00b7 Error</th><th>Problem</th><th>Cause PR</th><th>In-flight fix</th></tr></thead>
@@ -1121,6 +1315,7 @@ export function renderPrCardBody(report, options = {}) {
     visibleRows: rows.length,
     filterLabel,
     hasPrs: true,
+    unknownWorkflows: unknownPrs.length,
   };
 }
 
@@ -1283,4 +1478,4 @@ export function jobCauseFixCells(job, options = {}) {
   return { cause: causeHtml, fix: fixHtml };
 }
 
-export { PR_GROUPS, runLocalDate, utcDateOf };
+export { PR_GROUPS, PR_WORKFLOW_FILTERS, runLocalDate, utcDateOf };

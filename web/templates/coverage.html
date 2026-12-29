@@ -98,12 +98,12 @@
         </div>
       </div>
       <div class="col-md-3">
-        <div class="card text-center h-100 border-info coverage-card">
+        <div class="card text-center h-100 border-info coverage-card" id="card-all-registrations">
           <div class="card-body">
-            <h6 class="card-subtitle mb-2 text-muted">Disabled Tests</h6>
-            <h2 class="card-title text-info" id="card-disabled">-</h2>
-            <small class="text-muted d-block" id="card-disabled-detail">disabled registrations across all backends</small>
-            <small class="text-muted d-block" id="card-disabled-note"></small>
+            <h6 class="card-subtitle mb-2 text-muted">All Registrations</h6>
+            <h2 class="card-title text-info" id="card-total" title="All registered tests across every backend (sum of backend totals); disabled registrations are never counted as enabled">-</h2>
+            <small class="text-muted d-block" id="card-disabled-note" title="Disabled registrations across all backends (never counted as enabled)"><span id="card-disabled">-</span> disabled</small>
+            <small class="text-muted d-block" id="card-disabled-detail"></small>
           </div>
         </div>
       </div>

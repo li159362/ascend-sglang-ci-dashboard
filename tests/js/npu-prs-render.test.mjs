@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import {
   AUTHOR_COLUMNS,
+  AUTHOR_ROLE_HEADINGS,
+  AUTHOR_ROLE_LABELS,
   AUTHOR_SUPPORTED_RANKS,
   DAY_MS,
   DEFAULT_MERGED_WINDOW,
@@ -20,6 +22,7 @@ import {
   buildAuthorRows,
   buildTrendSeries,
   bucketTitle,
+  dateRange,
   dayWindow,
   eachDay,
   escapeHtml,
@@ -122,7 +125,14 @@ test("AMD window constants: chart 7d/30d/90d/1y/2y/YTD; merged list 7d/14d; 50/p
   assert.equal(NPU_COLOR, "#dc3545");
   assert.equal(OTHER_UPSTREAM_COLOR, "#ced4da");
   assert.deepEqual(AUTHOR_COLUMNS, ["total", "authored", "coauthored", "reviewed", "merger"]);
-  assert.deepEqual(AUTHOR_SUPPORTED_RANKS, ["total", "authored"]);
+  assert.deepEqual(AUTHOR_SUPPORTED_RANKS, ["total", "authored", "coauthored", "reviewed", "merger"]);
+  assert.deepEqual(AUTHOR_ROLE_HEADINGS, {
+    authored: "Authored, merged",
+    coauthored: "Co-authored",
+    reviewed: "Reviewed",
+    merger: "Merged by them",
+  });
+  assert.deepEqual(AUTHOR_ROLE_LABELS, { coauthored: "Co-auth", reviewed: "Review", merger: "Merged" });
   assert.equal(PENDING_SECTION_SLOTS.length, 12);
   assert.deepEqual(
     PENDING_SECTION_SLOTS.map((slot) => slot.name),
@@ -162,13 +172,40 @@ test("safeUrl allows only http(s) and rejects other schemes/relative values", ()
   assert.equal(safeUrl(null), "");
 });
 
-test("githubPullUrl and authorSearchUrl build AMD-style GitHub links", () => {
+test("githubPullUrl and authorSearchUrl build AMD-style GitHub links per role", () => {
   assert.equal(githubPullUrl("sgl-project/sglang", 60692), "https://github.com/sgl-project/sglang/pull/60692");
   const url = authorSearchUrl("sgl-project/sglang", "hnyls2002");
   assert.equal(
     url,
     "https://github.com/sgl-project/sglang/pulls?q=is%3Apr%20is%3Amerged%20author%3Ahnyls2002%20label%3Anpu"
   );
+  // Reviewers use reviewed-by: (AMD's Review column search), like the other
+  // roles additionally scoped to label:npu.
+  assert.equal(
+    authorSearchUrl("sgl-project/sglang", "hnyls2002", "reviewed"),
+    "https://github.com/sgl-project/sglang/pulls?q=is%3Apr%20is%3Amerged%20reviewed-by%3Ahnyls2002%20label%3Anpu"
+  );
+  for (const rank of ["total", "authored", "coauthored", "merger", "bogus", undefined]) {
+    assert.equal(authorSearchUrl("sgl-project/sglang", "bob", rank), authorSearchUrl("sgl-project/sglang", "bob"));
+  }
+});
+
+test("dateRange returns the earliest/latest Asia/Shanghai calendar day or null", () => {
+  assert.deepEqual(
+    dateRange(
+      [
+        { updated_at: "2026-12-23T00:00:00Z" },
+        { updated_at: "2026-12-21T16:00:00Z" }, // 2026-12-22 local
+        { updated_at: null },
+        { updated_at: "bad" },
+      ],
+      "updated_at"
+    ),
+    { from: "2026-12-22", to: "2026-12-23" }
+  );
+  assert.equal(dateRange([], "updated_at"), null);
+  assert.equal(dateRange([{ updated_at: "" }, null], "updated_at"), null);
+  assert.equal(dateRange(null), null);
 });
 
 test("formatCount / formatFixed / formatDate / formatDateTime / formatClock", () => {
@@ -656,56 +693,129 @@ test("bucketTitle matches AMD's day/week/partial/today wording", () => {
 
 /* Authors ------------------------------------------------------------------- */
 
-test("buildAuthorRows mirrors AMD columns: Total = authored, roles null, case-insensitive logins", () => {
+test("buildAuthorRows mirrors AMD's Total/Author/Co-auth/Review/Merged columns", () => {
   const prs = [
-    { number: 1, author: "Alice", merged_at: "2026-12-25T04:00:00Z" },
-    { number: 2, author: "alice", merged_at: "2026-12-24T04:00:00Z" },
-    { number: 3, author: "Bob", merged_at: "2026-12-23T04:00:00Z" },
-    { number: 4, author: "Cara", merged_at: "2026-12-22T04:00:00Z" },
-    { number: 5, author: "Bob", merged_at: "2026-12-21T04:00:00Z" },
+    { number: 1, author: "Alice", coauthors: ["Bob"], reviewers: ["Bob", "Cara"], merged_by: "Cara" },
+    { number: 2, author: "alice", coauthors: ["Cara"], reviewers: [], merged_by: "Bob" },
+    { number: 3, author: "Bob", coauthors: [], reviewers: ["Alice"], merged_by: "Alice" },
+    { number: 4, author: "Cara", coauthors: ["Alice"], reviewers: ["Bob"], merged_by: "Cara" },
+    { number: 5, author: "Bob", coauthors: [], reviewers: ["Cara"], merged_by: "alice" },
   ];
-  const { rows, rank } = buildAuthorRows({ mergedPrs: prs, rank: "total" });
+  const { rows, rank, availability, unknown } = buildAuthorRows({ mergedPrs: prs, rank: "total" });
   assert.equal(rank, "total");
-  assert.deepEqual(rows.map((row) => [row.login, row.authored, row.total]), [
-    ["Alice", 2, 2],
-    ["Bob", 2, 2],
-    ["Cara", 1, 1],
-  ]);
+  assert.deepEqual(availability, {
+    total: "known",
+    authored: "known",
+    coauthored: "known",
+    reviewed: "known",
+    merger: "known",
+  });
+  assert.deepEqual(unknown, { coauthored: 0, reviewed: 0, merger: 0, any: 0 });
+  assert.deepEqual(
+    rows.map((row) => [row.login, row.total, row.authored, row.coauthored, row.reviewed, row.merger]),
+    [
+      ["Alice", 3, 2, 1, 1, 2],
+      ["Bob", 3, 2, 1, 2, 1],
+      ["Cara", 2, 1, 1, 2, 2],
+    ]
+  );
+  // Total is the union of authored and co-authored PRs, so a PR Alice both
+  // authored and co-authored is counted once; per-role lists feed the dropdown.
+  assert.equal(rows[0].prs.authored.length, 2);
+  assert.equal(rows[0].prs.coauthored.length, 1);
+  assert.equal(rows[0].prs.reviewed.length, 1);
+  assert.equal(rows[0].prs.merger.length, 2);
+  assert.deepEqual(rows[0].prs.coauthored.map((pr) => pr.number), [4]);
   assert.deepEqual(rows[0].logins, ["Alice", "alice"]);
-  for (const row of rows) {
-    assert.equal(row.coauthored, null, "co-author role is not collected");
-    assert.equal(row.reviewed, null, "reviewer role is not collected");
-    assert.equal(row.merger, null, "merged-by role is not collected");
-    assert.equal(row.total, row.authored);
-    assert.equal(row.mergedPrs.length, row.authored);
-  }
   assert.equal(rows.reduce((sum, row) => sum + row.authored, 0), prs.length);
 
-  // Author ranking gives the same order and counts; Total is the default.
-  const authored = buildAuthorRows({ mergedPrs: prs, rank: "authored" });
-  assert.equal(authored.rank, "authored");
-  assert.deepEqual(authored.rows.map((row) => row.login), ["Alice", "Bob", "Cara"]);
-  // Unavailable roles are not rankable; fall back to Total.
-  for (const unavailable of ["coauthored", "reviewed", "merger", "bogus"]) {
-    const fallback = buildAuthorRows({ mergedPrs: prs, rank: unavailable });
-    assert.equal(fallback.rank, "total");
-    assert.deepEqual(fallback.rows.map((row) => row.login), ["Alice", "Bob", "Cara"]);
-  }
+  // Every role is rankable (no longer placeholders).
+  assert.deepEqual(buildAuthorRows({ mergedPrs: prs, rank: "coauthored" }).rows.map((r) => r.login), ["Alice", "Bob", "Cara"]);
+  assert.deepEqual(buildAuthorRows({ mergedPrs: prs, rank: "reviewed" }).rows.map((r) => r.login), ["Bob", "Cara", "Alice"]);
+  // Alice and Cara both merged 2 PRs; the tie breaks on Total (3 > 2).
+  assert.deepEqual(buildAuthorRows({ mergedPrs: prs, rank: "merger" }).rows.map((r) => r.login), ["Alice", "Cara", "Bob"]);
+  // A bad rank still falls back to Total.
+  assert.equal(buildAuthorRows({ mergedPrs: prs, rank: "bogus" }).rank, "total");
   assert.deepEqual(buildAuthorRows({ mergedPrs: [], rank: "total" }).rows, []);
   assert.deepEqual(buildAuthorRows({ mergedPrs: null }).rows, []);
 });
 
-test("authorSummary uses AMD's shape with authored counts only", () => {
-  const rows = [
-    { authored: 23, total: 23 },
-    { authored: 22, total: 22 },
-    { authored: 1234, total: 1234 },
+test("buildAuthorRows keeps missing role data unknown (never a fake 0 or empty list)", () => {
+  // Partial: PR 2's roles could not be fetched. Known counts are shown and the
+  // unknown counters let the page note how many PRs lack roles.
+  const partial = [
+    { number: 1, author: "Alice", coauthors: ["Bob"], reviewers: ["Cara"], merged_by: "Bob" },
+    { number: 2, author: "Bob", coauthors: null, reviewers: null, merged_by: null },
   ];
-  assert.equal(authorSummary(rows, "total", 1279), "<strong>3</strong> people &middot; <strong>1,279</strong> authored merged PRs");
-  assert.equal(authorSummary(rows, "authored", 1279), "<strong>3</strong> people &middot; <strong>1,279</strong> authored merged PRs");
-  assert.equal(authorSummary([], "total", 0), "<strong>0</strong> people &middot; <strong>0</strong> authored merged PRs");
+  const built = buildAuthorRows({ mergedPrs: partial, rank: "total" });
+  assert.deepEqual(built.availability, {
+    total: "known",
+    authored: "known",
+    coauthored: "partial",
+    reviewed: "partial",
+    merger: "partial",
+  });
+  assert.deepEqual(built.unknown, { coauthored: 1, reviewed: 1, merger: 1, any: 1 });
+  assert.equal(built.rank, "total");
+  // Partial roles remain rankable, using only the known data.
+  assert.equal(buildAuthorRows({ mergedPrs: partial, rank: "coauthored" }).rank, "coauthored");
+  assert.deepEqual(
+    buildAuthorRows({ mergedPrs: partial, rank: "coauthored" }).rows.map((r) => [r.login, r.coauthored]),
+    [["Bob", 1]]
+  );
+
+  // Unavailable: no PR carries role data. Counts are 0 internally, the page
+  // draws "—" (availability unavailable) and those roles are not rankable.
+  const unknown = [{ number: 1, author: "Alice", coauthors: null, reviewers: null, merged_by: null }];
+  const unavailable = buildAuthorRows({ mergedPrs: unknown, rank: "reviewed" });
+  assert.deepEqual(unavailable.availability, {
+    total: "known",
+    authored: "known",
+    coauthored: "unavailable",
+    reviewed: "unavailable",
+    merger: "unavailable",
+  });
+  assert.equal(unavailable.rank, "total");
+  assert.equal(unavailable.rows[0].reviewed, 0);
+  assert.equal(unavailable.rows[0].coauthored, 0);
+  assert.equal(unavailable.rows[0].merger, 0);
+  for (const rank of ["coauthored", "reviewed", "merger"]) {
+    assert.equal(buildAuthorRows({ mergedPrs: unknown, rank }).rank, "total");
+  }
+});
+
+test("authorSummary uses AMD's per-column wording and counts", () => {
+  const rows = [
+    { authored: 23, total: 25, coauthored: 2, reviewed: 10, merger: 5 },
+    { authored: 22, total: 22, coauthored: 0, reviewed: 4, merger: 1 },
+    { authored: 1234, total: 1234, coauthored: 0, reviewed: 0, merger: 0 },
+  ];
+  assert.equal(
+    authorSummary(rows, "total", 1279),
+    "<strong>3</strong> people &middot; <strong>1,281</strong> author and co-author credits on <strong>1,279</strong> merged PRs"
+  );
+  assert.equal(
+    authorSummary(rows, "authored", 1279),
+    "<strong>3</strong> people authored <strong>1,279</strong> merged PRs"
+  );
+  assert.equal(
+    authorSummary(rows, "coauthored", 1279),
+    "<strong>3</strong> people &middot; <strong>2</strong> co-author credits on <strong>1,279</strong> merged PRs"
+  );
+  assert.equal(
+    authorSummary(rows, "reviewed", 1279),
+    "<strong>3</strong> people &middot; <strong>14</strong> reviews of <strong>1,279</strong> merged PRs"
+  );
+  assert.equal(
+    authorSummary(rows, "merger", 1279),
+    "<strong>3</strong> people merged <strong>6</strong> PRs"
+  );
+  assert.equal(
+    authorSummary([], "total", 0),
+    "<strong>0</strong> people &middot; <strong>0</strong> author and co-author credits on <strong>0</strong> merged PRs"
+  );
   // Unsupported ranks fall back to Total.
-  assert.match(authorSummary(rows, "reviewed", 1279), /1,279/);
+  assert.match(authorSummary(rows, "bogus", 1279), /author and co-author credits on <strong>1,279<[/]strong>/);
 });
 
 /* Pagination ---------------------------------------------------------------- */

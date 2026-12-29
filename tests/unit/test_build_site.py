@@ -44,6 +44,7 @@ APP_CSS = STATIC_DIR / "css" / "app.css"
 NIGHTLY_CSS = STATIC_DIR / "css" / "nightly-ci.css"
 
 EXPECTED_RENDERED_FILES = (
+    "summary/index.html",
     "coverage/index.html",
     "nightly-ci/index.html",
     "day0/index.html",
@@ -58,12 +59,16 @@ EXPECTED_STATIC_FILES = (
     "css/day0.css",
     "css/nightly-ci.css",
     "css/npu-prs.css",
+    "css/summary.css",
     "js/app.js",
     "js/coverage.js",
+    "js/coverage-render.js",
     "js/day0.js",
     "js/nightly.js",
     "js/nightly-render.js",
     "js/npu-prs.js",
+    "js/summary.js",
+    "js/summary-render.js",
     "vendor/bootstrap/bootstrap.min.css",
     "vendor/bootstrap/bootstrap.bundle.min.js",
     "vendor/bootstrap/LICENSE",
@@ -176,21 +181,19 @@ FORBIDDEN_MARKERS = (
 EXPECTED_NAV_TABS = (
     "Summary",
     "Coverage",
-    "Benchmarks",
     "Nightly CI",
     "Day-0",
-    "Docker Images",
-    "Runner Health",
     "NPU PRs",
 )
-# The ordered pages declared by config/app.yml (AMD nav order).
+# The five enabled pages declared by config/app.yml (AMD nav order).
+# Benchmarks, Docker Images and Runner Health were removed from the navbar.
 EXPECTED_PAGES = [
     {
         "id": "summary",
         "label": "Summary",
         "path": "/summary/",
         "icon": "bi-grid-1x2",
-        "enabled": False,
+        "enabled": True,
     },
     {
         "id": "coverage",
@@ -198,13 +201,6 @@ EXPECTED_PAGES = [
         "path": "/coverage/",
         "icon": "bi-bar-chart-steps",
         "enabled": True,
-    },
-    {
-        "id": "benchmarks",
-        "label": "Benchmarks",
-        "path": "/benchmarks/",
-        "icon": "bi-speedometer2",
-        "enabled": False,
     },
     {
         "id": "nightly-ci",
@@ -219,20 +215,6 @@ EXPECTED_PAGES = [
         "path": "/day0/",
         "icon": "bi-rocket-takeoff",
         "enabled": True,
-    },
-    {
-        "id": "docker-images",
-        "label": "Docker Images",
-        "path": "/docker-images/",
-        "icon": "bi-box-seam",
-        "enabled": False,
-    },
-    {
-        "id": "runner-health",
-        "label": "Runner Health",
-        "path": "/runner-health/",
-        "icon": "bi-heart-pulse",
-        "enabled": False,
     },
     {
         "id": "npu-prs",
@@ -455,8 +437,8 @@ def test_shell_mirrors_amd_navbar_banner_and_updated_bar(nightly_html: str) -> N
         '<i class="bi bi-moon-stars"></i> Nightly CI</a>'
     ) in html
     assert html.count('aria-current="page"') == 1
-    # Page templates may add their own aria-disabled placeholders (e.g. pending
-    # report buttons); the shell's four disabled future tabs are nav spans.
+    # Benchmarks, Docker Images and Runner Health were removed from the navbar:
+    # no "Coming soon" spans remain on the five-page shell.
     assert (
         len(
             re.findall(
@@ -464,22 +446,22 @@ def test_shell_mirrors_amd_navbar_banner_and_updated_bar(nightly_html: str) -> N
                 html,
             )
         )
-        == 4
+        == 0
     )
-    assert "Coming soon" in html
+    assert "Coming soon" not in html
 
-    # The navbar is rendered from config/app.yml: every page carries its icon,
-    # enabled pages are links, disabled pages are "Coming soon" spans.
+    # The navbar is rendered from config/app.yml: every enabled page carries
+    # its icon and link, and removed tabs are not rendered anywhere in the nav.
     for item in EXPECTED_PAGES:
         icon = f'<i class="bi {item["icon"]}"></i>'
         assert icon in html, f"nav icon missing for {item['id']}"
-        if item["enabled"]:
-            assert f'href="{item["path"]}"' in html, f"nav link missing for {item['id']}"
-        else:
-            assert (
-                '<span class="nav-link disabled" aria-disabled="true" title="Coming soon">'
-                f'{icon} {item["label"]}'
-            ) in html, f"disabled nav span missing for {item['id']}"
+        assert f'href="{item["path"]}"' in html, f"nav link missing for {item['id']}"
+    for removed_id, removed_path in (
+        ("benchmarks", "/benchmarks/"),
+        ("docker-images", "/docker-images/"),
+        ("runner-health", "/runner-health/"),
+    ):
+        assert f'href="{removed_path}"' not in html, f"removed nav link still present: {removed_id}"
 
     # AMD-style static banner: same copy shape/cadence as AMD (auto-updates
     # every 20 minutes), with the NPU dashboard owner wording kept generic.

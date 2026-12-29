@@ -14,16 +14,24 @@
  *     row (newest date, line order) for the active line filter;
  *   - matrix Hardware / Show passing jobs filters (AMD's Image / Show-passing
  *     controls equivalents); NPU's tests/files data lives in the Job Name cell;
+ *   - Daily Run Overview run search (id / #number / Beijing date / commit /
+ *     status / workflow) and status filter (Failed / Passed / Running / Skipped
+ *     / Cancelled). Filtering keeps the selected run when it is still visible,
+ *     otherwise selects the first visible run; a no-match view clears the
+ *     selection and shows honest empty states. Row click and Enter/Space
+ *     selection and the #reportCard date anchors are unchanged;
  *   - Pass Rate / Duration trend toggle and Hide trend (localStorage);
  *   - Beijing time locked for this page (Asia/Shanghai, UTC+8): the shared
  *     timezone select shows only Beijing and every run/job/report/stamp time
  *     renders in Beijing time; "Copy as image" (local html2canvas);
  *   - the CI Monitor AI report modules fed by the static
  *     `/api/nightly-ci/ai-report/index.json` + `<date>.json` API: Cause & Fix
- *     PRs, CI Monitor Daily Report, CI Failures by PR Author, the shared report
- *     date selectors, the selected run's Daily report link and the job table's
- *     Cause PR / In-flight fix cells. Missing data keeps honest pending/empty
- *     states; nothing is fabricated;
+ *     PRs (workflow filter All / Nightly Test / PR Test / Workflow unknown plus
+ *     the kept kind filter and hardware selector), CI Monitor Daily Report
+ *     (with the issue-comments show/hide toggle), CI Failures by PR Author, the
+ *     shared report date selectors, the selected run's Daily report link and
+ *     the job table's Cause PR / In-flight fix cells. Missing data keeps honest
+ *     pending/empty states; nothing is fabricated;
  *   - loading, error (including a missing run detail file), empty, degraded /
  *     warning, and static-snapshot states;
  *   - local Chart.js trend for test lines only (image build excluded).
@@ -73,6 +81,8 @@ import {
   renderMatrixSlotCoverage,
   renderRunKpis,
   renderWarnings,
+  runFiltersActive,
+  runMatchesFilters,
   runMetaTitle,
   runsForSelection,
   safeUrl,
@@ -96,6 +106,8 @@ const state = {
   status: null,
   selectedLine: "",
   selectedRunId: "",
+  runSearch: "",
+  runStatus: "all",
   hardware: "",
   onlyFailed: false,
   runDetail: null,
@@ -124,7 +136,8 @@ const state = {
   reportIndexSeq: 0,
   reportFollowRunKey: "",
   reportFollowDate: "",
-  prGroup: "all",
+  prWorkflow: "all",
+  prKind: "all",
   prImage: "all",
   commentsShown: true,
   jobReportKey: "",
@@ -271,6 +284,31 @@ function syncFilterControls() {
   if (matrixHardware) matrixHardware.value = state.hardware;
   const showPassing = el("show-passing-jobs");
   if (showPassing) showPassing.checked = !state.onlyFailed;
+  const search = el("run-search");
+  if (search && search.value !== state.runSearch) search.value = state.runSearch;
+  const runStatus = el("run-status-filter");
+  if (runStatus) runStatus.value = state.runStatus || "all";
+  const clear = el("run-filters-clear");
+  if (clear) {
+    clear.classList.toggle(
+      "d-none",
+      !runFiltersActive({ search: state.runSearch, status: state.runStatus }),
+    );
+  }
+}
+
+function runFiltersNowActive() {
+  return runFiltersActive({ search: state.runSearch, status: state.runStatus });
+}
+
+/** True when `run` still belongs to the selected line and the run search/status filters. */
+function runVisibleForFilters(run) {
+  if (!run) return false;
+  if (state.selectedLine && run.lineId !== state.selectedLine) return false;
+  return runMatchesFilters(state.status, run, {
+    search: state.runSearch,
+    status: state.runStatus,
+  });
 }
 
 /* --- time zone hooks (the shared shell owns #timeZoneSelect + Last Updated) -- */
@@ -407,11 +445,30 @@ function renderDailySection() {
     renderDailyOverviewRows(state.status, {
       selectedLine: state.selectedLine,
       selectedRunId: state.selectedRunId,
+      search: state.runSearch,
+      status: state.runStatus,
       medians: state.medians,
       reportDates: state.reportDates,
       now: Date.now(),
     }),
   );
+  const count = el("run-filter-count");
+  if (count) {
+    if (!runFiltersNowActive()) {
+      count.textContent = "";
+      count.classList.add("d-none");
+    } else {
+      const scoped = runsForSelection(state.status, state.selectedLine);
+      const visible = scoped.filter((run) =>
+        runMatchesFilters(state.status, run, {
+          search: state.runSearch,
+          status: state.runStatus,
+        }),
+      ).length;
+      count.textContent = `${visible} of ${scoped.length} run${scoped.length === 1 ? "" : "s"}`;
+      count.classList.remove("d-none");
+    }
+  }
 }
 
 function renderKpiSection() {
@@ -456,14 +513,13 @@ function renderTestResults() {
 
   if (!run) {
     let message = "Click a row in Daily Run Overview to see job details";
+    const scopedRuns = state.status ? runsForSelection(state.status, state.selectedLine) : [];
     if (state.status && !hasAnyRuns(state.status)) {
       message = "No scheduled runs in this window.";
-    } else if (
-      state.status &&
-      state.selectedLine &&
-      runsForSelection(state.status, state.selectedLine).length === 0
-    ) {
+    } else if (state.status && state.selectedLine && scopedRuns.length === 0) {
       message = "No scheduled runs for the selected line in this window.";
+    } else if (state.status && runFiltersNowActive() && scopedRuns.length > 0) {
+      message = "No runs match the current search / status filters.";
     }
     if (placeholder) {
       placeholder.classList.remove("d-none");
@@ -978,11 +1034,14 @@ function renderStatus(doc, options = {}) {
   let target = state.selectedRunId
     ? allRuns.find((run) => String(run.run_id) === String(state.selectedRunId))
     : null;
-  if (target && state.selectedLine && target.lineId !== state.selectedLine) {
+  if (target && !runVisibleForFilters(target)) {
     target = null;
   }
   if (!target) {
-    target = pickDefaultRun(doc, state.selectedLine);
+    target = pickDefaultRun(doc, state.selectedLine, {
+      search: state.runSearch,
+      status: state.runStatus,
+    });
   }
   const nextRunId = target ? String(target.run_id) : "";
   const runChanged = nextRunId !== String(state.selectedRunId || "");
@@ -1103,6 +1162,33 @@ function selectRun(runId) {
   loadRun(value);
 }
 
+function applyRunFilters() {
+  if (!state.status) return;
+  syncFilterControls();
+  const current = selectedRun();
+  let targetRunId = runVisibleForFilters(current) ? String(current.run_id) : "";
+  if (!targetRunId) {
+    const fallback = pickDefaultRun(state.status, state.selectedLine, {
+      search: state.runSearch,
+      status: state.runStatus,
+    });
+    targetRunId = fallback ? String(fallback.run_id) : "";
+  }
+  const changed = targetRunId !== String(state.selectedRunId || "");
+  if (changed) {
+    state.selectedRunId = targetRunId;
+    state.runDetail = null;
+    state.runError = "";
+    state.loadingRunId = "";
+    syncRunReports(selectedRun());
+    followRunReport();
+  }
+  renderDailySection();
+  renderKpiSection();
+  renderTestResults();
+  if (changed && targetRunId) loadRun(targetRunId);
+}
+
 function selectLine(lineId) {
   if (!state.status) return;
   const next = lineId ? String(lineId) : "";
@@ -1110,11 +1196,14 @@ function selectLine(lineId) {
   state.selectedLine = next;
   const current = selectedRun();
   let targetRunId = current ? String(current.run_id) : "";
-  if (next && (!current || current.lineId !== next)) {
-    const fallback = pickDefaultRun(state.status, next);
-    targetRunId = fallback ? String(fallback.run_id) : "";
-  } else if (!next && !current) {
-    const fallback = pickDefaultRun(state.status, next);
+  if (current && !runVisibleForFilters(current)) {
+    targetRunId = "";
+  }
+  if (!targetRunId) {
+    const fallback = pickDefaultRun(state.status, next, {
+      search: state.runSearch,
+      status: state.runStatus,
+    });
     targetRunId = fallback ? String(fallback.run_id) : "";
   }
   const changed = targetRunId !== String(state.selectedRunId || "");
@@ -1291,7 +1380,7 @@ function copyPrImage() {
   copyScreenshot(
     button,
     card,
-    `nightly-ci-cause-fix-prs-${day}-${state.prGroup}-${state.prImage}`,
+    `nightly-ci-cause-fix-prs-${day}-${state.prWorkflow}-${state.prKind}-${state.prImage}`,
     Promise.resolve(),
   );
 }
@@ -1743,7 +1832,12 @@ function syncReportPickers() {
   const group = el("prGroup");
   if (group) {
     group.disabled = dates.length === 0;
-    group.value = state.prGroup;
+    group.value = state.prWorkflow;
+  }
+  const kind = el("prKind");
+  if (kind) {
+    kind.disabled = dates.length === 0;
+    kind.value = state.prKind;
   }
   const hardware = el("prImage");
   if (hardware) {
@@ -1929,7 +2023,8 @@ function renderPrSection() {
   const report = state.reportDetail;
   const result = renderPrCardBody(report, {
     date,
-    group: state.prGroup,
+    group: state.prKind,
+    workflow: state.prWorkflow,
     hardware: state.prImage,
   });
   body.innerHTML = result.html;
@@ -1945,6 +2040,7 @@ function renderPrSection() {
     if (comments > 0) {
       commentsBtn.innerHTML = `<i class="bi bi-${state.commentsShown ? "eye-slash" : "chat-left-text"}"></i> ${state.commentsShown ? "Hide" : "Show"} issue comments (${comments})`;
       commentsBtn.title = "Show or hide the comments on this report's bot issue";
+      commentsBtn.setAttribute("aria-pressed", state.commentsShown ? "true" : "false");
     }
   }
 }
@@ -2182,10 +2278,49 @@ function bindEvents() {
       });
     }
   }
+  const runSearch = el("run-search");
+  if (runSearch) {
+    runSearch.addEventListener("input", (event) => {
+      const value = event.target.value || "";
+      if (state.runSearch === value) return;
+      state.runSearch = value;
+      applyRunFilters();
+    });
+    runSearch.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && event.target.value) {
+        event.preventDefault();
+        event.target.value = "";
+        state.runSearch = "";
+        applyRunFilters();
+      }
+    });
+  }
+  const runStatus = el("run-status-filter");
+  if (runStatus) {
+    runStatus.addEventListener("change", (event) => {
+      state.runStatus = event.target.value || "all";
+      applyRunFilters();
+    });
+  }
+  const runFiltersClear = el("run-filters-clear");
+  if (runFiltersClear) {
+    runFiltersClear.addEventListener("click", () => {
+      state.runSearch = "";
+      state.runStatus = "all";
+      applyRunFilters();
+    });
+  }
   const prGroup = el("prGroup");
   if (prGroup) {
     prGroup.addEventListener("change", (event) => {
-      state.prGroup = event.target.value || "all";
+      state.prWorkflow = event.target.value || "all";
+      renderPrSection();
+    });
+  }
+  const prKind = el("prKind");
+  if (prKind) {
+    prKind.addEventListener("change", (event) => {
+      state.prKind = event.target.value || "all";
       renderPrSection();
     });
   }

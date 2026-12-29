@@ -583,3 +583,9 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 - 12/29（Issue #2）：2 workflows / 2 runs（nightly-test 52332886488 + nightly-pr 52375616178 success）→ 5 problems；fix PR #62322（EdwardXuy, open）保留。
 - 两 issue 均按北京时间；exports `ai-report-2026-12-28.json`/`ai-report-2026-12-29.json`；index 12/29,12/28。
 - 仍只读 sglang；无 auto-rerun/PR 评论；API key 不落库。
+
+**2026-12-29 功能波（用户逐项确认后实现，提交待 push/deploy）**
+- Summary 页（AMD 风格、仅现有 4 页数据）+ 移除 Benchmarks/Docker Images/Runner Health 导航；Coverage card4 → All Registrations；NPU PRs 补 Co-authors/Reviewers/Merged/Updated；Day-0 补 CI image + Cause/Fix；Nightly 补 run 搜索/状态筛选、Cause&Fix workflow 过滤、issue 评论展示；AI 报告补 `prs[].workflow(s)`/`issue_comments`。
+- Bot：`npu-ci-ai-automation.yml`（定时**禁用**，仅手动 dispatch；每小时检查/有变化才分析；evidence 打底 + 按问题深度并行 + 合并 + 时间线 gate；secrets VOLC_API_KEY/VOLC_BASE_URL）；`automation.py`/`deep.py`/`timeline.py`/`opencode_runtime.py`；`docs/ai-automation.md`。当前 issue #1/#2 仍为 evidence 版；深度本地测试结果未发布（#53224 时间线不成立被 gate 拒绝；#54400 LOW 可过；#62653/#62487 候选；#62322 合并保留）。
+- 测试：dashboard pytest 1115（1 次 transient e2e timeout 单跑通过）/ Node 125 / build+contracts；bot pytest 76；详见提交。
+- 仍待：配置 GitHub Secret 后启用定时并做首次手动 workflow 验证；全量 NPU PRs role 回填；业务 P 项未动。

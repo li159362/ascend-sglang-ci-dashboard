@@ -65,6 +65,8 @@ COVERAGE_IDS = (
     "card-cuda",
     "card-cuda-detail",
     "card-cuda-note",
+    "card-all-registrations",
+    "card-total",
     "card-disabled",
     "card-disabled-detail",
     "card-disabled-note",
@@ -134,6 +136,7 @@ PAGE_MARKERS = (
     "NPU vs NVIDIA Coverage",
     "NPU Tests",
     "NVIDIA Tests",
+    "All Registrations",
     "Disabled Tests",
     "Coverage Trends",
     "Test Tiers (CUDA vs NPU)",
@@ -256,6 +259,13 @@ def test_served_coverage_page_uses_local_assets_and_expected_hooks(
     assert "<h1 class=\"display-5 mb-1\">" in html
     assert '<ol class="breadcrumb mb-0">' in html
 
+    # Card 4 mirrors AMD's "All Registrations" (all registered tests across
+    # every backend) and keeps the disabled count in the caption; the lower
+    # Disabled Tests section still lists the disabled records.
+    assert '<h6 class="card-subtitle mb-2 text-muted">All Registrations</h6>' in html
+    assert '<span id="card-disabled">-</span> disabled' in html
+    assert html.index(">All Registrations<") < html.index("Disabled Tests (")
+
     # Exact local asset stack (Chart.js is loaded on demand by the module so the
     # shared shell's script list stays unchanged); no external assets.
     links = re.findall(r'<link\b[^>]*\brel="stylesheet"[^>]*\bhref="([^"]+)"', html)
@@ -284,8 +294,13 @@ def test_served_coverage_page_uses_local_assets_and_expected_hooks(
         "/api/coverage/recently-added.json",
         'apiUrl("/static/vendor/chart.umd.min.js")',
         'apiUrl("/static/vendor/html2canvas/html2canvas.min.js")',
+        'from "./coverage-render.js"',
         "window.AppShell",
         "Backend Summary",
+        "All Registrations",
+        "card-total",
+        "card-disabled-detail",
+        "across all backends",
         "copyScreenshot",
         "copyOverviewImage",
         "data-coverage-link",

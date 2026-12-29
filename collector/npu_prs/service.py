@@ -94,6 +94,7 @@ from .filters import (
     sort_open_prs,
     window_local_dates,
 )
+from .roles import RolesCache, collect_pr_roles, resolve_roles_transport
 from .search import (
     MergedCache,
     MergedCacheData,
@@ -126,6 +127,7 @@ def collect_npu_prs(
     include_upstream: bool | None = None,
     use_cache: bool = True,
     recheck_days: int | None = None,
+    roles_client: Any | None = None,
 ) -> dict[str, Any]:
     """Run one NPU PR collection and publish the three JSON files.
 
@@ -133,9 +135,12 @@ def collect_npu_prs(
     receives short human-readable lines (bucket / day progress and failures);
     the CLI may pass ``print`` or a logger. ``include_upstream`` overrides
     ``config.upstream.enabled`` (useful for a fast merged/open-only run).
-    ``use_cache=False`` disables both the merged cache and the upstream day
-    cache (no reads, no writes, full fetch). ``recheck_days`` overrides
-    ``config.recheck_days`` (default 30) for incremental runs.
+    ``use_cache=False`` disables the merged cache, the upstream day cache and
+    the PR-role cache (no reads, no writes, full fetch). ``recheck_days``
+    overrides ``config.recheck_days`` (default 30) for incremental runs.
+    ``roles_client`` optionally injects a PR-role transport (tests); by default
+    the existing GitHub token is used with batched GraphQL reads, falling back
+    to REST when only a generic injected client is available.
 
     The default is incremental after the first run: a complete merged cache
     lets later runs fetch only the recheck window, while historical upstream
@@ -313,6 +318,32 @@ def collect_npu_prs(
         if (day := _pr_local_date(pr, tz)) is not None and day in covered_dates
     ]
     merged_prs = sort_merged_prs(dedupe_prs(normalized))
+
+    # Co-authors / reviewers / merger for merged PRs (AMD By Author columns).
+    # The Search API does not carry these roles; the role cache is keyed by the
+    # Search item's updated_at so a warm incremental run only fetches new or
+    # changed merged PRs. Failures leave the affected fields null (rendered as
+    # —) with one warning and never fail the merged collection.
+    roles_transport = resolve_roles_transport(
+        client,
+        roles_client=roles_client,
+        get_json=getattr(search, "get_json", None),
+    )
+    roles_cache = (
+        RolesCache(data_path / "cache" / "npu-prs" / "pr-roles.json")
+        if (data_path is not None and use_cache)
+        else None
+    )
+    roles_summary, roles_warnings = collect_pr_roles(
+        merged_prs,
+        repo=repo,
+        transport=roles_transport,
+        cache=roles_cache,
+        at=generated_at,
+        use_cache=use_cache,
+    )
+    merged_warnings.extend(roles_warnings)
+
     merged_complete = (
         not merged_result.failures
     ) and covered_dates == all_window_dates
@@ -403,6 +434,7 @@ def collect_npu_prs(
         prs=merged_prs,
         stats=merged_stats,
         search_coverage=search_coverage,
+        role_metadata=roles_summary,
         warnings=merged_warnings,
     )
 
@@ -586,6 +618,7 @@ def collect_npu_prs(
         "warnings": all_warnings,
         "files": [str(path) for path in written],
         "merged_cache": merged_cache_summary,
+        "roles": roles_summary,
         "elapsed_seconds": round(elapsed, 2),
         "search": {
             "requests": search.requests,

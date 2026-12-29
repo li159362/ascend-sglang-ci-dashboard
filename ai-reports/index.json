@@ -1,6 +1,6 @@
 {
   "available": true,
-  "generated_at": "2026-12-29T06:42:08Z",
+  "generated_at": "2026-12-29T10:01:21Z",
   "dates": [
     "2026-12-29",
     "2026-12-28"
@@ -13,14 +13,14 @@
       "number": 2,
       "url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/2",
       "status": "open",
-      "updated_at": "2026-12-29T06:34:10Z"
+      "updated_at": "2026-12-29T10:01:18Z"
     },
     {
       "date": "2026-12-28",
       "number": 1,
       "url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/1",
       "status": "open",
-      "updated_at": "2026-12-29T06:34:06Z"
+      "updated_at": "2026-12-29T10:01:15Z"
     }
   ]
 }

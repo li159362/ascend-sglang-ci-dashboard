@@ -17,6 +17,7 @@ import {
   jobCauseFixCells,
   normalizeReport,
   normalizeReportIndex,
+  PR_WORKFLOW_FILTERS,
   prFilterLabel,
   renderBoard,
   renderMarkdown,
@@ -1235,4 +1236,369 @@ test("sample report still renders escaped date cells when no report date matches
   assert.equal(cells.length, 2);
   assert.match(cells[1], /report-date-badge is-pending/);
   assert.match(cells[1], /CI Monitor daily report pending/);
+});
+
+/* --- Cause & Fix PR workflow filter + issue comments ----------------------- */
+
+function workflowRaw() {
+  const base = richRaw();
+  const pr = (overrides) => ({ ...base.prs[0], ...overrides });
+  return {
+    ...base,
+    prs: [
+      pr({
+        problem_id: "R11111111",
+        kind: "cause",
+        number: 123,
+        url: "https://github.com/sgl-project/sglang/pull/123",
+        title: "Nightly cause",
+        author: "alice",
+        state: "merged",
+        workflow: "nightly-test-npu.yml",
+      }),
+      pr({
+        problem_id: "R11111111",
+        kind: "fix_candidate",
+        number: 130,
+        url: "https://github.com/sgl-project/sglang/pull/130",
+        title: "Nightly fix?",
+        author: "bob",
+        state: "open",
+        workflow: "nightly-test-npu.yml",
+      }),
+      pr({
+        problem_id: "R22222222",
+        kind: "cause",
+        number: 150,
+        url: "https://github.com/sgl-project/sglang/pull/150",
+        title: "Nightly cause two",
+        author: "gina",
+        state: "open",
+        workflow: "nightly-test-npu.yml",
+      }),
+      pr({
+        problem_id: "R22222222",
+        kind: "exposed",
+        number: 7,
+        repo: "other/repo",
+        url: "https://github.com/other/repo/pull/7",
+        title: "PR test exposed",
+        author: "carol",
+        state: "draft",
+        workflows: ["nightly-pr-test-npu.yml"],
+      }),
+      pr({
+        problem_id: "R22222222",
+        kind: "fix",
+        number: 131,
+        url: "https://github.com/sgl-project/sglang/pull/131",
+        title: "PR test fix",
+        author: "dave",
+        state: "merged",
+        workflow: ".github/workflows/nightly-pr-test-npu.yml",
+      }),
+      pr({
+        problem_id: "R33333333",
+        kind: "cause",
+        number: 151,
+        url: "https://github.com/sgl-project/sglang/pull/151",
+        title: "No workflow",
+        author: "henry",
+        state: "open",
+      }),
+      pr({
+        problem_id: "R33333333",
+        kind: "cause",
+        number: 152,
+        url: "https://github.com/sgl-project/sglang/pull/152",
+        title: "Other workflow",
+        author: "iris",
+        state: "open",
+        workflow: "release-docker-npu-nightly.yml",
+      }),
+      pr({
+        problem_id: "R44444444",
+        kind: "cause",
+        number: 153,
+        url: "https://github.com/sgl-project/sglang/pull/153",
+        title: "Both workflows",
+        author: "jack",
+        state: "open",
+        workflows: ["nightly-test-npu.yml", "nightly-pr-test-npu.yml"],
+      }),
+    ],
+  };
+}
+
+function workflowReport() {
+  return normalizeReport(workflowRaw(), "2026-12-28");
+}
+
+function prRowHtml(html, problemId) {
+  const rows = html.match(/<tr class="pr-row"[\s\S]*?<\/tr>/g) || [];
+  const match = rows.find((row) => row.includes(`data-problem-id="${problemId}"`));
+  assert.ok(match, `missing PR row ${problemId}`);
+  return match;
+}
+
+test("PR workflow fields normalize string/array/path forms and keep unknown honest", () => {
+  const raw = richRaw();
+  raw.prs = [
+    { ...raw.prs[0], number: 201, workflow: "nightly-test-npu.yml" },
+    {
+      ...raw.prs[0],
+      number: 202,
+      workflows: [".github/workflows/nightly-pr-test-npu.yml", "nightly-test-npu.yml"],
+    },
+    { ...raw.prs[0], number: 203, workflow: { api_name: "nightly-pr-test-npu.yml" } },
+    { ...raw.prs[0], number: 204, workflow: "release-docker-npu-nightly.yml", workflows: [] },
+    { ...raw.prs[0], number: 205 },
+    { ...raw.prs[0], number: 206, workflow: "  " },
+  ];
+  const report = normalizeReport(raw, "2026-12-28");
+  const byNumber = Object.fromEntries(report.prs.map((pr) => [pr.number, pr]));
+  assert.equal(byNumber[201].workflow, "nightly-test-npu");
+  assert.deepEqual(byNumber[201].workflows, ["nightly-test-npu"]);
+  assert.equal(byNumber[201].workflow_unknown, false);
+  assert.deepEqual(byNumber[202].workflows, ["nightly-pr-test-npu", "nightly-test-npu"]);
+  assert.equal(byNumber[202].workflow, "nightly-pr-test-npu");
+  assert.deepEqual(byNumber[203].workflows, ["nightly-pr-test-npu"]);
+  assert.deepEqual(byNumber[204].workflows, []);
+  assert.equal(byNumber[204].workflow_unknown, true);
+  assert.deepEqual(byNumber[204].workflow_raw, ["release-docker-npu-nightly"]);
+  assert.equal(byNumber[205].workflow_unknown, true);
+  assert.deepEqual(byNumber[205].workflows, []);
+  assert.equal(byNumber[205].workflow, "");
+  assert.equal(byNumber[206].workflow_unknown, true);
+  // Fixtures/reports without workflow fields stay unknown, never guessed.
+  for (const pr of richReport().prs) {
+    assert.equal(pr.workflow_unknown, true);
+    assert.deepEqual(pr.workflows, []);
+  }
+  assert.deepEqual(
+    PR_WORKFLOW_FILTERS.map((item) => item.key),
+    ["all", "nightly-test-npu", "nightly-pr-test-npu", "unknown"],
+  );
+});
+
+test("Cause & Fix PRs workflow filter splits PRs by workflow with honest unknown states", () => {
+  const report = workflowReport();
+  const card = (options) =>
+    renderPrCardBody(report, {
+      date: "2026-12-28",
+      group: "all",
+      hardware: "all",
+      ...options,
+    });
+
+  // Without a workflow option the old label is kept; unknown badges/note are
+  // still honest for reports whose PRs carry no workflow.
+  const legacy = renderPrCardBody(report, {
+    date: "2026-12-28",
+    group: "all",
+    hardware: "all",
+  });
+  assert.equal(
+    legacy.filterLabel,
+    "2026-12-28 · Asia/Shanghai (UTC+8) · all PRs · all hardware",
+  );
+  assert.match(legacy.html, /Workflow info is pending\/unknown for 2 PRs/);
+
+  const all = card({ workflow: "all" });
+  assert.equal(all.count, 4);
+  assert.equal(all.unknownWorkflows, 2);
+  assert.equal(
+    all.filterLabel,
+    "2026-12-28 · Asia/Shanghai (UTC+8) · all workflows · all PRs · all hardware",
+  );
+  const r1 = prRowHtml(all.html, "R11111111");
+  assert.match(r1, /data-workflows="nightly-test-npu"/);
+  assert.match(r1, /data-workflow-unknown="false"/);
+  assert.match(r1, /workflow-badge--nightly[^>]*>Nightly Test<\/span>/);
+  assert.match(r1, /Cause #123/);
+  assert.match(r1, /Fix\? #130/);
+  const r2 = prRowHtml(all.html, "R22222222");
+  assert.match(r2, /data-workflows="nightly-test-npu nightly-pr-test-npu"/);
+  assert.match(r2, /data-workflow-unknown="false"/);
+  assert.match(r2, /Cause #150/);
+  assert.match(r2, /Exposed other\/repo#7/);
+  assert.match(r2, /Fix #131/);
+  assert.match(r2, /workflow-badge--nightly/);
+  assert.match(r2, /workflow-badge--pr/);
+  const r3 = prRowHtml(all.html, "R33333333");
+  assert.match(r3, /data-workflow-unknown="true"/);
+  assert.match(r3, /data-workflows=""/);
+  assert.equal((r3.match(/workflow-badge--unknown/g) || []).length, 2);
+  assert.match(r3, /release-docker-npu-nightly/);
+  const r4 = prRowHtml(all.html, "R44444444");
+  assert.match(r4, /data-workflows="nightly-test-npu nightly-pr-test-npu"/);
+  assert.equal((r4.match(/workflow-badge--/g) || []).length, 2);
+
+  // Filtering by a specific workflow keeps only PRs that name it; a row that
+  // spans two workflows shows only the matching PRs under each filter.
+  const nightly = card({ workflow: "nightly-test-npu" });
+  assert.equal(nightly.count, 3);
+  assert.equal(nightly.unknownWorkflows, 2);
+  assert.match(nightly.filterLabel, /Nightly Test \(nightly-test-npu\)/);
+  const n2 = prRowHtml(nightly.html, "R22222222");
+  assert.match(n2, /Cause #150/);
+  assert.doesNotMatch(n2, /#7|#131/);
+  assert.match(n2, /No fix PR identified for R22222222/);
+  assert.ok(!nightly.html.includes('data-problem-id="R33333333"'));
+  assert.match(nightly.html, /Workflow info is pending\/unknown for 2 PRs; they stay under Workflow unknown/);
+  const n4 = prRowHtml(nightly.html, "R44444444");
+  assert.match(n4, /Cause #153/);
+
+  const prTest = card({ workflow: "nightly-pr-test-npu" });
+  assert.equal(prTest.count, 2);
+  assert.match(prTest.filterLabel, /PR Test \(nightly-pr-test-npu\)/);
+  const p2 = prRowHtml(prTest.html, "R22222222");
+  assert.match(p2, /Exposed other\/repo#7/);
+  assert.match(p2, /Fix #131/);
+  assert.doesNotMatch(p2, /#150/);
+  assert.equal((p2.match(/workflow-badge--pr/g) || []).length, 2);
+  assert.ok(!prTest.html.includes('data-problem-id="R11111111"'));
+  const p4 = prRowHtml(prTest.html, "R44444444");
+  assert.match(p4, /Cause #153/);
+
+  const unknown = card({ workflow: "unknown" });
+  assert.equal(unknown.count, 1);
+  assert.match(unknown.filterLabel, /workflow unknown/);
+  assert.match(unknown.html, /Showing PRs whose workflow the report does not identify \(2 PRs\)/);
+  const u3 = prRowHtml(unknown.html, "R33333333");
+  assert.equal((u3.match(/workflow-badge--unknown/g) || []).length, 2);
+  assert.ok(!unknown.html.includes('data-problem-id="R11111111"'));
+  assert.ok(!unknown.html.includes('data-problem-id="R44444444"'));
+
+  // The kind filter combines with the workflow filter on the filtered PR list.
+  const causeNightly = card({ workflow: "nightly-test-npu", group: "cause" });
+  assert.equal(causeNightly.count, 3); // R1 cause #123, R2 cause #150, R4 cause #153
+  const fixNightly = card({ workflow: "nightly-test-npu", group: "fix" });
+  assert.equal(fixNightly.count, 1);
+  assert.match(fixNightly.html, /R11111111/);
+  assert.match(fixNightly.html, /Fix\? #130/);
+  const mergedPr = card({ workflow: "nightly-pr-test-npu", group: "fixed" });
+  assert.equal(mergedPr.count, 1);
+  assert.match(mergedPr.html, /R22222222/);
+  assert.match(mergedPr.html, /Fix #131/);
+  assert.doesNotMatch(mergedPr.html, /R11111111|R44444444/);
+  const fixUnknown = card({ workflow: "unknown", group: "fix" });
+  assert.equal(fixUnknown.count, 0);
+  assert.match(fixUnknown.html, /No PRs match the current filters\./);
+
+  // Reports whose PRs all lack workflow stay visible under All / Workflow
+  // unknown and tell the truth when a specific workflow is selected.
+  const noWorkflow = renderPrCardBody(richReport(), {
+    date: "2026-12-28",
+    group: "all",
+    hardware: "all",
+    workflow: "nightly-test-npu",
+  });
+  assert.equal(noWorkflow.count, 0);
+  assert.equal(noWorkflow.hasPrs, true);
+  assert.match(noWorkflow.html, /No PRs match the current filters\./);
+  assert.match(noWorkflow.html, /Workflow info is pending\/unknown for 5 PRs/);
+  const allUnknown = renderPrCardBody(richReport(), {
+    date: "2026-12-28",
+    group: "all",
+    hardware: "all",
+    workflow: "unknown",
+  });
+  assert.equal(allUnknown.count, 3);
+  assert.match(allUnknown.html, /Showing PRs whose workflow the report does not identify \(5 PRs\)/);
+  assert.equal((allUnknown.html.match(/workflow-badge--unknown/g) || []).length, 5);
+
+  // Every PR known -> the unknown filter says so instead of blaming filters.
+  const knownOnly = normalizeReport(
+    {
+      ...workflowRaw(),
+      prs: workflowRaw().prs.filter((pr) => ![151, 152].includes(pr.number)),
+    },
+    "2026-12-28",
+  );
+  const noUnknown = renderPrCardBody(knownOnly, {
+    date: "2026-12-28",
+    group: "all",
+    hardware: "all",
+    workflow: "unknown",
+  });
+  assert.equal(noUnknown.count, 0);
+  assert.match(noUnknown.html, /No PRs match the current filters\./);
+  assert.match(noUnknown.html, /Every PR in this report names a known workflow\./);
+  assert.match(noUnknown.filterLabel, /workflow unknown/);
+});
+
+test("PR filter labels follow workflow plus kind and hardware", () => {
+  assert.equal(
+    prFilterLabel("2026-12-27", "all", "all"),
+    "2026-12-27 · Asia/Shanghai (UTC+8) · all PRs · all hardware",
+  );
+  assert.equal(
+    prFilterLabel("2026-12-27", "all", "all", "all"),
+    "2026-12-27 · Asia/Shanghai (UTC+8) · all workflows · all PRs · all hardware",
+  );
+  assert.equal(
+    prFilterLabel("2026-12-27", "cause", "a3", "nightly-test-npu"),
+    "2026-12-27 · Asia/Shanghai (UTC+8) · Nightly Test (nightly-test-npu) · cause / exposed · A3",
+  );
+  assert.equal(
+    prFilterLabel("", "fix", "all", "nightly-pr-test-npu"),
+    "PR Test (nightly-pr-test-npu) · fix / fix? · all hardware",
+  );
+  assert.equal(
+    prFilterLabel("2026-12-27", "all", "all", "unknown"),
+    "2026-12-27 · Asia/Shanghai (UTC+8) · workflow unknown · all PRs · all hardware",
+  );
+  assert.equal(
+    prFilterLabel("bad", "nope", "all", "bogus"),
+    "all workflows · all PRs · all hardware",
+  );
+});
+
+test("issue comments normalize author/url/body, drop empties and toggle with showComments", () => {
+  const raw = richRaw();
+  raw.issue_comments = [
+    {
+      author: "maintainer",
+      url: "https://github.com/li159362/ascend-sglang-ci-bot/issues/2#issuecomment-1",
+      body: "First **comment**.",
+    },
+    {
+      author: "reviewer",
+      url: "javascript:alert(1)",
+      body: "<script>bad</script>",
+    },
+    {},
+    null,
+    { body: "   " },
+    { author: "", url: "", body: "Body-only comment." },
+  ];
+  const report = normalizeReport(raw, "2026-12-28");
+  assert.equal(report.issue_comments.length, 3);
+  assert.deepEqual(report.issue_comments[0], {
+    author: "maintainer",
+    url: "https://github.com/li159362/ascend-sglang-ci-bot/issues/2#issuecomment-1",
+    body: "First **comment**.",
+  });
+  assert.equal(report.issue_comments[1].url, "javascript:alert(1)");
+  assert.equal(report.issue_comments[2].body, "Body-only comment.");
+
+  const shown = renderReportBody(report);
+  assert.match(shown, /Issue comments <span class="text-muted fw-normal">\(3\)<\/span>/);
+  assert.equal((shown.match(/class="report-comment card/g) || []).length, 3);
+  assert.match(shown, /First <strong>comment<\/strong>\./);
+  assert.match(shown, /Body-only comment\./);
+  assert.equal((shown.match(/view comment/g) || []).length, 1);
+  assert.match(shown, /&lt;script&gt;bad&lt;\/script&gt;/);
+  assert.ok(!shown.includes("<script>bad</script>"));
+  assert.ok(!/href="javascript:/i.test(shown));
+  // Toggle off hides every fetched comment (the controller's toggle button
+  // passes showComments=false; no comments are invented either way).
+  const hidden = renderReportBody(report, { showComments: false });
+  assert.doesNotMatch(hidden, /Issue comments/);
+  assert.doesNotMatch(hidden, /First <strong>comment<\/strong>/);
+  assert.doesNotMatch(hidden, /Body-only comment/);
+  assert.equal((hidden.match(/class="report-comment card/g) || []).length, 0);
+  // A report with no comments keeps no comments section at all.
+  assert.doesNotMatch(renderReportBody(emptyReport()), /Issue comments/);
 });

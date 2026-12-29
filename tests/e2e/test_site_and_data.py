@@ -1259,12 +1259,13 @@ def test_served_site_exposes_snapshot_run_detail_and_local_assets(
 # --- multi-page shell and placeholder routes ---------------------------------
 
 MULTIPAGE_ROUTES = {
+    "summary": ("SGLang Ascend NPU CI Summary", "summary"),
     "coverage": ("Coverage Overview", "coverage"),
     "day0": ("Day-0 Models", "day0"),
     "npu-prs": ("NPU PR Tracker", "npu-prs"),
 }
-ENABLED_HREFS = ("/coverage/", "/nightly-ci/", "/day0/", "/npu-prs/")
-DISABLED_NAV_LABELS = ("Summary", "Benchmarks", "Docker Images", "Runner Health")
+ENABLED_HREFS = ("/summary/", "/coverage/", "/nightly-ci/", "/day0/", "/npu-prs/")
+REMOVED_NAV_HREFS = ("/benchmarks/", "/docker-images/", "/runner-health/")
 
 
 def test_served_multipage_shell_routes_and_placeholders(
@@ -1296,20 +1297,11 @@ def test_served_multipage_shell_routes_and_placeholders(
         assert html.count('aria-current="page"') == 1
         for href in ENABLED_HREFS:
             assert f'href="{href}"' in html, f"missing enabled nav link {href}"
-        # Count the disabled nav spans only: page templates may carry their own
-        # aria-disabled placeholders (e.g. pending report/copy buttons).
-        assert (
-            len(
-                re.findall(
-                    r'<span class="nav-link disabled" aria-disabled="true" title="Coming soon">',
-                    html,
-                )
-            )
-            == len(DISABLED_NAV_LABELS)
-        )
-        for label in DISABLED_NAV_LABELS:
-            assert f'title="Coming soon"' in html
-            assert f"</i> {label}<span" in html, f"missing disabled nav span {label}"
+        # Benchmarks, Docker Images and Runner Health were removed from the
+        # navbar: no "Coming soon" spans and no links to those removed tabs.
+        assert 'title="Coming soon"' not in html
+        for removed in REMOVED_NAV_HREFS:
+            assert f'href="{removed}"' not in html, f"removed nav link still present: {removed}"
 
         # Page-local CSS/JS: shared shell + this page's own assets (Chart.js optional).
         assert f'<link rel="stylesheet" href="/static/css/{asset}.css">' in html

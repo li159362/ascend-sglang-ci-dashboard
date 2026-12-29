@@ -115,6 +115,151 @@ def _fixture_jobs() -> list[dict]:
     ]
 
 
+def _write_fixture_ai_reports(directory: Path) -> None:
+    """Fixture CI Monitor AI report for Day-0 Cause/Fix mapping.
+
+    Problem Rtest0001 maps by exact job id 5 (DeepSeek-V4 Flash's failing
+    multi-node job) and by its registered test file; Rtest0002 maps only by
+    the registered test file; Rtest0003 matches nothing (honest unmapped).
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    report = {
+        "schema_version": "ai-report-v1",
+        "date": "2026-12-24",
+        "generated_at": "2026-12-24T12:00:00Z",
+        "issue": {
+            "number": 9,
+            "url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/9",
+            "state": "open",
+            "updated_at": "2026-12-24T12:00:00Z",
+        },
+        "status": "RED",
+        "problems": [
+            {
+                "id": "Rtest0001",
+                "title": "DeepSeek-V4 Flash GPQA job failed",
+                "kind": "test",
+                "status": "new",
+                "confidence": "LOW",
+                "hypothesis": "The GPQA job failed on the newest nightly.",
+                "tests": [
+                    {
+                        "file": "test/registered/npu/performance/deepseek_v4_flash/test_npu_deepseek_v4_flash_sample.py",
+                        "function": "test_sample",
+                        "error": "AssertionError: boom",
+                    }
+                ],
+                "jobs": [
+                    {
+                        "id": 5,
+                        "name": "multi-node-poc (deepseek_v4_flash_0731_w8a8_1p1d_16p_gpqa, 16, test/registered/npu/performance/...)",
+                        "url": "https://github.com/sgl-project/sglang/actions/runs/5001/job/5",
+                        "hardware": "a3",
+                    }
+                ],
+            },
+            {
+                "id": "Rtest0002",
+                "title": "DeepSeek-V4 Flash sample test failed",
+                "kind": "test",
+                "status": "continuing",
+                "confidence": "LOW",
+                "tests": [
+                    {
+                        "file": "test/registered/npu/performance/deepseek_v4_flash/test_npu_deepseek_v4_flash_sample.py",
+                        "function": None,
+                        "error": "script/test failed",
+                    }
+                ],
+                "jobs": [
+                    {
+                        "id": 999999,
+                        "name": "some-unmapped-suite (unrelated-case)",
+                        "url": "",
+                        "hardware": "",
+                    }
+                ],
+            },
+            {
+                "id": "Rtest0003",
+                "title": "Unrelated failure not mapped to a Day-0 model",
+                "kind": "test",
+                "status": "new",
+                "confidence": "LOW",
+                "tests": [
+                    {
+                        "file": "test/registered/npu/accuracy/unknown/test_unknown.py",
+                        "function": None,
+                        "error": "script/test failed",
+                    }
+                ],
+                "jobs": [
+                    {
+                        "id": 888888,
+                        "name": "unknown-suite (unknown-case)",
+                        "url": "",
+                        "hardware": "",
+                    }
+                ],
+            },
+        ],
+        "prs": [
+            {
+                "problem_id": "Rtest0001",
+                "kind": "cause",
+                "repo": "sgl-project/sglang",
+                "number": 9002,
+                "url": "https://github.com/sgl-project/sglang/pull/9002",
+                "title": "[NPU] cause PR for GPQA failure",
+                "author": "alice",
+                "state": "merged",
+                "confidence": "LOW",
+            },
+            {
+                "problem_id": "Rtest0001",
+                "kind": "fix",
+                "repo": "sgl-project/sglang",
+                "number": 9001,
+                "url": "https://github.com/sgl-project/sglang/pull/9001",
+                "title": "[NPU] fix GPQA failure",
+                "author": "bob",
+                "state": "open",
+            },
+            {
+                "problem_id": "Rtest0001",
+                "kind": "fix",
+                "repo": "sgl-project/sglang",
+                "number": 9003,
+                "url": "https://github.com/sgl-project/sglang/pull/9003",
+                "title": "[NPU] closed fix (hidden by the page)",
+                "author": "carol",
+                "state": "closed",
+            },
+        ],
+    }
+    (directory / "ai-report-2026-12-24.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    index = {
+        "available": True,
+        "generated_at": "2026-12-24T12:00:00Z",
+        "dates": ["2026-12-24"],
+        "latest": "2026-12-24",
+        "source_issue_repo": "li159362/ascend-sglang-ci-bot",
+        "issues": [
+            {
+                "date": "2026-12-24",
+                "number": 9,
+                "url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/9",
+                "status": "open",
+            }
+        ],
+    }
+    (directory / "index.json").write_text(
+        json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
 def _fixture_prs() -> tuple[list[dict], list[dict]]:
     """Deterministic NPU PR snapshot rows (already identity=label:npu)."""
     merged = [
@@ -156,7 +301,17 @@ def _build_day0_site(base: Path, *, base_path: str = "") -> tuple[Path, Path]:
     )
     merged, open_prs = _fixture_prs()
     write_prs_snapshot(site_dir, merged=merged, open_prs=open_prs)
-    collect_day0(None, day0_config, site_dir, data_dir, NOW, ci_jobs=_fixture_jobs())
+    ai_reports_dir = base / "ai-reports"
+    _write_fixture_ai_reports(ai_reports_dir)
+    collect_day0(
+        None,
+        day0_config,
+        site_dir,
+        data_dir,
+        NOW,
+        ci_jobs=_fixture_jobs(),
+        ai_reports_dir=ai_reports_dir,
+    )
     return site_dir, data_dir
 
 
@@ -218,7 +373,8 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
     assert "Ascend NPU coverage for the Day-0 model list" in html
     assert "confirmed Day-0 model list" not in html
     assert 'id="day0-image"' in html
-    assert "CI image filter (not available)" in html
+    assert "No recipe image declared (pending)" in html
+    assert 'id="day0-image-note"' in html
     assert 'id="day0-shot"' in html
     assert "Copy as image" in html
     assert 'data-no-capture' in html
@@ -349,6 +505,14 @@ def test_day0_page_is_amd_shaped_with_pending_slots(served_day0):
         "NPU Model Inventory",
         "Asia/Shanghai",
         "Recipe parser readiness",
+        "AMD's <strong>CI image</strong> selector is filled from these recipe A3/A5 tags",
+        "CI jobs in the Nightly snapshot do not carry the image they ran",
+        "does not recompute CI results, statuses or summary cards",
+        "No CI image mapping is claimed",
+        "published CI Monitor AI reports",
+        "GitHub job id, a model multi-node case in the report job name, or an exact registered NPU test file path",
+        "no free-text model-name/title matching and no invented PRs",
+        "explicit pending/empty state",
     ):
         assert expected in html
     assert "Status rule v1" not in html
@@ -399,10 +563,18 @@ def test_day0_assets_are_local_and_reference_status_endpoint(served_day0):
     assert "Cookbook:" in js
     assert "day0-tests-note" in js
     assert "NPU PR snapshot unavailable" in js
-    assert "Cause/Fix PRs: not collected" in js
+    assert "Cause/Fix: no CI Monitor AI report" in js
+    assert "Cause/Fix pending" not in js  # rendered by day0-render.js (see below)
     assert "Required-cell coverage pending (P-09)" in js
     assert "Pending required-cell rules (P-09)" in js
-    assert "CI image filter (not available)" in js
+    assert "No recipe image declared (pending)" in js
+    assert 'from "./day0-render.js"' in js
+    assert "modelCauseFixHtml" in js and "jobCauseFixCells" in js
+    assert "recipeImageOptions" in js and "filterModelsByRecipeImage" in js
+    assert "imageFilterNote" in js and "causeFixFootnote" in js
+    assert "renderImageNote" in js
+    assert "All NPU (recipe images)" in js
+    assert "Filtering models by recipe image" not in js  # pure helper in day0-render.js
     assert "Pending workflows (P-02)" not in js
     assert "Provisional model list (P-01 final + P-10 pending)" in js
     assert "Provisional list &middot; P-01 final &amp; P-10 pending" in js
@@ -425,6 +597,25 @@ def test_day0_assets_are_local_and_reference_status_endpoint(served_day0):
         'apiUrl("/api/day0/status.json"), { cache: "no-store" }'
     ]
     assert not re.search(r"fetch\(\s*['\"]https?://", js)
+
+    status, headers, day0_render_js = http_get(f"{base}/static/js/day0-render.js")
+    assert status == 200 and "javascript" in headers.get("content-type", "")
+    for marker in (
+        b"export function recipeImageOptions",
+        b"export function filterModelsByRecipeImage",
+        b"export function modelCauseFixHtml",
+        b"export function jobCauseFixCells",
+        b"export function causeFixBadges",
+        b"export function causeFixFootnote",
+        b"export function imageFilterNote",
+        b"CI image mapping unavailable",
+        b"no free-text model-name/title matching",
+        b"no CI Monitor AI report is published yet",
+        b"not a verified bisect",
+        b"never an invented PR",
+    ):
+        assert marker in day0_render_js, f"day0-render.js missing {marker!r}"
+    assert b"http://" not in day0_render_js and b"https://" not in day0_render_js
 
     status, headers, body = http_get(f"{base}/static/css/day0.css")
     assert status == 200
@@ -505,6 +696,68 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
     assert "P-02" not in [item["id"] for item in document["pending_details"]]
     assert document["degraded"] is False
     assert document["warnings"] == []
+
+    # AMD's CI image slot is filled from parsed recipe images; this fixture has
+    # no matched model with an A3/A5 recipe image, so it is honest pending (no
+    # fake image) while the selector mode/mapping are explicit.
+    ci_images = document["ci"]
+    assert ci_images["source"] == "recipe"
+    assert ci_images["selector_mode"] == "recipe_image_model_filter"
+    assert ci_images["ci_image_mapping"] == "unavailable"
+    assert ci_images["images"] == []
+    assert ci_images["pending"] is True
+    assert ci_images["models_with_image"] == 0
+    assert ci_images["models_without_image"] == 13
+    assert "No matched model recipe declares an A3/A5 image" in ci_images["note"]
+    assert ci_images["readiness"]["a3"] == {
+        "recipes_with_cells": 3,
+        "recipes_with_image": 1,
+        "recipes_missing_image": 2,
+    }
+    assert ci_images["readiness"]["a5"] == {
+        "recipes_with_cells": 1,
+        "recipes_with_image": 0,
+        "recipes_missing_image": 1,
+    }
+    assert document["modules"]["ci_images"] == {"status": "unavailable", "pending": []}
+    assert document["rules"]["ci_images"]["model_filter"] is True
+    assert document["rules"]["ci_images"]["ci_image_mapping"] == "unavailable"
+    assert document["sources"]["ci_images_source"] == "recipe"
+    assert document["sources"]["ci_images_count"] == 0
+    assert document["sources"]["models_with_recipe_image"] == 0
+    assert document["sources"]["models_without_recipe_image"] == 13
+    assert document["sources"]["ci_image_mapping"] == "unavailable"
+
+    # CI Monitor AI report Cause/Fix mapping: exact job id + test-file joins,
+    # unmapped problems stay out of model rows; no fabricated mapping.
+    cf = document["cause_fix"]
+    assert cf["source"] == "nightly-ci-ai-report"
+    assert cf["available"] is True and cf["pending"] is False
+    assert cf["problems_total"] == 3
+    assert cf["problems_mapped"] == 2
+    assert cf["problems_unmapped"] == 1
+    assert cf["mapped_models"] == ["deepseek-v4-flash"]
+    assert [p["id"] for p in cf["unmapped_problems"]] == ["Rtest0003"]
+    assert cf["reports"] == [
+        {
+            "date": "2026-12-24",
+            "generated_at": "2026-12-24T12:00:00Z",
+            "status": "RED",
+            "issue_url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/9",
+        }
+    ]
+    assert cf["rules"]["job_id"] is True and cf["rules"]["job_name_case"] is True
+    assert cf["rules"]["test_file"] is True and cf["rules"]["model_name_text"] is False
+    assert "no free-text model-name/title matching" in cf["rules"]["note"]
+    assert document["modules"]["cause_fix"] == {"status": "ready", "pending": []}
+    assert document["rules"]["cause_fix"] == cf["rules"]
+    assert document["sources"]["ai_reports_source"] == "nightly-ci-ai-report"
+    assert document["sources"]["ai_reports_available"] is True
+    assert document["sources"]["ai_reports_dates"] == ["2026-12-24"]
+    assert document["sources"]["ai_reports_problems"] == 3
+    assert document["sources"]["ai_reports_mapped_problems"] == 2
+    assert document["sources"]["ai_reports_unmapped_problems"] == 1
+    assert document["sources"]["ai_reports_dir"].endswith("ai-reports")
 
     summary = document["summary"]
     assert summary["models"] == 13
@@ -712,6 +965,39 @@ def test_day0_status_json_is_provisional_contract_and_matches_service_output(ser
 
     by_key = {model["key"]: model for model in document["models"]}
     assert by_key["deepseek-v4-flash"]["status"] == "failing"
+
+    # Cause/Fix attached to the failing model by exact job id + test file; the
+    # closed fix PR stays in the data (the page hides closed fixes).
+    flash_cf = by_key["deepseek-v4-flash"]["cause_fix"]
+    assert flash_cf["available"] is True and flash_cf["pending"] is False
+    assert flash_cf["mapped"] is True
+    assert [problem["id"] for problem in flash_cf["problems"]] == ["Rtest0001", "Rtest0002"]
+    p1 = flash_cf["problems"][0]
+    assert p1["mapped_by"] == ["job_id", "test_file"]
+    assert p1["job_ids"] == ["5"]
+    assert p1["test_files"] == [
+        "test/registered/npu/performance/deepseek_v4_flash/test_npu_deepseek_v4_flash_sample.py"
+    ]
+    assert [pr["number"] for pr in p1["cause_prs"]] == [9002]
+    assert [pr["number"] for pr in p1["fix_prs"]] == [9001, 9003]
+    assert (p1["fix_prs"][1]["state"], p1["fix_prs"][1]["kind"]) == ("closed", "fix")
+    p2 = flash_cf["problems"][1]
+    assert p2["mapped_by"] == ["test_file"]
+    assert p2["cause_prs"] == [] and p2["fix_prs"] == []
+    assert flash_cf["note"] is None
+    flash_job5 = next(job for job in by_key["deepseek-v4-flash"]["ci"]["jobs"] if job["job_id"] == 5)
+    assert flash_job5["cause_fix"]["problems"][0]["id"] == "Rtest0001"
+    assert [pr["number"] for pr in flash_job5["cause_fix"]["cause_prs"]] == [9002]
+    assert [pr["number"] for pr in flash_job5["cause_fix"]["fix_prs"]] == [9001, 9003]
+    # Models with no mapped problem get an explicit empty block (never invented).
+    for key in ("deepseek-v4-pro", "glm-5.3", "kimi-k3", "qwen3-8b"):
+        empty = by_key[key]["cause_fix"]
+        assert empty["available"] is True and empty["pending"] is False
+        assert empty["mapped"] is False and empty["problems"] == []
+        assert empty["cause_prs"] == [] and empty["fix_prs"] == []
+        assert "No CI Monitor report problem maps to this model" in empty["note"]
+    # Shared-only/non-failing models do not get a fake cause/fix.
+    assert all(job["cause_fix"] is None for job in by_key["deepseek-v4-pro"]["ci"]["jobs"])
     assert by_key["deepseek-v4.1-flash"]["status"] == "passing"
     assert by_key["deepseek-v4-pro"]["status"] == "passing"
     assert by_key["glm-5.3-flash"]["status"] == "passing"

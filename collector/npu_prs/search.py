@@ -119,8 +119,10 @@ class SearchClient:
     ) -> None:
         if callable(get_json):
             self._get_json = get_json
+            self._source: Any = get_json
         elif hasattr(get_json, "get_json") and callable(get_json.get_json):
             self._get_json = get_json.get_json
+            self._source = get_json
         else:
             raise TypeError("SearchClient needs a callable or an object with get_json()")
         if min_interval < 0:
@@ -151,6 +153,15 @@ class SearchClient:
         if isinstance(client, cls):
             return client
         return cls(client, **kwargs)
+
+    @property
+    def source_client(self) -> Any:
+        """The client/callable wrapped by this SearchClient (role metadata)."""
+        return self._source
+
+    def get_json(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        """Raw GET through the wrapped client (unpaced; role metadata fallback)."""
+        return self._get_json(path, params)
 
     # --- low-level request -------------------------------------------------
 

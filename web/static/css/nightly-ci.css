@@ -835,3 +835,31 @@ tr.pr-fixed-head th { background: #e8f3ee !important; }
 .pr-test-item + .pr-test-item { margin-top: 4px; padding-top: 4px; border-top: 1px dashed #e9ecef; }
 .pr-row td { vertical-align: top; }
 #boardCard .report-table td { vertical-align: top; }
+
+/* --- Daily Run Overview: run search / status filters ----------------------- */
+.run-filters { min-width: 0; }
+.run-search { width: 260px; max-width: 100%; flex: 1 1 200px; }
+.run-search .input-group-text { background: #fff; color: var(--bs-secondary-color); }
+.run-search .form-control { min-width: 0; }
+.run-filter-count { white-space: nowrap; }
+#run-filters-clear { white-space: nowrap; }
+@media (max-width: 575.98px) {
+  .run-search { width: 100%; flex-basis: 100%; }
+}
+
+/* --- Cause & Fix PRs: workflow badges -------------------------------------- */
+.workflow-badge {
+  display: inline-block;
+  font-size: 0.65rem;
+  font-weight: 600;
+  line-height: 1.35;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.workflow-badge--nightly { color: #6f42c1; border-color: #c5b3e6; background: #f5f0fc; }
+.workflow-badge--pr { color: #b35c00; border-color: #ffd39b; background: #fff5e8; }
+.workflow-badge--unknown { color: #6c757d; border-color: #ced4da; background: #f8f9fa; font-weight: 500; font-style: italic; }
+.workflow-note { border-bottom: 1px solid var(--bs-border-color); }

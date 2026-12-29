@@ -27,7 +27,15 @@ WINDOW_DAYS = 35
 def merged_items() -> list[dict[str, Any]]:
     return [
         # Local Nov 20 (in window; Nov bucket).
-        make_pr(1001, merged_at="2026-11-20T02:00:00Z", author="alice", title="[NPU] init"),
+        make_pr(
+            1001,
+            merged_at="2026-11-20T02:00:00Z",
+            author="alice",
+            title="[NPU] init",
+            reviewers=("carol",),
+            coauthors=("bob",),
+            merged_by="alice",
+        ),
         # Local Dec 1 (UTC Nov 30 17:00; Dec bucket only after local filter).
         make_pr(
             1002,
@@ -35,12 +43,37 @@ def merged_items() -> list[dict[str, Any]]:
             author="bob",
             labels=("npu", "run-ci-npu-extra"),
             title="[NPU] kernel tuning",
+            reviewers=("maint", "dave"),
+            coauthors=("alice",),
+            merged_by="maint",
         ),
         # Local Dec 10; listed twice to exercise deduplication.
-        make_pr(1003, merged_at="2026-12-10T10:00:00Z", author="carol", title="[NPU] docs"),
-        make_pr(1003, merged_at="2026-12-10T10:00:00Z", author="carol", title="[NPU] docs"),
+        make_pr(
+            1003,
+            merged_at="2026-12-10T10:00:00Z",
+            author="carol",
+            title="[NPU] docs",
+            reviewers=("alice",),
+            merged_by="maint",
+        ),
+        make_pr(
+            1003,
+            merged_at="2026-12-10T10:00:00Z",
+            author="carol",
+            title="[NPU] docs",
+            reviewers=("alice",),
+            merged_by="maint",
+        ),
         # Local Dec 24 (in window, today).
-        make_pr(1004, merged_at="2026-12-24T13:00:00Z", author="alice", title="[NPU] model"),
+        make_pr(
+            1004,
+            merged_at="2026-12-24T13:00:00Z",
+            author="alice",
+            title="[NPU] model",
+            reviewers=("carol", "maint"),
+            coauthors=("dave",),
+            merged_by="maint",
+        ),
         # run-ci-npu-extra only -> never included.
         make_pr(
             1005,
@@ -63,7 +96,13 @@ def merged_items() -> list[dict[str, Any]]:
         # Local Dec 25 -> after the window (end is inclusive at local Dec 24).
         make_pr(1008, merged_at="2026-12-24T16:30:00Z", author="grace", title="[NPU] too new"),
         # Local Dec 24 23:59 -> end inclusive.
-        make_pr(1009, merged_at="2026-12-24T15:59:00Z", author="heidi", title="[NPU] late merge"),
+        make_pr(
+            1009,
+            merged_at="2026-12-24T15:59:00Z",
+            author="heidi",
+            title="[NPU] late merge",
+            merged_by="heidi",
+        ),
     ]
 
 
@@ -73,6 +112,7 @@ def open_items() -> list[dict[str, Any]]:
             2001,
             state="open",
             created_at="2026-12-20T00:00:00Z",
+            updated_at="2026-12-23T00:00:00Z",
             author="alice",
             title="[NPU] open plain",
         ),
@@ -81,6 +121,7 @@ def open_items() -> list[dict[str, Any]]:
             state="open",
             draft=True,
             created_at="2026-12-21T00:00:00Z",
+            updated_at="2026-12-22T00:00:00Z",
             author="dependabot[bot]",
             title="[NPU] open draft",
         ),
@@ -88,6 +129,7 @@ def open_items() -> list[dict[str, Any]]:
             2003,
             state="open",
             created_at="2026-12-22T00:00:00Z",
+            updated_at="2026-12-24T01:00:00Z",
             author="sglang-ci-bot",
             labels=("npu", "run-ci-npu-extra"),
             title="[NPU] open bot",
@@ -157,6 +199,8 @@ def run_collect(
     fake: FakeGitHub | None = None,
     client_kwargs: dict[str, Any] | None = None,
     config: Any = None,
+    roles_fail=None,
+    roles_client: Any = None,
 ) -> tuple[dict[str, Any], FakeGitHub, SearchClient]:
     """Run ``collect_npu_prs`` against an in-memory fake into ``tmp_path``."""
     if fake is None:
@@ -165,6 +209,7 @@ def run_collect(
             open_prs=open_items() if open_prs is None else open_prs,
             upstream=upstream_items() if upstream is None else upstream,
             fail=fail,
+            roles_fail=roles_fail,
         )
     if client is None:
         client = make_client(fake, **(client_kwargs or {}))
@@ -178,6 +223,7 @@ def run_collect(
         include_upstream=include_upstream,
         use_cache=use_cache,
         recheck_days=recheck_days,
+        roles_client=roles_client,
     )
     return summary, fake, client
 

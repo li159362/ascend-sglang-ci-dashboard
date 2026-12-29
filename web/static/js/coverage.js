@@ -3,9 +3,10 @@
  * Mirrors https://rocm.github.io/sglang-ci/coverage/ structure, controls and
  * visual language:
  *   header (breadcrumb, Copy as image, ci_coverage_report.py / Daily workflow /
- *   test/registered) -> 4 cards -> Backend Summary table + chart -> Coverage
- *   Trends (30/90) -> Test Tiers -> Tests by Folder -> NPU-Excluded -> Gap ->
- *   NPU-only -> Disabled -> Coverage detail by day -> Recently Added -> Roadmap.
+ *   test/registered) -> 4 cards (Coverage, NPU, NVIDIA, All Registrations) ->
+ *   Backend Summary table + chart -> Coverage Trends (30/90) -> Test Tiers ->
+ *   Tests by Folder -> NPU-Excluded -> Gap -> NPU-only -> Disabled ->
+ *   Coverage detail by day -> Recently Added -> Roadmap.
  *
  * NPU data only. Pending business rules keep AMD's slots with pending/empty
  * states (never a fabricated 0): NPU-Excluded (NQ-18), NPU Gap and NPU tier
@@ -17,6 +18,8 @@
  * GitHub links are built from the recorded source repo; the static HTML carries
  * no external URL.
  */
+import { allDisabledRegistrations, allRegistrations } from "./coverage-render.js";
+
 const Shell = window.AppShell || {
   appUrl: (path) => path,
   basePath: "",
@@ -451,9 +454,19 @@ function renderCards(data) {
       : `${fmtInt(summary.npu_comparable_enabled_files)} matched by NPU path · ${fmtInt(summary.cuda_unmatched_enabled_files)} unmatched`
   );
 
-  const disabledCount = Array.isArray(data.disabled_tests) ? data.disabled_tests.length : null;
+  // Card 4 mirrors AMD's "All Registrations": the total of every backend's
+  // registered tests, with the disabled count kept in the caption. Both are
+  // summed from backend_summary (the same counts the Backend Summary table
+  // shows) so the card reconciles with the table; disabled_tests is only a
+  // fallback for the disabled caption when backend rows are absent.
+  const registrations = allRegistrations(data);
+  const disabledCount = allDisabledRegistrations(data);
+  setText("card-total", fmtInt(registrations));
   setText("card-disabled", fmtInt(disabledCount));
-  setHtml("card-disabled-note", `NPU ${fmtInt(summary.npu_disabled_registrations)} · NVIDIA ${fmtInt(summary.cuda_disabled_registrations)}`);
+  setHtml(
+    "card-disabled-detail",
+    `across all backends · NPU ${fmtInt(summary.npu_disabled_registrations)} · NVIDIA ${fmtInt(summary.cuda_disabled_registrations)}`
+  );
 }
 
 // --- Backend Summary ---------------------------------------------------------

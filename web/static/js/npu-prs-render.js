@@ -22,9 +22,13 @@
  *   - Upstream background line: all upstream merged PRs re-bucketed to
  *     Asia/Shanghai days; NPU red stacked on grey "Other upstream".
  *   - By Author mirrors AMD's columns: Total, Author, Co-auth, Review, Merged.
- *     NPU data has only authored counts, so Co-auth/Review/Merged are
- *     unavailable placeholders ("—", never 0) and Total equals Author; the
- *     page states that. Open PRs do not count in the author table.
+ *     Total is the unique authored-or-co-authored PR count; Author is authored
+ *     PRs, Co-auth is PRs listing the person as a commit author / GitHub
+ *     Co-authored-by trailer, Review is PRs they reviewed (not their own, bots
+ *     excluded) and Merged is PRs they pressed merge on. A role the collector
+ *     could not fetch for any PR is an honest "—" (never 0); when only some PRs
+ *     lack roles the counts are shown with an explicit unavailable-PR count.
+ *     Open PRs do not count in the author table.
  *   - Row labels: AMD highlights labels containing AMD/ROCm; the NPU analogue
  *     highlights labels containing "npu" or "ascend" (incl. run-ci-npu-extra).
  *   - All upstream strings are escaped; only http(s) URLs become links.
@@ -50,12 +54,29 @@ export const WINDOW_SPANS = { "7d": 7, "14d": 14, "30d": 30, "90d": 90, "1y": 36
 export const NPU_COLOR = "#dc3545";
 export const OTHER_UPSTREAM_COLOR = "#ced4da";
 export const AUTHOR_COLUMNS = ["total", "authored", "coauthored", "reviewed", "merger"];
-export const AUTHOR_SUPPORTED_RANKS = ["total", "authored"];
+export const AUTHOR_SUPPORTED_RANKS = ["total", "authored", "coauthored", "reviewed", "merger"];
+export const AUTHOR_ROLE_HEADINGS = {
+  authored: "Authored, merged",
+  coauthored: "Co-authored",
+  reviewed: "Reviewed",
+  merger: "Merged by them",
+};
+export const AUTHOR_ROLE_LABELS = {
+  coauthored: "Co-auth",
+  reviewed: "Review",
+  merger: "Merged",
+};
 export const AUTHOR_SUMMARY = {
-  total: (people, total) =>
-    `<strong>${people}</strong> people &middot; <strong>${total}</strong> authored merged PRs`,
+  total: (people, total, mergedTotal) =>
+    `<strong>${people}</strong> people &middot; <strong>${total}</strong> author and co-author credits on <strong>${mergedTotal}</strong> merged PRs`,
   authored: (people, total) =>
-    `<strong>${people}</strong> people &middot; <strong>${total}</strong> authored merged PRs`,
+    `<strong>${people}</strong> people authored <strong>${total}</strong> merged PRs`,
+  coauthored: (people, total, mergedTotal) =>
+    `<strong>${people}</strong> people &middot; <strong>${total}</strong> co-author credits on <strong>${mergedTotal}</strong> merged PRs`,
+  reviewed: (people, total, mergedTotal) =>
+    `<strong>${people}</strong> people &middot; <strong>${total}</strong> reviews of <strong>${mergedTotal}</strong> merged PRs`,
+  merger: (people, total) =>
+    `<strong>${people}</strong> people merged <strong>${total}</strong> PRs`,
 };
 
 /* AMD's 12 section slots, kept only as pending layout placeholders. NPU
@@ -106,10 +127,13 @@ export function githubPullUrl(repo, number) {
   return `https://github.com/${repo}/pull/${number}`;
 }
 
-/* AMD's person link searches merged PRs by author; NPU adds label:npu so the
- * search matches the PRs counted in the table. */
-export function authorSearchUrl(repo, login) {
-  const query = encodeURIComponent(`is:pr is:merged author:${login} label:npu`);
+/* AMD's person link searches merged PRs by the role's qualifier (author for
+ * authored/co-authored/merged, reviewed-by for reviews); NPU adds label:npu so
+ * the search matches the PRs counted in the table. */
+export function authorSearchUrl(repo, login, rank = "total") {
+  const role = AUTHOR_SUPPORTED_RANKS.includes(rank) ? rank : "total";
+  const qualifier = role === "reviewed" ? `reviewed-by:${login}` : `author:${login}`;
+  const query = encodeURIComponent(`is:pr is:merged ${qualifier} label:npu`);
   return `https://github.com/${repo}/pulls?q=${query}`;
 }
 
@@ -269,6 +293,16 @@ export function formatClock(iso) {
     return DASH;
   }
   return `GMT+8 ${text.slice(11, 16)}`;
+}
+
+/* Earliest/latest Asia/Shanghai calendar day of ``field`` across ``prs``.
+ * Returns null when no row carries a usable timestamp (never a fake date). */
+export function dateRange(prs, field = "updated_at") {
+  const days = (Array.isArray(prs) ? prs : [])
+    .map((pr) => localDateOf(pr && pr[field]))
+    .filter(Boolean)
+    .sort();
+  return days.length ? { from: days[0], to: days[days.length - 1] } : null;
 }
 
 /* --- windows --------------------------------------------------------------- */
@@ -649,37 +683,106 @@ export function wantsWeekly(window, boxWidth) {
 
 /* --- authors (AMD columns) ------------------------------------------------- */
 
-/* AMD's By Author table over the merged PRs in the chart range. NPU data only
- * carries the PR author, so each person has authored PRs (and Total, which is
- * authored because co-authors are not collected); coauthored/reviewed/merger
- * stay null (rendered as "—", never 0). Ranking is by Total or Author (the
- * same numbers); the unavailable roles are not rankable. */
-export function buildAuthorRows({ mergedPrs, rank = "total" }) {
+/* AMD's By Author table over the merged PRs in the chart range.
+ *
+ * Roles (same semantics as AMD's PR Tracker):
+ *   - authored:  PRs whose author is the person;
+ *   - coauthored: PRs that list the person in ``coauthors`` (commit authors /
+ *     GitHub Co-authored-by trailers; the PR author is never their own
+ *     co-author);
+ *   - reviewed:  PRs that list the person in ``reviewers`` (not their own
+ *     reviews; automated Bot accounts are excluded by the collector);
+ *   - merger:    PRs whose ``merged_by`` is the person;
+ *   - total:     unique PRs authored or co-authored (AMD's formula).
+ *
+ * A missing role list (``null``/absent, e.g. the role fetch failed for that
+ * PR) is unknown, never zero: a role unknown for every PR is reported as
+ * ``availability[role] === "unavailable"`` (the page draws "—" and does not
+ * rank by it); partial coverage keeps the known counts and reports
+ * ``unknown[role]`` so the page can note that roles for N PRs are unavailable.
+ */
+export function buildAuthorRows({ mergedPrs, rank = "total" } = {}) {
+  const list = (Array.isArray(mergedPrs) ? mergedPrs : []).filter(
+    (pr) => pr && typeof pr === "object"
+  );
   const people = new Map();
-  for (const pr of Array.isArray(mergedPrs) ? mergedPrs : []) {
-    const raw = pr && typeof pr.author === "string" && pr.author.trim() ? pr.author.trim() : "ghost";
-    const key = raw.toLowerCase();
+  const person = (raw) => {
+    const login = typeof raw === "string" && raw.trim() ? raw.trim() : "ghost";
+    const key = login.toLowerCase();
     if (!people.has(key)) {
       people.set(key, {
-        login: raw,
+        login,
         logins: new Set(),
-        mergedPrs: [],
+        prs: { authored: [], coauthored: [], reviewed: [], merger: [] },
         total: 0,
         authored: 0,
-        coauthored: null,
-        reviewed: null,
-        merger: null,
+        coauthored: 0,
+        reviewed: 0,
+        merger: 0,
       });
     }
     const entry = people.get(key);
-    entry.logins.add(raw);
-    entry.mergedPrs.push(pr);
-    entry.authored += 1;
-    entry.total = entry.authored;
+    entry.logins.add(login);
+    return entry;
+  };
+  const addPr = (target, pr) => {
+    if (!target.includes(pr)) {
+      target.push(pr);
+    }
+  };
+  const unknown = { coauthored: 0, reviewed: 0, merger: 0, any: 0 };
+  for (const pr of list) {
+    const author = typeof pr.author === "string" && pr.author.trim() ? pr.author.trim() : "ghost";
+    const authorKey = author.toLowerCase();
+    addPr(person(author).prs.authored, pr);
+    const coauthorsKnown = Array.isArray(pr.coauthors);
+    const reviewersKnown = Array.isArray(pr.reviewers);
+    const mergerKnown = typeof pr.merged_by === "string" && pr.merged_by.trim() !== "";
+    if (!coauthorsKnown) unknown.coauthored += 1;
+    if (!reviewersKnown) unknown.reviewed += 1;
+    if (!mergerKnown) unknown.merger += 1;
+    if (!coauthorsKnown || !reviewersKnown || !mergerKnown) unknown.any += 1;
+    if (coauthorsKnown) {
+      for (const raw of pr.coauthors) {
+        if (typeof raw === "string" && raw.trim() && raw.trim().toLowerCase() !== authorKey) {
+          addPr(person(raw).prs.coauthored, pr);
+        }
+      }
+    }
+    if (reviewersKnown) {
+      for (const raw of pr.reviewers) {
+        if (typeof raw === "string" && raw.trim() && raw.trim().toLowerCase() !== authorKey) {
+          addPr(person(raw).prs.reviewed, pr);
+        }
+      }
+    }
+    if (mergerKnown) {
+      addPr(person(pr.merged_by).prs.merger, pr);
+    }
   }
-  const sortRank = AUTHOR_SUPPORTED_RANKS.includes(rank) ? rank : "total";
+  const count = list.length;
+  const roleAvailability = (missing) =>
+    missing === 0 ? "known" : missing < count ? "partial" : "unavailable";
+  const availability = {
+    total: "known",
+    authored: "known",
+    coauthored: count ? roleAvailability(unknown.coauthored) : "known",
+    reviewed: count ? roleAvailability(unknown.reviewed) : "known",
+    merger: count ? roleAvailability(unknown.merger) : "known",
+  };
+  for (const entry of people.values()) {
+    entry.authored = entry.prs.authored.length;
+    entry.coauthored = entry.prs.coauthored.length;
+    entry.reviewed = entry.prs.reviewed.length;
+    entry.merger = entry.prs.merger.length;
+    entry.total = new Set([...entry.prs.authored, ...entry.prs.coauthored]).size;
+    entry.logins = [...entry.logins];
+  }
+  let sortRank = AUTHOR_SUPPORTED_RANKS.includes(rank) ? rank : "total";
+  if (availability[sortRank] === "unavailable") {
+    sortRank = "total";
+  }
   const rows = [...people.values()]
-    .map((entry) => ({ ...entry, logins: [...entry.logins] }))
     .filter((row) => row[sortRank] > 0)
     .sort(
       (a, b) =>
@@ -688,14 +791,19 @@ export function buildAuthorRows({ mergedPrs, rank = "total" }) {
         b.authored - a.authored ||
         a.login.localeCompare(b.login, "en", { sensitivity: "base" })
     );
-  return { rows, rank: sortRank };
+  return { rows, rank: sortRank, availability, unknown };
 }
 
 export function authorSummary(rows, rank, mergedTotal) {
+  const list = Array.isArray(rows) ? rows : [];
   const sortRank = AUTHOR_SUPPORTED_RANKS.includes(rank) ? rank : "total";
-  const total = rows.reduce((sum, row) => sum + row[sortRank], 0);
+  const total = list.reduce((sum, row) => sum + Number(row[sortRank] || 0), 0);
   const builder = AUTHOR_SUMMARY[sortRank] || AUTHOR_SUMMARY.total;
-  return builder(formatCount(rows.length), formatCount(total || mergedTotal));
+  return builder(
+    formatCount(list.length),
+    formatCount(total),
+    formatCount(mergedTotal == null ? total : mergedTotal)
+  );
 }
 
 /* --- PR list pagination ---------------------------------------------------- */

@@ -361,6 +361,13 @@ def test_overview_contract_with_pending_rules(tmp_path: Path) -> None:
         "test/registered/npu/test_npu_a.py",
     }
 
+    # The Coverage page's fourth card is AMD's "All Registrations": it sums
+    # backend_summary[*].total, and its caption sums backend_summary[*].disabled.
+    # Both derive from existing fields and must reconcile with the records, so
+    # the card never shows a number the Backend Summary table cannot explain.
+    assert sum(row["total"] for row in bs.values()) == record_count == 13
+    assert sum(row["disabled"] for row in bs.values()) == len(disabled) == 2
+
     # npu_only: separately counted, reconciles with headline
     npu_only = published["npu_only"]
     assert npu_only["enabled_files"] == 5

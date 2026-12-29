@@ -87,6 +87,11 @@ from typing import Any, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from collector.common.timeutil import UTC
+from collector.day0.ai_reports import (
+    AI_REPORTS_SOURCE,
+    attach_cause_fix,
+    load_ai_reports,
+)
 from collector.day0.config import (
     Day0Config,
     Day0ConfigError,
@@ -1812,6 +1817,98 @@ def _build_summary(
 # ---------------------------------------------------------------------------
 
 
+def _ci_images_block(
+    records: Sequence[Mapping[str, Any]],
+    stats: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Build the AMD-shaped CI-image selector payload from recipe images.
+
+    AMD's Day-0 image selector chooses which ROCm image's CI runs count. NPU
+    CI job records do not carry the Docker image they ran (the Nightly snapshot
+    only has workflow/hardware labels), so the selector is filled from the
+    cookbook recipes' parsed ``dockerImages`` for A3/A5 instead: each distinct
+    ``A3 · <tag>`` / ``A5 · <tag>`` recipe image is an option, and selecting it
+    filters the model rows that declare that image. CI results/status/summary
+    are NOT recomputed per image (there is no CI-image mapping); the page and
+    this payload state that explicitly. Missing recipe images are shown as
+    ``recipe 未声明`` in the model's Recipe image column and add no option.
+    """
+    grouped: dict[str, dict[str, Any]] = {}
+    models_with_image = 0
+    for record in records:
+        recipe = record.get("recipe") if isinstance(record.get("recipe"), Mapping) else {}
+        images = recipe.get("image") if isinstance(recipe.get("image"), Mapping) else {}
+        has_image = False
+        for hw in ("a3", "a5"):
+            image = images.get(hw) if isinstance(images.get(hw), Mapping) else {}
+            value = image.get("value")
+            if not isinstance(value, str) or not value.strip():
+                continue
+            value = value.strip()
+            has_image = True
+            key = f"{hw}:{value}"
+            entry = grouped.setdefault(
+                key,
+                {
+                    "key": key,
+                    "hardware": hw,
+                    "tag": value,
+                    "label": f"{hw.upper()} · {value}",
+                    "source": "recipe",
+                    "models": [],
+                },
+            )
+            model_key = str(record.get("key") or "")
+            if model_key and model_key not in entry["models"]:
+                entry["models"].append(model_key)
+        if has_image:
+            models_with_image += 1
+    images_list = sorted(
+        grouped.values(),
+        key=lambda item: (item["hardware"], item["tag"].casefold(), item["key"]),
+    )
+    readiness: dict[str, dict[str, Any]] = {}
+    for hw in ("a3", "a5"):
+        if stats is None:
+            readiness[hw] = {
+                "recipes_with_cells": None,
+                "recipes_with_image": None,
+                "recipes_missing_image": None,
+            }
+        else:
+            readiness[hw] = {
+                "recipes_with_cells": stats.get(f"recipes_with_{hw}_cells"),
+                "recipes_with_image": stats.get(f"npu_recipes_with_{hw}_image"),
+                "recipes_missing_image": stats.get(f"npu_recipes_missing_{hw}_image"),
+            }
+    pending = not images_list
+    if images_list:
+        note = (
+            "Recipe-declared A3/A5 images only. CI jobs in the Nightly snapshot do not carry "
+            "the Docker image they ran, so selecting an image filters the model rows that "
+            "declare it; CI results, statuses and summary cards are not recomputed per image. "
+            "Images are documentation claims, not registry checks."
+        )
+    elif stats is None:
+        note = "Recipe parser unavailable; no recipe image is claimed (pending)."
+    elif records:
+        note = "No matched model recipe declares an A3/A5 image (recipe 未声明); the selector stays pending."
+    else:
+        note = "Model list pending (P-01); no recipe image is claimed."
+    return {
+        "source": "recipe",
+        "selector_mode": "recipe_image_model_filter",
+        "images": images_list,
+        "default_image": "",
+        "pending": pending,
+        "models_with_image": models_with_image,
+        "models_without_image": max(0, len(records) - models_with_image),
+        "readiness": readiness,
+        "ci_image_mapping": "unavailable",
+        "note": note,
+    }
+
+
 def _recipe_parser_block(
     stats: Mapping[str, Any] | None,
     *,
@@ -2101,6 +2198,7 @@ def collect_day0(
     now: datetime | None = None,
     *,
     ci_jobs: Sequence[Mapping[str, Any]] | None = None,
+    ai_reports_dir: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Collect Day-0 recipe readiness, apply pending status rules and publish.
 
@@ -2120,6 +2218,14 @@ def collect_day0(
     required-cell coverage/statuses and the summary required-cell block pending
     even when CI pass-rate/status is computed. ``client`` is accepted for
     interface symmetry and is unused.
+
+    The CI-image selector is filled from the parsed cookbook recipe images
+    (A3/A5 tags + recipe-image readiness); CI jobs carry no image metadata, so
+    the selector filters models declaring a recipe image and does not recompute
+    CI results. Cause/Fix PRs and problems come from the CI Monitor AI reports
+    (``site_dir/api/nightly-ci/ai-report/`` or tracked ``ai-reports/``), mapped
+    to models by exact job id, multi-node case name, or registered test file
+    path; ``ai_reports_dir`` overrides the source directory for tests/operations.
 
     The document is written atomically to ``site_dir/api/day0/status.json`` and
     returned.
@@ -2316,6 +2422,37 @@ def collect_day0(
         summary = _empty_summary()
         available = False
 
+    # CI Monitor AI reports -> Cause/Fix PRs/problems per model (exact job
+    # id/case/test-file joins; no free-text model-name guessing).
+    if resolved_config.models:
+        ai_source, ai_warnings = load_ai_reports(
+            site_path,
+            at=generated_at,
+            ai_reports_dir=ai_reports_dir,
+        )
+        warnings.extend(ai_warnings)
+        if ai_warnings:
+            degraded = True
+    else:
+        ai_source = {
+            "source": AI_REPORTS_SOURCE,
+            "available": False,
+            "pending": True,
+            "source_dir": None,
+            "reports": [],
+            "dates": [],
+            "note": "Model list pending (P-01); Cause/Fix is not evaluated.",
+        }
+    cause_fix_summary, cause_fix_warnings = attach_cause_fix(
+        records, ai_source, at=generated_at
+    )
+    warnings.extend(cause_fix_warnings)
+    if cause_fix_warnings:
+        degraded = True
+
+    # CI image selector filled from parsed recipe A3/A5 images.
+    ci_images = _ci_images_block(records, stats)
+
     families: list[str] = []
     for record in records:
         if record["family"] not in families:
@@ -2331,6 +2468,26 @@ def collect_day0(
         ci_available=ci_available,
         prs_snapshot=prs_snapshot,
         tests_snapshot=tests_snapshot,
+    )
+    sources.update(
+        {
+            "ci_images_source": ci_images["source"],
+            "ci_images_count": len(ci_images["images"]),
+            "ci_images_selector_mode": ci_images["selector_mode"],
+            "ci_image_mapping": ci_images["ci_image_mapping"],
+            "models_with_recipe_image": ci_images["models_with_image"],
+            "models_without_recipe_image": ci_images["models_without_image"],
+            "ai_reports_source": cause_fix_summary["source"],
+            "ai_reports_available": cause_fix_summary["available"],
+            "ai_reports_pending": cause_fix_summary["pending"],
+            "ai_reports_dir": cause_fix_summary["source_dir"],
+            "ai_reports_dates": [
+                report["date"] for report in cause_fix_summary["reports"]
+            ],
+            "ai_reports_problems": cause_fix_summary["problems_total"],
+            "ai_reports_mapped_problems": cause_fix_summary["problems_mapped"],
+            "ai_reports_unmapped_problems": cause_fix_summary["problems_unmapped"],
+        }
     )
     p11_rule = resolved_config.required_rule == "model_hw_p11"
     if p11_rule:
@@ -2430,6 +2587,46 @@ def collect_day0(
         },
         "image": dict(resolved_config.image_policy),
         "checkpoint": dict(resolved_config.checkpoint_policy),
+        "ci_images": {
+            "source": ci_images["source"],
+            "selector_mode": ci_images["selector_mode"],
+            "ci_image_mapping": ci_images["ci_image_mapping"],
+            "model_filter": True,
+            "note": (
+                "Recipe-declared A3/A5 images fill AMD's CI image slot. CI jobs do not carry "
+                "image metadata; selecting an image filters model rows declaring it and does not "
+                "recompute CI results/status/summary. No CI image mapping is claimed."
+            ),
+        },
+        "cause_fix": cause_fix_summary["rules"],
+    }
+
+    modules_block = _modules_block(
+        resolved_config,
+        recipe_status=recipe_parser["status"],
+        ci_available=ci_available,
+        prs_available=prs_available,
+        tests_available=tests_available,
+    )
+    modules_block["ci_images"] = {
+        "status": (
+            "ready"
+            if ci_images["images"]
+            else (
+                "pending"
+                if (not resolved_config.models or recipe_parser["status"] == "unavailable")
+                else "unavailable"
+            )
+        ),
+        "pending": [],
+    }
+    modules_block["cause_fix"] = {
+        "status": (
+            "ready"
+            if (resolved_config.models and cause_fix_summary["available"])
+            else ("pending" if not resolved_config.models else "unavailable")
+        ),
+        "pending": [],
     }
 
     document: dict[str, Any] = {
@@ -2455,15 +2652,11 @@ def collect_day0(
         "sources": sources,
         "pending": pending,
         "pending_details": pending_details,
-        "modules": _modules_block(
-            resolved_config,
-            recipe_status=recipe_parser["status"],
-            ci_available=ci_available,
-            prs_available=prs_available,
-            tests_available=tests_available,
-        ),
+        "modules": modules_block,
         "rules": rules,
         "recipe_parser": recipe_parser,
+        "ci": ci_images,
+        "cause_fix": cause_fix_summary,
     }
     write_status(site_path, document)
     return document

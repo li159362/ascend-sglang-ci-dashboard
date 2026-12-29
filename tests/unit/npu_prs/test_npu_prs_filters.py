@@ -114,9 +114,13 @@ def test_merged_pr_uses_merged_at_in_shanghai_and_records_criteria() -> None:
         "created_at",
         "merged_at",
         "closed_at",
+        "updated_at",
         "labels",
         "criteria",
         "sections",
+        "coauthors",
+        "reviewers",
+        "merged_by",
     ]
     assert pr["number"] == 60924
     assert pr["repo"] == "sgl-project/sglang"
@@ -128,9 +132,15 @@ def test_merged_pr_uses_merged_at_in_shanghai_and_records_criteria() -> None:
     assert pr["created_at"] == "2026-12-20T01:00:00Z"
     assert pr["merged_at"] == "2026-12-23T17:30:00Z"
     assert pr["closed_at"] == "2026-12-23T17:30:00Z"
+    # make_pr defaults updated_at to the merged/closed timestamp; role fields
+    # stay null here and are filled for merged PRs by collector.npu_prs.roles.
+    assert pr["updated_at"] == "2026-12-23T17:30:00Z"
     assert pr["labels"] == ["npu", "documentation"]
     assert pr["criteria"] == ["label:npu"]
     assert pr["sections"] == []
+    assert pr["coauthors"] is None
+    assert pr["reviewers"] is None
+    assert pr["merged_by"] is None
     # 17:30 UTC Dec 23 is Dec 24 in Asia/Shanghai.
     assert item_merged_local_date(item) == date(2026, 12, 24)
 
@@ -231,6 +241,8 @@ def test_open_snapshot_includes_draft_and_bot_and_excludes_closed_or_merged() ->
     assert kept[0]["closed_at"] is None
     assert kept[0]["sections"] == []
     assert kept[0]["criteria"] == ["label:npu"]
+    assert kept[0]["updated_at"] == "2026-12-20T00:00:00Z"
+    assert kept[0]["coauthors"] is None and kept[0]["reviewers"] is None and kept[0]["merged_by"] is None
     assert kept[1]["draft"] is True
     assert kept[1]["author"] == "dependabot[bot]"
     assert kept[2]["author"] == "sglang-ci-bot"

@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ base_path }}/static/css/summary.css">
+{% endblock %}
+
+{% block content %}
+<!-- AMD Summary layout: header + Copy as image, one card per existing page,
+     "Needs attention" panel. Cards are filled by summary.js from the JSON the
+     Coverage, Nightly CI, Day-0 and NPU PRs pages already publish. -->
+<div id="sum-capture">
+  <div class="row mb-3" id="sum-header">
+    <div class="col">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+          <h1 class="display-5 mb-1"><i class="bi bi-grid-1x2"></i> SGLang Ascend NPU CI Summary</h1>
+          <p class="text-muted mb-0">Coverage, nightly CI, Day-0 models and NPU PRs on one page &mdash; each card opens the full view</p>
+        </div>
+        <button class="btn btn-outline-secondary btn-sm" id="sum-shot" onclick="copySummaryImage()" data-no-capture
+          title="Copy a picture of this page to paste into a chat or email (downloads a PNG where the browser cannot copy images)">
+          <i class="bi bi-image"></i> <span>Copy as image</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="sum-body">
+    <div class="row g-3" id="sum-cards">
+      <div class="col-xl-4 col-md-6">
+        <div class="card sum-card h-100" id="sum-coverage" data-title="Coverage">
+          <div class="card-header py-2">
+            <h6 class="mb-0"><a href="{{ base_path }}/coverage/" class="text-reset text-decoration-none"><i class="bi bi-bar-chart-steps"></i> Coverage</a></h6>
+            <span class="text-nowrap"><span class="badge sum-status bg-light text-muted border" id="sum-coverage-status">loading</span></span>
+          </div>
+          <div class="card-body py-2" id="sum-coverage-body">
+            <div class="text-muted"><span class="spinner-border spinner-border-sm"></span> Loading&hellip;</div>
+          </div>
+          <div class="card-footer bg-transparent py-1 sum-footer">
+            <span class="text-muted" id="sum-coverage-age"></span>
+            <a href="{{ base_path }}/coverage/" class="text-decoration-none sum-open">Open Coverage <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-xl-4 col-md-6">
+        <div class="card sum-card h-100" id="sum-nightly" data-title="Nightly CI">
+          <div class="card-header py-2">
+            <h6 class="mb-0"><a href="{{ base_path }}/nightly-ci/" class="text-reset text-decoration-none"><i class="bi bi-moon-stars"></i> Nightly CI</a></h6>
+            <span class="text-nowrap"><span class="badge sum-status bg-light text-muted border" id="sum-nightly-status">loading</span></span>
+          </div>
+          <div class="card-body py-2" id="sum-nightly-body">
+            <div class="text-muted"><span class="spinner-border spinner-border-sm"></span> Loading&hellip;</div>
+          </div>
+          <div class="card-footer bg-transparent py-1 sum-footer">
+            <span class="text-muted" id="sum-nightly-age"></span>
+            <a href="{{ base_path }}/nightly-ci/" class="text-decoration-none sum-open">Open Nightly CI <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-xl-4 col-md-6">
+        <div class="card sum-card h-100" id="sum-day0" data-title="Day-0">
+          <div class="card-header py-2">
+            <h6 class="mb-0"><a href="{{ base_path }}/day0/" class="text-reset text-decoration-none"><i class="bi bi-rocket-takeoff"></i> Day-0</a></h6>
+            <span class="text-nowrap"><span class="badge sum-status bg-light text-muted border" id="sum-day0-status">loading</span></span>
+          </div>
+          <div class="card-body py-2" id="sum-day0-body">
+            <div class="text-muted"><span class="spinner-border spinner-border-sm"></span> Loading&hellip;</div>
+          </div>
+          <div class="card-footer bg-transparent py-1 sum-footer">
+            <span class="text-muted" id="sum-day0-age"></span>
+            <a href="{{ base_path }}/day0/" class="text-decoration-none sum-open">Open Day-0 <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-xl-4 col-md-6">
+        <div class="card sum-card h-100" id="sum-npu-prs" data-title="NPU PRs">
+          <div class="card-header py-2">
+            <h6 class="mb-0"><a href="{{ base_path }}/npu-prs/" class="text-reset text-decoration-none"><i class="bi bi-git"></i> NPU PRs</a></h6>
+            <span class="text-nowrap"><span class="badge sum-status bg-light text-muted border" id="sum-npu-prs-status">loading</span></span>
+          </div>
+          <div class="card-body py-2" id="sum-npu-prs-body">
+            <div class="text-muted"><span class="spinner-border spinner-border-sm"></span> Loading&hellip;</div>
+          </div>
+          <div class="card-footer bg-transparent py-1 sum-footer">
+            <span class="text-muted" id="sum-npu-prs-age"></span>
+            <a href="{{ base_path }}/npu-prs/" class="text-decoration-none sum-open">Open NPU PRs <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mt-3" id="sum-attention-card">
+      <div class="card-header bg-dark text-white py-2 d-flex justify-content-between align-items-center gap-2">
+        <h6 class="mb-0"><i class="bi bi-flag"></i> Needs attention</h6>
+        <span class="d-flex align-items-center gap-2">
+          <span class="small" id="sum-attention-count"></span>
+          <button class="btn btn-outline-light btn-sm py-0" id="sum-attention-toggle" type="button" data-no-capture
+            data-bs-toggle="collapse" data-bs-target="#sum-attention-collapse"
+            aria-expanded="false" aria-controls="sum-attention-collapse">
+            <i class="bi bi-chevron-down"></i> <span>Show</span></button>
+        </span>
+      </div>
+      <div class="collapse" id="sum-attention-collapse">
+        <div class="card-body py-2" id="sum-attention">
+          <span class="text-muted small"><span class="spinner-border spinner-border-sm"></span> Loading&hellip;</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ base_path }}/static/js/summary.js"></script>
+{% endblock %}

@@ -45,10 +45,14 @@ import {
   renderRunKpis,
   renderWarnings,
   runDurationMinutes,
+  runFiltersActive,
   runKpiData,
+  runMatchesFilters,
+  runMatchesSearch,
   runMetaTitle,
   runMetrics,
   runPass,
+  runStatusBucket,
   runsForSelection,
   safeUrl,
   setActiveTimeZone,
@@ -2625,4 +2629,175 @@ test("hasAnyRuns checks summary runs and daily run counts", () => {
     true,
   );
   assert.equal(hasAnyRuns(null), false);
+});
+
+/* --- run search + status filter (FR-NC-12) -------------------------------- */
+
+test("run status buckets and filters classify runs from the status JSON", () => {
+  assert.equal(runStatusBucket(classifyRun({ conclusion: "success" })), "passed");
+  assert.equal(runStatusBucket(classifyRun({ conclusion: "failure" })), "failed");
+  assert.equal(runStatusBucket(classifyRun({ conclusion: "timed_out" })), "failed");
+  assert.equal(runStatusBucket(classifyRun({ conclusion: "startup_failure" })), "failed");
+  assert.equal(runStatusBucket(classifyRun({ conclusion: "skipped" })), "skipped");
+  assert.equal(runStatusBucket(classifyRun({ conclusion: "cancelled" })), "cancelled");
+  assert.equal(runStatusBucket(classifyRun({ status: "queued", conclusion: null })), "running");
+  assert.equal(runStatusBucket(classifyRun({ status: "in_progress", conclusion: null })), "running");
+  assert.equal(runStatusBucket(classifyRun({ ongoing: true, conclusion: "success" })), "running");
+  assert.equal(runStatusBucket(classifyRun({ conclusion: "action_required" })), "other");
+
+  const status = makeStatus();
+  const all = runsForSelection(status, "");
+  const ids = (filters) =>
+    all
+      .filter((run) => runMatchesFilters(status, run, filters))
+      .map((run) => run.run_id)
+      .sort((a, b) => a - b);
+  assert.deepEqual(ids({ status: "failed" }), [PR_FAIL, FAIL_RUN].sort((a, b) => a - b));
+  assert.deepEqual(ids({ status: "passed" }), [PASS_RUN, PR_PASS, IMAGE_RUN].sort((a, b) => a - b));
+  assert.deepEqual(ids({ status: "running" }), [PR_RUNNING]);
+  assert.deepEqual(ids({ status: "skipped" }), [INVALID_RUN]);
+  assert.deepEqual(ids({ status: "cancelled" }), [PR_CANCELLED]);
+  assert.equal(ids({ status: "all" }).length, all.length);
+  assert.equal(ids({ status: "not-a-filter" }).length, all.length);
+  assert.equal(ids({}).length, all.length);
+
+  assert.equal(runFiltersActive({}), false);
+  assert.equal(runFiltersActive({ search: "   " }), false);
+  assert.equal(runFiltersActive({ status: "all" }), false);
+  assert.equal(runFiltersActive({ status: "bogus" }), false);
+  assert.equal(runFiltersActive({ search: "x" }), true);
+  assert.equal(runFiltersActive({ status: "failed" }), true);
+});
+
+function classifyRun(overrides) {
+  return { run_id: 1, status: "completed", conclusion: "success", ongoing: false, ...overrides };
+}
+
+test("run search matches id, number, date, commit, status, workflow and multiple tokens", () => {
+  const status = makeStatus();
+  const all = runsForSelection(status, "");
+  const run = all.find((item) => item.run_id === PR_FAIL);
+  assert.ok(run);
+  run.head_sha = "abc1234def567890abc1234def567890abc1234d";
+  const matches = (search) =>
+    all.filter((item) => runMatchesSearch(status, item, search)).map((item) => item.run_id);
+
+  assert.equal(matches("").length, all.length);
+  assert.equal(matches("   ").length, all.length);
+  assert.deepEqual(matches(String(PR_FAIL)).sort((a, b) => a - b), [PR_FAIL]);
+  assert.deepEqual(matches("#44"), [PR_FAIL]);
+  assert.deepEqual(matches("#51104597001"), [PR_FAIL]);
+  assert.deepEqual(matches("abc1234"), [PR_FAIL]);
+  assert.deepEqual(matches("ABC1234"), [PR_FAIL]);
+  assert.deepEqual(matches("partial-sha"), []);
+  for (const date of ["2026-12-24", "12/24", "12-24"]) {
+    const found = matches(date);
+    assert.ok(found.includes(PR_FAIL), date);
+    assert.ok(found.includes(FAIL_RUN), date);
+    assert.ok(found.includes(PR_PASS), date);
+    assert.ok(!found.includes(PR_RUNNING), date);
+  }
+  assert.deepEqual(matches("failed").sort((a, b) => a - b), [PR_FAIL, FAIL_RUN].sort((a, b) => a - b));
+  assert.deepEqual(matches("failure").sort((a, b) => a - b), [PR_FAIL, FAIL_RUN].sort((a, b) => a - b));
+  assert.deepEqual(matches("passed").sort((a, b) => a - b), [PASS_RUN, PR_PASS, IMAGE_RUN].sort((a, b) => a - b));
+  assert.deepEqual(matches("running"), [PR_RUNNING]);
+  assert.deepEqual(matches("in_progress"), [PR_RUNNING]);
+  assert.deepEqual(matches("skipped"), [INVALID_RUN]);
+  assert.deepEqual(matches("cancelled"), [PR_CANCELLED]);
+  // Workflow/line metadata comes from the snapshot's status JSON.
+  assert.deepEqual(
+    matches("nightly-test-npu").sort((a, b) => a - b),
+    [PASS_RUN, FAIL_RUN, INVALID_RUN].sort((a, b) => a - b),
+  );
+  assert.deepEqual(
+    matches("nightly-pr-test-npu").sort((a, b) => a - b),
+    [PR_CANCELLED, PR_RUNNING, PR_FAIL, PR_PASS].sort((a, b) => a - b),
+  );
+  assert.deepEqual(
+    matches("nightly pr test").sort((a, b) => a - b),
+    [PR_CANCELLED, PR_RUNNING, PR_FAIL, PR_PASS].sort((a, b) => a - b),
+  );
+  assert.deepEqual(matches("pr").sort((a, b) => a - b), [PR_CANCELLED, PR_RUNNING, PR_FAIL, PR_PASS].sort((a, b) => a - b));
+  // Multiple terms must all match (AND, not OR).
+  assert.deepEqual(matches("failed nightly-pr"), [PR_FAIL]);
+  assert.deepEqual(matches("failed nightly-test"), [FAIL_RUN]);
+  assert.deepEqual(matches("no-such-run"), []);
+});
+
+test("overview rows, default selection and empty states honour run search/status filters", () => {
+  const status = makeStatus();
+  const failedRows = overviewRows(status, { status: "failed" });
+  assert.deepEqual(
+    failedRows.map((row) => row.run.run_id).sort((a, b) => a - b),
+    [PR_FAIL, FAIL_RUN].sort((a, b) => a - b),
+  );
+  assert.ok(failedRows.every((row) => row.kind === "run"));
+  // Placeholders for missed/pending slots are not runs, so a filter hides them.
+  assert.ok(overviewRows(status, {}).some((row) => row.kind === "placeholder"));
+  assert.ok(!overviewRows(status, { status: "passed" }).some((row) => row.kind === "placeholder"));
+  assert.ok(!overviewRows(status, { search: "failed" }).some((row) => row.kind === "placeholder"));
+  // Searches match runs only; a missed-slot date alone is not a result.
+  assert.deepEqual(overviewRows(status, { search: "12/20" }), []);
+
+  const searched = overviewRows(status, { search: "#2500" });
+  assert.equal(searched.length, 1);
+  assert.equal(searched[0].run.run_id, FAIL_RUN);
+  assert.equal(searched[0].run.date, "2026-12-24");
+  assert.equal(searched[0].run.lineId, "npu_nightly");
+  assert.equal(searched[0].selected, false);
+  // Searches over overview rows see the same Beijing date/workflow metadata
+  // the row renders (raw status runs carry neither, so the helper enriches).
+  const dateRows = overviewRows(status, { search: "12/24" });
+  assert.deepEqual(
+    dateRows.map((row) => row.run.run_id).sort((a, b) => a - b),
+    [FAIL_RUN, PR_FAIL, PR_PASS].sort((a, b) => a - b),
+  );
+  const lineRows = overviewRows(status, { search: "nightly-test-npu" });
+  assert.deepEqual(
+    lineRows.map((row) => row.run.run_id).sort((a, b) => a - b),
+    [INVALID_RUN, FAIL_RUN, PASS_RUN].sort((a, b) => a - b),
+  );
+
+  // Default selection follows the rendered (filtered) overview order.
+  assert.equal(pickDefaultRun(status, "", { status: "failed" }).run_id, FAIL_RUN);
+  assert.equal(pickDefaultRun(status, "", { status: "passed" }).run_id, PR_PASS);
+  assert.equal(pickDefaultRun(status, "", { status: "cancelled" }).run_id, PR_CANCELLED);
+  assert.equal(pickDefaultRun(status, "", { status: "skipped" }).run_id, INVALID_RUN);
+  assert.equal(pickDefaultRun(status, "", { search: "51104597003" }).run_id, PR_RUNNING);
+  assert.equal(pickDefaultRun(status, "npu_image", { status: "failed" }), null);
+  assert.equal(pickDefaultRun(status, "", { search: "no-such-run" }), null);
+
+  const html = renderDailyOverviewRows(status, { status: "failed", selectedRunId: FAIL_RUN });
+  assert.match(html, /data-run-id="51104596975"/);
+  assert.match(html, /data-run-id="51104597001"/);
+  assert.doesNotMatch(html, /data-run-id="51104596976"/);
+  assert.doesNotMatch(html, /data-run-id="51104597002"/);
+  assert.doesNotMatch(html, /run-row--placeholder/);
+  assert.match(html, /rowspan="2"/);
+  assert.match(html, /class="run-row selected"/);
+
+  const empty = renderDailyOverviewRows(status, { search: "no-such-run" });
+  assert.match(empty, /No runs match the current search \/ status filters\./);
+  assert.match(empty, /colspan="9"/);
+  assert.doesNotMatch(empty, /data-run-id=/);
+  // The query is never echoed into HTML; the empty state is static text.
+  const evil = renderDailyOverviewRows(status, { search: "<script>alert(1)</script>" });
+  assert.match(evil, /No runs match the current search \/ status filters\./);
+  assert.ok(!evil.includes("<script>alert(1)</script>"));
+  assert.ok(!evil.includes("<script>alert(1)</script>".replace("<", "&lt;")) || !evil.includes("<script>"));
+
+  // Line + filter empties report the right reason.
+  assert.match(
+    renderDailyOverviewRows(status, { selectedLine: "npu_image", status: "failed" }),
+    /No runs match the current search \/ status filters\./,
+  );
+  assert.match(
+    renderDailyOverviewRows(status, { selectedLine: "line_missing", status: "failed" }),
+    /No scheduled runs for the selected line in this window yet\./,
+  );
+  // An empty window still says there are no runs, not that a filter hid them.
+  assert.match(
+    renderDailyOverviewRows({ health: { daily: [] } }, { status: "failed" }),
+    /No scheduled runs found\./,
+  );
 });

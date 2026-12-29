@@ -707,3 +707,10 @@ bucket: "month"
 - **2026-12-26 Cookbook/NPU tests/PRs 追加**：`recipe.cookbook_url`/`cookbook_urls` = docs.sglang.io cookbook 页面（12/13；Moonlight null），`recipe.source_url`/`source_urls` = GitHub recipe 文件（仅匹配到 recipe 时）；`model.tests` = 注册 NPU 测试文件列表 + `scheduled`（定义见 `05-decisions.md` §10）；`model.prs` = `{total, merged, open, items, available, pending}`，身份 `label:npu`、标题别名归属、base-only 多模型、1 年 merged+open（见 §9）；`modules.tests`/`modules.prs` ready/pending；缺失源 → warning + pending/null，不造假 0。
 
 - **2026-12-26 P-11 追加**：`ci.hardware_matrix` / `coverage_matrix` 为硬件 cells（有序 A2/A3/A5），字段含 `hardware/recipe/recipe_cells/recipe_cells_filtered_out/required/status/covered/dedicated/shared/tests/jobs/verified`；`required_rule=model_hw_p11`、`required_cells_provisional=true`；`summary.required_cells` 为整数 + `required_cells_detail`（covered/missing/shared_only/passing/failing/not_required）；`rules.required_cells.variant_filter` 记录 DeepSeek-V4 Flash/Pro 的 variant 过滤；Nightly `config/nightly_ci.yml` per-line `multi_node_hardware` 用于多机硬件归属。
+
+### 3.7 2026-12-29 字段扩展
+
+- **AI report**：`prs[]` 增加 `workflow`（主 workflow api_name）与 `workflows[]`（来源 problem 的 workflows）；`issue_comments[]`（author/url/body；bot 评论排除）与 `issue_comments_meta`；`generated_by`/`validation` 保持。
+- **NPU PRs**：`coauthors[]`、`reviewers[]`、`merged_by`、`updated_at`、`role_metadata`（requests/truncated/errors）；缓存 `data/cache/npu-prs/pr-roles.json`；缺失诚实 `—`。
+- **Day-0**：`ci.images[]`（recipe image/readiness/model counts）；`cause_fix`/per-model cause/fix PR badges（由 `collector/day0/ai_reports.py` 从 tracked `ai-reports/` 读取；exact job id / multi-node case / exact test file 映射；未映射不猜）。
+- **Summary**：只读既有 4 页 JSON，无新 API；新增 `/summary/`。

@@ -26,7 +26,7 @@ from scripts.build_site import build_site, load_app_config
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WEB_DIR = REPO_ROOT / "web"
 APP_CONFIG_PATH = REPO_ROOT / "config" / "app.yml"
-ENABLED_PAGES = ("coverage", "nightly-ci", "day0", "npu-prs")
+ENABLED_PAGES = ("summary", "coverage", "nightly-ci", "day0", "npu-prs")
 BANNER_TEXT = (
     "This is a static snapshot. Data auto-updates every 20 minutes. "
     "Please reach out to the CI dashboard owner for any question."
@@ -215,17 +215,13 @@ def test_served_shell_nav_states_and_root_redirect(
             in html
         )
         assert html.count('aria-current="page"') == 1
-        assert (
-            len(
-                re.findall(
-                    r'<span class="nav-link disabled" aria-disabled="true" title="Coming soon">',
-                    html,
-                )
-            )
-            == 4
-        )
-        for label in ("Summary", "Benchmarks", "Docker Images", "Runner Health"):
-            assert f"</i> {label}<span" in html
+        # The five-page navbar has no disabled "Coming soon" tabs and none of
+        # the removed Benchmarks / Docker Images / Runner Health entries.
+        assert 'title="Coming soon"' not in html
+        for label in ("Summary", "Coverage", "Nightly CI", "Day-0", "NPU PRs"):
+            assert label in html
+        for removed in ("href=\"/benchmarks/\"", "href=\"/docker-images/\"", "href=\"/runner-health/\""):
+            assert removed not in html
 
 
 def test_served_shell_supports_project_pages_base_path(
@@ -246,6 +242,7 @@ def test_served_shell_supports_project_pages_base_path(
         in html
     )
     for href in (
+        f"{prefix}/summary/",
         f"{prefix}/coverage/",
         f"{prefix}/nightly-ci/",
         f"{prefix}/day0/",

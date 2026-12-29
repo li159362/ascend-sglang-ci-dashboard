@@ -221,3 +221,13 @@ ew；R6b87cc72（test_npu_eplb...::test_gsm8k，attempts 2，0.82<0.86）last pa
 - **2026-12-29**: 12/28 UTC report (issue #2) published as **partial** (run 52332886488 in_progress; 3 failed jobs → 3 test problems; fix PR #62322; no suspects; LOW); history bug fixed to use per-problem job bases; partial marker added. Later UTC fix `1fb11e1` was superseded by user final decision: **all display times Beijing (Asia/Shanghai, UTC+8)**, page/report/issue date = Beijing date; `3fb2bdd` implements it; issues re-dated #1=2026-12-28, #2=2026-12-29; run #2521 finished → #2 refreshed to 5 problems.
 
 - **2026-12-29 multi-workflow**: AI analysis now covers both `nightly-test-npu.yml` and `nightly-pr-test-npu.yml` by Beijing day (`cli day`, `day-facts-v1`, `workflows[]`/`runs[]`); backfilled 12/28 (#1: 5 problems incl nightly-pr `R645ef31d`; #59149 withdrawn because Rcd40d610 was already failing from 12/25) and 12/29 (#2: 5 problems, fix #62322); page Daily Report lists workflows.
+
+## 14. 2026-12-29 用户逐项确认的后续范围（非业务项）
+
+- AI：只分析两条测试 workflow 的 scheduled/main；不分析 Docker 镜像线/PR 触发 run；不回填历史；做每小时检查、有变化才分析的自动化（微信/定时先禁用）；evidence-only 打底 + 深度按问题并行补充 + 合并 + 时间线 gate；深度不设硬上限（GitHub job 超时兜底）；AI 卡片补 workflow 过滤 + issue 评论，不补作者 Jobs/Days；本地深度结果先不发布。
+- Coverage：card4 改 All Registrations；headline 保持现状（真实覆盖率等 P-06/P-07）。
+- Day-0：补 CI image + Cause/Fix；其余业务槽位保持 pending。
+- NPU PRs：补 Co-authors/Reviewers/Merged/Updated。
+- Nightly：补 run 搜索+状态筛选；不做全量日志回填，不做 30d/Copy/CSV/实时 Status。
+- 页面：新增 Summary（AMD 风格，仅现有 4 页数据）；移除 Benchmarks/Docker Images/Runner Health 页签。
+- AI 自动化实现：bot `.github/workflows/npu-ci-ai-automation.yml`（schedule 注释禁用；手动 dispatch；secrets 不入库）；`npu_ci_bot/{automation,deep,timeline,opencode_runtime}.py`；详见 bot `docs/ai-automation.md`。
