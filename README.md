@@ -55,10 +55,11 @@ NVIDIA pipelines were added; Coverage's NVIDIA test comparison and real PR/commi
 
 ### 2026-12-28 Phase 3 AI report modules (dashboard side)
 
-The bot repo (`li159362/ascend-sglang-ci-bot`) publishes one CI Monitor daily issue per UTC day and exports
-report JSON; the dashboard only reads those files and never generates AI text, comments on PRs, reruns or
-dispatches anything. Source files are tracked in `ai-reports/`; `scripts/build_site.py` copies them to
-`site/api/nightly-ci/ai-report/` on local build and deploy (`site/` itself stays untracked):
+The bot repo (`li159362/ascend-sglang-ci-bot`) publishes one CI Monitor daily issue per Beijing day
+(`Asia/Shanghai`, UTC+8) and exports report JSON; the dashboard only reads those files and never generates AI
+text, comments on PRs, reruns or dispatches anything. Source files are tracked in `ai-reports/`;
+`scripts/build_site.py` copies them to `site/api/nightly-ci/ai-report/` on local build and deploy (`site/`
+itself stays untracked):
 
 - `index.json` — published dates (newest first), `latest`, `source_issue_repo` and each date's bot issue
   metadata (`number`, `url`, `status`, `updated_at`).
@@ -81,19 +82,27 @@ The page fetches `index.json` and the selected report (tries `ai-report-<date>.j
   is limited to inline code, bold and http(s) links; everything is escaped first.
 - **CI Failures by PR Author** — two-column board built from `board.authors`; empty authors keep the honest
   empty state. No per-author job/day counts are invented (the contract has none).
-- **UTC run-day grouping + report auto-follow** — the Daily Run Overview groups run rows by each run's
-  **UTC day** from `created_at` (e.g. `12/28 Mon UTC` = run 52332886488; `12/27 Sun UTC` = run 52134850847),
-  not by the snapshot's Asia/Shanghai day; placeholder rows use their slot's UTC day. Selecting a run (or the
-  default latest run) auto-selects and loads that run's UTC-day report/issue and moves both date pickers;
-  a manual picker choice is kept until the run changes. The `Daily report` link and job-table Cause PR /
-  In-flight fix mapping use the same UTC day (the report plus the next day's report for jobs finishing after
-  UTC midnight). A UTC day without a report keeps an honest pending/empty state (selector shows
-  `YYYY-MM-DD (UTC) — no report`) instead of another day's report.
-- **Selectors / labels** — Daily Report and PR date selectors are labelled `(UTC)`; the PR filter label, issue
-  link title, selected-run badge and overview date cells all name UTC.
+- **Beijing/Asia/Shanghai run-day grouping + report auto-follow** — all user-facing dates and times are
+  Beijing time (`Asia/Shanghai`, UTC+8). The Daily Run Overview groups run rows by each run's Beijing local
+  day from `created_at` (e.g. `12/28 Mon CST` = run 52134850847, 2026-12-27T16:05Z; `12/29 Tue CST` = run
+  52332886488, 2026-12-28T16:06Z); placeholder rows use their slot's `local_date` (else `scheduled_at` in
+  UTC+8). Selecting a run (or the default latest run) auto-selects and loads that run's local-day
+  report/issue and moves both date pickers; a manual picker choice is kept until the run changes. The
+  `Daily report` link and job-table Cause PR / In-flight fix mapping use the same local day (the report plus
+  the next day's report for jobs finishing after local midnight). A local day without a report keeps an
+  honest pending/empty state (selector shows `YYYY-MM-DD · Asia/Shanghai (UTC+8) — no report`) instead of
+  another day's report.
+- **Time zone lock** — the Nightly page always renders Beijing time: the shared timezone selector is locked
+  to a single `Beijing time (UTC+8)` option on this page (the viewer's saved preference is restored so the
+  other pages keep their zone). Last Updated, run/job tooltips, report snapshot/updated stamps and issue
+  comment timestamps all show `GMT+8`.
+- **Selectors / labels** — Daily Report and PR date selectors are labelled `Asia/Shanghai (UTC+8)`; the PR
+  filter label, issue link title, selected-run badge (`YYYY-MM-DD CST`) and overview date cells (`12/29 Tue
+  CST`, title `YYYY-MM-DD (Asia/Shanghai, UTC+8)`) name Beijing time.
 - **Job table** — failed jobs map to report problems by GitHub job id; cause/exposed and fix/fix-candidate PRs
   render as AMD-style badges (closed fixes hidden, gates kept as `gate`), otherwise an em dash with an honest
-  tooltip. Overview date cells link to their UTC report when published (placeholder-only dates stay pending).
+  tooltip. Overview date cells link to their local-day report when published (placeholder-only dates stay
+  pending).
 - Dates without a report, an absent/unreadable index, `prs: []` and `board.authors: []` stay honest
   pending/empty; no PR, issue, count or date is fabricated.
 
@@ -107,19 +116,29 @@ not committed. The builder is `scripts/build_ai_report_index.py` (accepts both n
 the live `site/` export when present).
 
 
-**Live data (2026-12-28)**: bot issue #1 — <https://github.com/li159362/ascend-sglang-ci-bot/issues/1> (`[CI Monitor] NPU Daily Report - 2026-12-27`, label `ci-monitor`); exported `ai-reports/ai-report-2026-12-27.json` + `ai-reports/index.json`; 4 problems; Cause candidate PR #59149 (merged, LOW confidence, author `xiedeyantu`), `board.authors` 1 author (no fix PR). **Model note**: user asked to test DeepSeek-V4.1-Flash via 火山AI网关; the local OpenCode config currently has no Volcano provider and the free/flash runs hung, so issue #1 used the existing `deepseek/deepseek-v4-pro` notes. Rerun `draft`/`publish` with the Volcano model once the user provides the provider config; issue #1 is idempotently PATCHed and `ai-reports/` refreshed.
+**Live data**: root republishes the bot issues/exports on the final Beijing-date scheme: issue #1
+`[CI Monitor] NPU Daily Report - 2026-12-28` (4 problems, cause PR #59149 by `xiedeyantu`) =
+`ai-reports/ai-report-2026-12-28.json`; issue #2 `[CI Monitor] NPU Daily Report - 2026-12-29` (3 partial
+problems, fix PR #62322 by `EdwardXuy`) = `ai-reports/ai-report-2026-12-29.json`; `index.json` dates
+`2026-12-29, 2026-12-28`. **Model note**: user asked to test DeepSeek-V4.1-Flash via 火山AI网关; the local
+OpenCode config currently has no Volcano provider and the free/flash runs hung, so issue #1 used the
+existing `deepseek/deepseek-v4-pro` notes. Rerun `draft`/`publish` with the Volcano model once the user
+provides the provider config; issue #1 is idempotently PATCHed and `ai-reports/` refreshed.
 
-**Verification (2026-12-29 UTC-date fix)**: `pytest` **1082 passed, 4 skipped**; Node **88 passed**
+**Verification (2026-12-29 Beijing-time fix)**: `pytest` **1082 passed, 4 skipped**; Node **88 passed**
 (`nightly-render` 47, `nightly-ai-report` 17, `npu-prs-render` 24);
-`scripts/build_ai_report_index.py --check` passes on the live export (`ai-report-2026-12-27.json` +
-`ai-report-2026-12-28.json` + `index.json`, issues #1/#2). UTC regression coverage: `overviewRows` groups
-run 52134850847 under UTC 12/27 and run 52332886488 under UTC 12/28 even though the snapshot files them
-under local 12/28 and 12/29; `followedReportForRun`/`runReportTarget` map each run to its UTC
-report/issue (#1 for 12/27, #2 for 12/28) and keep an unpublished UTC day pending; a headless-Chrome smoke
-**19/19** drives the real `ai-reports/` through the UI: default run auto-follows 12/28/issue #2, selecting
-run 52134850847 auto-follows 12/27/issue #1, selecting 52332886488 returns to 12/28, job badges map
-(#59149 / #62322), UTC-labelled selectors/date cells, manual date switch, and a pending UTC 12/26 run.
-Evidence (screenshots/logs) is under `.superpowers/phase3/` (gitignored).
+`scripts/build_ai_report_index.py --check` passes on the tracked export (`ai-reports/`; currently still the
+pre-republish 12/27 + 12/28 pair until root republishes 12/28 + 12/29 — the check is date-agnostic).
+Regression coverage: `overviewRows` groups run 52134850847 (2026-12-27T16:05Z) under Beijing 12/28 and run
+52332886488 (2026-12-28T16:06Z) under Beijing 12/29; `followedReportForRun`/`runReportTarget` map
+52134850847 → 2026-12-28/issue #1 and 52332886488 → 2026-12-29/issue #2 (and keep an unpublished Beijing day
+pending); a headless-Chrome smoke **23/23** drives the real report contents remapped to the final
+12/28(#1)/12/29(#2) exports through the UI: default run auto-follows 12/29/issue #2, selecting run
+52134850847 auto-follows 12/28/issue #1, selecting 52332886488 returns to 12/29, job badges map (#59149 /
+#62322), selectors/date cells label `Asia/Shanghai (UTC+8)`/`CST`, the timezone selector is locked to
+Beijing with a saved `utc` preference restored, Last Updated/report stamps show `GMT+8`, manual date
+switch works, and a pending Beijing 12/27 run stays pending. Evidence (screenshots/logs) is under
+`.superpowers/phase3/` (gitignored).
 
 ## Scope
 
@@ -535,11 +554,13 @@ site/                 generated static site + API JSON (gitignored)
   `npu_nightly_pr` 28 expected / 26 met / 2 missed (local 2026-12-11 04:00 and 2026-12-12 04:00) / 0
   pending; `npu_image` 14 expected / 13 met / 0 missed / 1 pending (local 2026-12-24 22:00). 7-day:
   `npu_nightly` 7/7; `npu_nightly_pr` 14/14; `npu_image` 7 expected / 6 met / 0 missed / 1 pending.
-- **Dates**: snapshot files/matrix/trend use the snapshot's `Asia/Shanghai` grouping; the **Daily Run
-  Overview rows, AI report/issue dates, report selectors, run report link and job Cause/In-flight mapping use
-  each run's UTC day** (`created_at` in UTC, labelled UTC) — the 2026-12-29 UTC-date fix. A cross-midnight
-  run belongs to its UTC start date for overview/report mapping; matrix columns and the Pass Rate trend are
-  unchanged by this fix.
+- **Dates**: **all user-facing times/dates are Beijing time (`Asia/Shanghai`, UTC+8)** — final rule
+  (2026-12-29). Daily Run Overview rows/date cells, AI report/issue dates, report/PR selectors, the run report
+  link and job Cause/In-flight mapping use each run's Beijing local day (`created_at` in UTC+8): run
+  52134850847 (2026-12-27T16:05Z) → 12/28 / issue #1; run 52332886488 (2026-12-28T16:06Z) → 12/29 / issue #2.
+  The Nightly page locks the shared timezone selector to Beijing (UTC+8) and renders every timestamp in
+  Beijing time; the viewer's saved zone preference is restored for the other pages. A cross-midnight run
+  belongs to its Beijing start date. Matrix/trend keep the snapshot's Asia/Shanghai days (same zone).
 - **Pass rate**: completed valid scheduled runs only, `passed / (passed + failed)`; in-progress and
   cancelled runs are excluded from the denominator. A Daily Run Overview row is one run, so its Pass Rate
   is 100.0% / 0.0% (running while in progress, `—` when cancelled/invalid); the selected-run KPI uses the

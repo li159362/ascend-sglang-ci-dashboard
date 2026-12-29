@@ -1278,11 +1278,34 @@ test("lineRuns, runsForSelection and pickLatestValidRun order scheduled runs new
     [FAIL_RUN, PASS_RUN, INVALID_RUN],
   );
   assert.ok(nightly.every((run) => run.lineId === "npu_nightly"));
-  // run.date is the UTC day (used for overview/report mapping); sourceDate
-  // keeps the snapshot's local day for the health.daily block lookup.
+  // run.date is the Beijing/Asia/Shanghai day (used for overview/report
+  // mapping); sourceDate keeps the snapshot's day for the health.daily block.
   const failRun = nightly.find((run) => run.run_id === FAIL_RUN);
-  assert.equal(failRun.date, "2026-12-23");
+  assert.equal(failRun.date, "2026-12-24");
   assert.equal(failRun.sourceDate, "2026-12-24");
+  // run 52134850847 is 2026-12-27T16:05Z -> Beijing 2026-12-28.
+  assert.equal(
+    lineRuns(
+      {
+        health: {
+          daily: [
+            {
+              date: "2026-12-28",
+              workflows: {
+                npu_nightly: {
+                  runs: [
+                    makeRun(52134850847, 2513, { created_at: "2026-12-27T16:05:34Z" }),
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      },
+      "npu_nightly",
+    )[0].date,
+    "2026-12-28",
+  );
   assert.equal(pickLatestValidRun(nightly).run_id, FAIL_RUN);
 
   const pr = runsForSelection(status, "npu_nightly_pr");
@@ -1313,9 +1336,9 @@ test("lineRuns, runsForSelection and pickLatestValidRun order scheduled runs new
 
 test("pickDefaultRun follows the rendered overview order for the line filter", () => {
   const status = makeStatus();
-  // With UTC grouping the newest run is PR_FAIL (created 2026-12-24T08:05Z);
-  // the nightly FAIL_RUN was created 2026-12-23T16:05Z and sorts under 12/23.
-  assert.equal(pickDefaultRun(status, "").run_id, PR_FAIL);
+  // Beijing/Asia/Shanghai grouping matches the snapshot's local days: the 12/24
+  // row starts with the nightly FAIL_RUN (12/23T16:05Z -> local 12/28 style).
+  assert.equal(pickDefaultRun(status, "").run_id, FAIL_RUN);
   assert.equal(pickDefaultRun(status, "npu_nightly").run_id, FAIL_RUN);
   assert.equal(pickDefaultRun(status, "npu_nightly_pr").run_id, PR_FAIL);
   assert.equal(pickDefaultRun(status, "npu_image").run_id, IMAGE_RUN);
@@ -1332,20 +1355,20 @@ test("overviewRows lists one row per run plus scheduled/missed placeholders in d
   assert.deepEqual(
     rows.map((row) => `${row.date}:${row.lineId}:${row.kind === "run" ? row.run.run_id : row.reason}`),
     [
-      // Rows are grouped by each run's UTC day (created_at), not the snapshot
-      // local entry date: e.g. FAIL_RUN (12/23T16:05Z) sits under 12/23 UTC
-      // even though the snapshot filed it under local 12/24; the missed 12/20
-      // local slot (12/19T16:00Z) sits under 12/19 UTC.
+      // Rows are grouped by each run's Beijing/Asia/Shanghai day (created_at
+      // in UTC+8), matching the snapshot's local entry date: FAIL_RUN
+      // (12/23T16:05Z) is local 12/24; the missed 12/20 local slot
+      // (12/19T16:00Z) sits under 12/20.
+      "2026-12-24:npu_nightly:51104596975",
       "2026-12-24:npu_nightly_pr:51104597001",
+      "2026-12-24:npu_nightly_pr:51104597002",
       "2026-12-24:npu_image:scheduled",
-      "2026-12-23:npu_nightly:51104596975",
-      "2026-12-23:npu_nightly_pr:51104597002",
+      "2026-12-23:npu_nightly:51104596976",
       "2026-12-23:npu_nightly_pr:51104597003",
       "2026-12-23:npu_image:51104597000",
-      "2026-12-22:npu_nightly:51104596976",
-      "2026-12-21:npu_nightly_pr:51104597004",
-      "2026-12-20:npu_nightly:51104596990",
-      "2026-12-19:npu_nightly:missed",
+      "2026-12-22:npu_nightly_pr:51104597004",
+      "2026-12-21:npu_nightly:51104596990",
+      "2026-12-20:npu_nightly:missed",
     ],
   );
   const selected = rows.filter((row) => row.selected);
@@ -1366,7 +1389,7 @@ test("overviewRows lists one row per run plus scheduled/missed placeholders in d
 
   const missedPlaceholder = rows.find((row) => row.kind === "placeholder" && row.reason === "missed");
   assert.equal(missedPlaceholder.lineId, "npu_nightly");
-  assert.equal(missedPlaceholder.date, "2026-12-19");
+  assert.equal(missedPlaceholder.date, "2026-12-20");
   assert.equal(missedPlaceholder.missed, 1);
   assert.match(missedPlaceholder.missedDetails, /2026\/12\/20 GMT\+8 00:00:00/);
   assert.equal(missedPlaceholder.workflowUrl, WORKFLOW_URLS.npu_nightly);
@@ -1389,23 +1412,23 @@ test("renderDailyOverviewRows renders AMD's nine columns, rowspan dates, Run col
     now: NOW_RUNNING,
   });
   const dateCells = html.match(/<td rowspan="\d+" class="overview-date">[\s\S]*?<\/td>/g) || [];
-  // UTC grouping: 12/24 has PR_FAIL + the image placeholder (rowspan 2);
-  // 12/23 has FAIL_RUN + two PR runs + IMAGE_RUN (rowspan 4); then 12/22,
-  // 12/21, 12/20 and the 12/19 missed-slot placeholder.
-  assert.equal(dateCells.length, 6);
-  assert.match(dateCells[0], /rowspan="2"/);
+  // Beijing/Asia/Shanghai grouping: 12/24 has FAIL_RUN + PR_FAIL + PR_PASS +
+  // the image placeholder (rowspan 4); 12/23 has PASS_RUN + PR_RUNNING +
+  // IMAGE_RUN (rowspan 3); then 12/22, 12/21 and the 12/20 missed placeholder.
+  assert.equal(dateCells.length, 5);
+  assert.match(dateCells[0], /rowspan="4"/);
   assert.match(dateCells[0], /datetime="2026-12-24"/);
   assert.match(dateCells[0], /12\/24/);
   assert.match(dateCells[0], /Thu/);
-  assert.match(dateCells[0], /title="2026-12-24 \(UTC\)"/);
-  assert.match(dateCells[0], /<span class="text-muted small">UTC<\/span>/);
+  assert.match(dateCells[0], /title="2026-12-24 \(Asia\/Shanghai, UTC\+8\)"/);
+  assert.match(dateCells[0], /<span class="text-muted small">CST<\/span>/);
   // AMD's date cell carries the daily-report icon slot; no report -> pending icon.
   assert.match(dateCells[0], /report-date-badge is-pending/);
   assert.match(dateCells[0], /CI Monitor daily report pending/);
   assert.match(dateCells[0], /bi-journal-text/);
-  assert.match(dateCells[1], /rowspan="4"/);
+  assert.match(dateCells[1], /rowspan="3"/);
   assert.match(dateCells[1], /datetime="2026-12-23"/);
-  assert.match(dateCells[1], /UTC/);
+  assert.match(dateCells[1], /CST/);
   assert.equal((html.match(/<tr class="run-row/g) || []).length, 10);
   assert.equal((html.match(/data-run-id="/g) || []).length, 8);
 
@@ -1414,8 +1437,8 @@ test("renderDailyOverviewRows renders AMD's nine columns, rowspan dates, Run col
   assert.doesNotMatch(failRow, / selected/);
   assert.match(failRow, /Nightly Test \(NPU\)/);
   assert.match(failRow, /data-line-id="npu_nightly"/);
-  // FAIL_RUN was created 2026-12-23T16:05Z: it belongs to the 12/23 UTC row.
-  assert.match(failRow, /data-date="2026-12-23"/);
+  // FAIL_RUN was created 2026-12-23T16:05Z: Beijing local day is 12/24.
+  assert.match(failRow, /data-date="2026-12-24"/);
   assert.match(failRow, /data-valid="true"/);
   assert.match(failRow, /tabindex="0"/);
   // The Run column is AMD's ninth column: status icon + #run_number link.
@@ -1492,7 +1515,7 @@ test("renderDailyOverviewRows renders AMD's nine columns, rowspan dates, Run col
 
   const missedRow = html.match(/<tr class="run-row run-row--placeholder"[^>]*data-placeholder="missed"[\s\S]*?<\/tr>/)[0];
   assert.match(missedRow, /Nightly Test \(NPU\)/);
-  assert.match(missedRow, /data-date="2026-12-19"/);
+  assert.match(missedRow, /data-date="2026-12-20"/);
   assert.match(missedRow, /Missed slots: 1/);
   assert.match(missedRow, /2026\/12\/20 GMT\+8 00:00:00/);
   assert.doesNotMatch(missedRow, />runs</);
@@ -1550,33 +1573,32 @@ test("renderDailyOverviewRows marks slow runs against the median duration", () =
   assert.doesNotMatch(prPassRow, /text-warning-emphasis/);
 });
 
-test("renderDailyOverviewRows links UTC date cells to published reports", () => {
+test("renderDailyOverviewRows links Beijing date cells to published reports", () => {
   const status = makeStatus();
-  // UTC grouping: 12/24 has PR_FAIL (12/24T08:05Z) + the image placeholder;
-  // 12/23 has FAIL_RUN (12/23T16:05Z) + PR_PASS/PR_RUNNING + IMAGE_RUN.
+  // Beijing local grouping: 12/24 has FAIL_RUN (12/23T16:05Z) + PR_FAIL/PR_PASS
+  // + the image placeholder; 12/23 has PASS_RUN + PR_RUNNING + IMAGE_RUN.
   const dateCells = (html) =>
     html.match(/<td rowspan="\d+" class="overview-date">[\s\S]*?<\/td>/g) || [];
   const one = renderDailyOverviewRows(status, {
     selectedRunId: PR_FAIL,
-    reportDates: ["2026-12-23"],
+    reportDates: ["2026-12-24"],
   });
   const dec24 = dateCells(one).find((cell) => cell.includes('datetime="2026-12-24"'));
   assert.ok(dec24);
   assert.match(dec24, /12\/24/);
-  assert.match(dec24, /UTC/);
-  // No 12/24 report published: pending icon, never linked to 12/23.
-  assert.match(dec24, /report-date-badge is-pending/);
-  assert.doesNotMatch(dec24, /data-report-date=/);
+  assert.match(dec24, /CST/);
+  assert.match(dec24, /class="report-date-badge has-report"/);
+  assert.match(dec24, /data-report-date="2026-12-24"/);
+  assert.match(dec24, /href="#reportCard"/);
+  assert.match(dec24, /title="Open the 2026-12-24 \(Asia\/Shanghai, UTC\+8\) CI Monitor daily report"/);
+  assert.doesNotMatch(dec24, /data-report-date="2026-12-23"/);
   const dec23 = dateCells(one).find((cell) => cell.includes('datetime="2026-12-23"'));
-  assert.match(dec23, /class="report-date-badge has-report"/);
-  assert.match(dec23, /data-report-date="2026-12-23"/);
-  assert.match(dec23, /href="#reportCard"/);
-  assert.match(dec23, /title="Open the 2026-12-23 \(UTC\) CI Monitor daily report"/);
-  assert.match(dec23, /data-report-date="2026-12-23"/);
-  assert.doesNotMatch(dec23, /data-report-date="2026-12-24"/);
-  const dec22 = dateCells(one).find((cell) => cell.includes('datetime="2026-12-22"'));
-  assert.match(dec22, /report-date-badge is-pending/);
-  assert.match(dec22, /CI Monitor daily report pending/);
+  // No 12/23 report published: pending icon, never linked to the 12/24 report.
+  assert.match(dec23, /report-date-badge is-pending/);
+  assert.match(dec23, /CI Monitor daily report pending/);
+  assert.doesNotMatch(dec23, /data-report-date=/);
+  const dec20 = dateCells(one).find((cell) => cell.includes('datetime="2026-12-20"'));
+  assert.match(dec20, /report-date-badge is-pending/);
 
   const two = renderDailyOverviewRows(status, {
     selectedRunId: PR_FAIL,
@@ -1593,16 +1615,16 @@ test("renderDailyOverviewRows links UTC date cells to published reports", () => 
   assert.doesNotMatch(dec24Two, /target="_blank"/);
   assert.doesNotMatch(dec23Two, /target="_blank"/);
 
-  // A placeholder-only date (12/19, the missed 12/20 local slot) never links
-  // to a report even if its UTC date is listed in the index.
+  // A placeholder-only date (12/20, the missed local slot) never links to a
+  // report even if its date is listed in the index.
   const placeholder = renderDailyOverviewRows(status, {
     selectedRunId: PR_FAIL,
-    reportDates: ["2026-12-19", "2026-12-24"],
+    reportDates: ["2026-12-20", "2026-12-24"],
   });
-  const dec19 = dateCells(placeholder).find((cell) => cell.includes('datetime="2026-12-19"'));
-  assert.ok(dec19);
-  assert.match(dec19, /report-date-badge is-pending/);
-  assert.doesNotMatch(dec19, /data-report-date=/);
+  const dec20p = dateCells(placeholder).find((cell) => cell.includes('datetime="2026-12-20"'));
+  assert.ok(dec20p);
+  assert.match(dec20p, /report-date-badge is-pending/);
+  assert.doesNotMatch(dec20p, /data-report-date=/);
   assert.match(
     dateCells(placeholder).find((cell) => cell.includes('datetime="2026-12-24"')),
     /data-report-date="2026-12-24"/,
@@ -1611,14 +1633,14 @@ test("renderDailyOverviewRows links UTC date cells to published reports", () => 
   // No report dates keeps every date cell on the honest pending icon.
   const none = renderDailyOverviewRows(status, { selectedRunId: PR_FAIL });
   assert.equal((none.match(/data-report-date="/g) || []).length, 0);
-  assert.equal((none.match(/report-date-badge is-pending/g) || []).length, 6);
+  assert.equal((none.match(/report-date-badge is-pending/g) || []).length, 5);
 });
 
-test("overview rows group runs by UTC day, not the snapshot's local day", () => {
-  // Real regression: run 52134850847 (created 2026-12-27T16:05Z) is filed by
-  // the snapshot under Asia/Shanghai 2026-12-28; run 52332886488 (created
-  // 2026-12-28T16:06Z) is filed under 2026-12-29. The overview must show them
-  // under UTC 12/27 and 12/28, and link each date cell to that UTC report.
+test("overview rows group runs by Beijing day: 52134850847 -> 12/28, 52332886488 -> 12/29", () => {
+  // Final date rule: run 52134850847 (created 2026-12-27T16:05Z) is Beijing
+  // 2026-12-28; run 52332886488 (created 2026-12-28T16:06Z) is Beijing
+  // 2026-12-29. The snapshot files them under those local dates; the overview
+  // must show/link the same local days (no UTC/local mixing).
   const status = {
     timezone: "Asia/Shanghai",
     workflows: {
@@ -1666,35 +1688,37 @@ test("overview rows group runs by UTC day, not the snapshot's local day", () => 
   assert.deepEqual(
     rows.map((row) => [row.date, row.run.run_id]),
     [
-      ["2026-12-28", 52332886488],
-      ["2026-12-27", 52134850847],
+      ["2026-12-29", 52332886488],
+      ["2026-12-28", 52134850847],
     ],
   );
   assert.equal(pickDefaultRun(status, "").run_id, 52332886488);
-  assert.equal(pickDefaultRun(status, "").date, "2026-12-28");
+  assert.equal(pickDefaultRun(status, "").date, "2026-12-29");
 
   const html = renderDailyOverviewRows(status, {
     selectedRunId: 52134850847,
-    reportDates: ["2026-12-27", "2026-12-28"],
+    reportDates: ["2026-12-28", "2026-12-29"],
     now: NOW_RUNNING,
   });
   const cell = (date) =>
     (html.match(/<td rowspan="\d+" class="overview-date">[\s\S]*?<\/td>/g) || []).find((item) =>
       item.includes(`datetime="${date}"`),
     );
+  assert.match(cell("2026-12-29"), /data-report-date="2026-12-29"/);
+  assert.match(cell("2026-12-29"), /CST/);
   assert.match(cell("2026-12-28"), /data-report-date="2026-12-28"/);
-  assert.match(cell("2026-12-27"), /data-report-date="2026-12-27"/);
+  assert.match(cell("2026-12-28"), /CST/);
+  assert.match(cell("2026-12-29"), /12\/29/);
   assert.match(cell("2026-12-28"), /12\/28/);
-  assert.match(cell("2026-12-27"), /12\/27/);
-  assert.doesNotMatch(cell("2026-12-28"), /data-report-date="2026-12-27"/);
-  assert.doesNotMatch(cell("2026-12-27"), /data-report-date="2026-12-28"/);
-  // No local-date rows (12/28 run must not sit under a 12/29 UTC row).
-  assert.doesNotMatch(html, /datetime="2026-12-29"/);
+  assert.doesNotMatch(cell("2026-12-29"), /data-report-date="2026-12-28"/);
+  assert.doesNotMatch(cell("2026-12-28"), /data-report-date="2026-12-29"/);
+  // No UTC-date rows (run 52332886488 must not sit under 12/28 UTC).
+  assert.doesNotMatch(html, /datetime="2026-12-27"/);
   const run521 = overviewRowHtml(html, 52134850847);
-  assert.match(run521, /data-date="2026-12-27"/);
+  assert.match(run521, /data-date="2026-12-28"/);
   assert.match(run521, /data-run-number="2513"/);
   const run523 = overviewRowHtml(html, 52332886488);
-  assert.match(run523, /data-date="2026-12-28"/);
+  assert.match(run523, /data-date="2026-12-29"/);
   assert.match(run523, /data-run-number="2521"/);
 });
 
@@ -1888,8 +1912,8 @@ test("renderJobRows mirrors AMD's columns and folds NPU tests/files into Job Nam
   assert.match(failRow, /bi-box-arrow-up-right/);
   // Failed non-gate job without a report callback: an honest pending dash
   // until the AI-report index/date report has loaded.
-  assert.match(failRow, /title="Pending — the CI Monitor report for this run's UTC date has not loaded yet">—<\/span>/);
-  assert.equal((failRow.match(/CI Monitor report for this run's UTC date has not loaded yet/g) || []).length, 2);
+  assert.match(failRow, /title="Pending — the CI Monitor report for this run's Beijing date has not loaded yet">—<\/span>/);
+  assert.equal((failRow.match(/CI Monitor report for this run's Beijing date has not loaded yet/g) || []).length, 2);
 
   const cancelledRow = jobRowHtml(html, 2006);
   assert.match(cancelledRow, /class="badge status-badge cancelled"/);
@@ -1957,8 +1981,8 @@ test("a failed gate-ish job shows AMD's gate cell and an empty In-flight fix", (
   const gateRow = jobRowHtml(html, 50);
   assert.match(gateRow, /<td><span class="text-muted small" title="Fails when a job it waits on failed; the CI monitor does not analyse it">gate<\/span><\/td>\s*<td><\/td>/);
   const testRow = jobRowHtml(html, 51);
-  assert.match(testRow, /Pending — the CI Monitor report for this run's UTC date has not loaded yet">—<\/span><\/td>/);
-  assert.equal((testRow.match(/CI Monitor report for this run's UTC date has not loaded yet/g) || []).length, 2);
+  assert.match(testRow, /Pending — the CI Monitor report for this run's Beijing date has not loaded yet">—<\/span><\/td>/);
+  assert.equal((testRow.match(/CI Monitor report for this run's Beijing date has not loaded yet/g) || []).length, 2);
 });
 
 test("renderJobRows maps failed jobs through the AI-report causeFix callback", () => {

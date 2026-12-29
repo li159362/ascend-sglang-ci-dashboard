@@ -644,11 +644,11 @@ def test_test_results_card_clones_amd_controls_and_job_table(nightly_html: str) 
     assert "Test Results" in html
     assert 'id="selected-jobs-label"' in html
     # AMD's Daily report slot starts as a pending (disabled) control until the
-    # AI-report index/report for the selected run's UTC date is loaded.
+    # AI-report index/report for the selected run's Beijing date is loaded.
     assert 'id="runReportLink"' in html
     assert 'id="runReportLabel"' in html
     assert "Daily report (pending)" in html
-    assert "Pending — no CI Monitor daily report is available for the selected run's UTC date yet" in html
+    assert "Pending — no CI Monitor daily report is available for the selected run's Beijing date (Asia/Shanghai, UTC+8) yet" in html
     assert 'id="jobs-placeholder"' in html
     assert 'id="jobs-content"' in html
     assert 'id="job-rows"' in html

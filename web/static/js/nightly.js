@@ -15,8 +15,9 @@
  *   - matrix Hardware / Show passing jobs filters (AMD's Image / Show-passing
  *     controls equivalents); NPU's tests/files data lives in the Job Name cell;
  *   - Pass Rate / Duration trend toggle and Hide trend (localStorage);
- *   - AMD's page-local time zone select (Local / Beijing / Pacific / UTC) and
- *     "Copy as image" (local html2canvas);
+ *   - Beijing time locked for this page (Asia/Shanghai, UTC+8): the shared
+ *     timezone select shows only Beijing and every run/job/report/stamp time
+ *     renders in Beijing time; "Copy as image" (local html2canvas);
  *   - the CI Monitor AI report modules fed by the static
  *     `/api/nightly-ci/ai-report/index.json` + `<date>.json` API: Cause & Fix
  *     PRs, CI Monitor Daily Report, CI Failures by PR Author, the shared report
@@ -47,7 +48,7 @@ import {
   renderReportStatus,
   reportDateOptions,
   runReportTarget,
-  runUtcDate,
+  runLocalDate,
   selectReportDate,
 } from "./nightly-ai-report.js";
 import {
@@ -87,6 +88,8 @@ const config = (typeof window !== "undefined" && window.APP_CONFIG) || {};
 const WINDOW_OPTIONS = normalizeWindowOptions(config.window_options);
 const DEFAULT_WINDOW = pickDefaultWindow(config.default_window_days, WINDOW_OPTIONS);
 const TREND_HIDDEN_KEY = "nightly_trend_hidden";
+const BEIJING_CHOICE = "beijing";
+const BEIJING_ZONE = "Asia/Shanghai";
 
 const state = {
   days: DEFAULT_WINDOW,
@@ -225,8 +228,8 @@ function blockForRun(run) {
     state.status.health && Array.isArray(state.status.health.daily)
       ? state.status.health.daily
       : [];
-  // run.date is the UTC day used for overview/report mapping; the daily block
-  // is still keyed by the snapshot's local day (`sourceDate`).
+  // run.date is the Beijing day used for overview/report mapping; the daily
+  // block is keyed by the snapshot's day (`sourceDate`).
   const entry = daily.find((item) => item && item.date === (run.sourceDate || run.date));
   return entry && entry.workflows && entry.workflows[run.lineId]
     ? entry.workflows[run.lineId]
@@ -275,32 +278,58 @@ function syncFilterControls() {
 /**
  * The shell (base.html + app.js) provides AMD's time zone select, the
  * `display_time_zone` localStorage key, `displayTimeZoneId()` and
- * `onTimeZoneChange()`. The pure render helpers keep their own compact
- * formatters; point them at the shell's chosen zone and redraw every timestamp
- * in place when it changes (AMD re-renders rather than reloading).
+ * `onTimeZoneChange()`. Nightly CI is a Beijing-time page: every run/job time,
+ * report/issue timestamp, Last Updated stamp and selector date is shown in
+ * Asia/Shanghai (UTC+8), so this page ignores the viewer's zone choice and
+ * locks the selector to Beijing. The saved preference is restored afterwards so
+ * the other pages keep their own zone.
  */
 function setupTimeZone() {
-  const readZone = () => {
-    if (typeof window.displayTimeZoneId === "function") {
-      const id = window.displayTimeZoneId();
-      return id === undefined ? undefined : id;
-    }
-    if (window.AppShell && typeof window.AppShell.getDisplayTimeZone === "function") {
-      const choice = window.AppShell.getDisplayTimeZone();
-      return {
-        beijing: "Asia/Shanghai",
-        pt: "America/Los_Angeles",
-        utc: "UTC",
-      }[choice];
-    }
-    return undefined;
-  };
-  setActiveTimeZone(readZone());
+  setActiveTimeZone(BEIJING_ZONE);
   if (typeof window.onTimeZoneChange === "function") {
     window.onTimeZoneChange(() => {
-      setActiveTimeZone(readZone());
+      setActiveTimeZone(BEIJING_ZONE);
       if (state.status) renderStatus(state.status, { refetchRun: false });
     });
+  }
+}
+
+function lockBeijingTime() {
+  let saved = null;
+  try {
+    saved = window.localStorage ? window.localStorage.getItem("display_time_zone") : null;
+  } catch (error) {
+    saved = null;
+  }
+  // Switch the shell's own zone (Last Updated / stamp formatter) to Beijing for
+  // this page. Registering our handler first keeps setDisplayTimeZone from
+  // reloading the page; the saved choice is restored right after.
+  try {
+    if (
+      typeof window.setDisplayTimeZone === "function" &&
+      typeof window.getDisplayTimeZone === "function" &&
+      window.getDisplayTimeZone() !== BEIJING_CHOICE
+    ) {
+      window.setDisplayTimeZone(BEIJING_CHOICE);
+    }
+  } catch (error) {
+    /* shell unavailable: our own formatters still use Beijing time */
+  }
+  try {
+    if (window.localStorage) {
+      if (saved === null) window.localStorage.removeItem("display_time_zone");
+      else window.localStorage.setItem("display_time_zone", saved);
+    }
+  } catch (error) {
+    /* private mode */
+  }
+  setActiveTimeZone(BEIJING_ZONE);
+  const select = el("timeZoneSelect");
+  if (select) {
+    select.innerHTML = '<option value="beijing" selected>Beijing time (UTC+8)</option>';
+    select.value = BEIJING_CHOICE;
+    select.disabled = true;
+    select.title = "Nightly CI always shows Beijing time (Asia/Shanghai, UTC+8)";
   }
 }
 
@@ -401,9 +430,9 @@ function renderKpiSection() {
   const record = runs.find((item) => String(item.run_id) === String(run.run_id)) || run;
   const name = runNumber(record);
   if (label) {
-    const dateLabel = record.date ? `${record.date} UTC` : "\u2014";
+    const dateLabel = record.date ? `${record.date} CST` : "\u2014";
     label.textContent = `${dateLabel} \u00b7 ${lineLabelFor(record.lineId)} \u00b7 #${name}`;
-    label.title = `Selected run ${record.run_id}${record.valid === false ? " (no valid jobs)" : ""}`;
+    label.title = `Selected run ${record.run_id} \u00b7 dates: Asia/Shanghai (UTC+8)${record.valid === false ? " \u00b7 no valid jobs" : ""}`;
   }
   setHtml(
     "selected-run-summary",
@@ -485,8 +514,8 @@ function renderTestResults() {
   if (placeholder) placeholder.classList.add("d-none");
   if (content) content.classList.remove("d-none");
   // Cause PR / In-flight fix cells come from the report's problem/job map,
-  // matched by GitHub job id across the run's UTC-date report and the next
-  // day's report (for jobs that finished after midnight). Anything unmapped
+  // matched by GitHub job id across the run's Beijing-date report and the next
+  // day's report (for jobs that finished after local midnight). Anything unmapped
   // stays an em dash with an honest tooltip.
   const key = jobReportKey(run);
   const synced = state.jobReportKey === key;
@@ -496,7 +525,7 @@ function renderTestResults() {
       causeFix: (job) =>
         jobCauseFixCells(job, {
           reports: synced ? state.jobReports : [],
-          reportDate: synced ? state.jobReportDate : runUtcDate(run),
+          reportDate: synced ? state.jobReportDate : runLocalDate(run),
           candidates: synced ? state.jobReportCandidates : [],
           checked: synced && state.jobReportChecked && !state.jobReportPending,
         }),
@@ -1286,12 +1315,12 @@ function indexIssueForDate(date) {
 
 function jobReportKey(run) {
   if (!run) return "";
-  return `${run.run_id}|${runUtcDate(run)}`;
+  return `${run.run_id}|${runLocalDate(run)}`;
 }
 
 function cachedReportForRun(run) {
   if (!run) return null;
-  const date = runUtcDate(run);
+  const date = runLocalDate(run);
   return date && state.reportCache[date] ? state.reportCache[date] : null;
 }
 
@@ -1397,9 +1426,10 @@ function loadReport(date, options = {}) {
   return request;
 }
 
-// Match the selected run's jobs against its UTC-date report and (like AMD) the
-// next day's report: a run that starts late in the UTC day has jobs that finish
-// after midnight and the bot files those in the next day's report.
+// Match the selected run's jobs against its Beijing/Asia/Shanghai-date report
+// and (like AMD) the next day's report: a run that starts late in the local day
+// has jobs that finish after local midnight and the bot files those in the next
+// day's report.
 function syncRunReports(run) {
   const key = jobReportKey(run);
   if (!run || !key) {
@@ -1412,7 +1442,7 @@ function syncRunReports(run) {
     state.jobReportSeq += 1;
     return;
   }
-  const date = runUtcDate(run);
+  const date = runLocalDate(run);
   const candidates = [date, nextDate(date)].filter(
     (item) => item && state.reportDates.includes(item),
   );
@@ -1446,12 +1476,12 @@ function syncRunReports(run) {
   });
 }
 
-// The Daily Report / Cause & Fix cards follow the selected run's UTC day
-// (GitHub time), never the snapshot's local day or the global latest report.
-// Selecting a different run moves both pickers (and the loaded report) to that
-// run's UTC day; a manual date-picker choice is kept until the run changes
-// again. An unpublished run day still becomes the selected date so the cards
-// show an honest pending/empty state instead of another day's report.
+// The Daily Report / Cause & Fix cards follow the selected run's Beijing /
+// Asia/Shanghai day (UTC+8), the same local day the overview row uses. Selecting
+// a different run moves both pickers (and the loaded report) to that run's local
+// day; a manual date-picker choice is kept until the run changes again. An
+// unpublished run day still becomes the selected date so the cards show an
+// honest pending/empty state instead of another day's report.
 function followRunReport(force = false) {
   const run = selectedRun();
   if (!run) {
@@ -1496,7 +1526,7 @@ function applyReportIndexUnavailable(message) {
   state.reportIndexLoaded = true;
   state.reportIndexError = message || "";
   const run = selectedRun();
-  const runDate = run ? runUtcDate(run) : "";
+  const runDate = run ? runLocalDate(run) : "";
   state.selectedReportDate = runDate;
   state.reportFollowDate = runDate;
   state.reportDetail = null;
@@ -1567,11 +1597,11 @@ async function loadReportIndex(options = {}) {
   state.reportDates = index.available ? index.dates : [];
   state.reportIndexLoaded = true;
   state.reportIndexError = "";
-  // Keep a manually picked published date, or the selected run's UTC day
+  // Keep a manually picked published date, or the selected run's Beijing day
   // (published or not); only fall back to the latest report when no run/date
   // preference exists yet.
   const run = selectedRun();
-  const runDate = run ? runUtcDate(run) : "";
+  const runDate = run ? runLocalDate(run) : "";
   const requested = state.selectedReportDate || state.reportFollowDate || "";
   if (requested && (state.reportDates.includes(requested) || requested === runDate)) {
     state.selectedReportDate = requested;
@@ -1613,8 +1643,8 @@ async function loadSelectedReport(options = {}) {
     return;
   }
   if (!state.reportDates.includes(date)) {
-    // The selected run's UTC day has no published report: keep that date and
-    // show the honest pending/empty state rather than another day's report.
+    // The selected run's Beijing day has no published report: keep that date
+    // and show the honest pending/empty state rather than another day's report.
     state.reportDetail = null;
     state.reportDetailDate = date;
     state.reportLoading = false;
@@ -1671,7 +1701,7 @@ function selectReport(date) {
   const previous = state.selectedReportDate;
   const requested = typeof date === "string" ? date.trim() : "";
   const run = selectedRun();
-  const runDate = run ? runUtcDate(run) : "";
+  const runDate = run ? runLocalDate(run) : "";
   const allowed =
     /^\d{4}-\d{2}-\d{2}$/.test(requested) &&
     (state.reportDates.includes(requested) || requested === runDate);
@@ -1745,7 +1775,7 @@ function renderReportMeta() {
       issueLink.removeAttribute("aria-disabled");
       issueLink.removeAttribute("tabindex");
       issueLink.removeAttribute("role");
-      issueLink.title = `Open the CI Monitor report issue for ${date || "this date"} (UTC) on GitHub${issueNumber ? ` (issue #${issueNumber})` : ""}`;
+      issueLink.title = `Open the CI Monitor report issue for ${date || "this date"} · Asia/Shanghai (UTC+8) on GitHub${issueNumber ? ` (issue #${issueNumber})` : ""}`;
     } else {
       issueLink.removeAttribute("href");
       issueLink.removeAttribute("target");
@@ -1967,10 +1997,10 @@ function renderBoardSection() {
   if (fixesCount) fixesCount.textContent = board.fixesCount;
 }
 
-// The selected run's "Daily report" link follows the run's UTC date (not the
-// snapshot's local date). It opens the bot issue when one exists, targets the
-// on-page report card when the report is published without an issue URL, and
-// otherwise keeps the honest pending placeholder.
+// The selected run's "Daily report" link follows the run's Beijing /
+// Asia/Shanghai date (UTC+8). It opens the bot issue when one exists, targets
+// the on-page report card when the report is published without an issue URL,
+// and otherwise keeps the honest pending placeholder.
 function updateRunReportLink() {
   const link = el("runReportLink");
   const label = el("runReportLabel");
@@ -2010,7 +2040,7 @@ function updateRunReportLink() {
     link.setAttribute("role", "link");
     link.title = run
       ? target.title
-      : "Select a run to open its UTC date's CI Monitor daily report";
+      : "Select a run to open its Beijing/Asia/Shanghai date's CI Monitor daily report";
     label.textContent = "Daily report (pending)";
   }
 }
@@ -2182,6 +2212,7 @@ function init() {
   syncTrendMetricButtons();
   bindEvents();
   applyTrendVisibility(hidden);
+  lockBeijingTime();
   loadReportIndex();
   loadStatus(state.days);
 }

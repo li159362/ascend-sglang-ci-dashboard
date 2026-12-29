@@ -35,7 +35,7 @@ import {
   escapeHtml,
   formatHardware,
   formatTimestamp,
-  runUtcDate,
+  runLocalDate,
   safeUrl,
   utcDateOf,
 } from "./nightly-render.js";
@@ -376,10 +376,11 @@ export function selectReportDate(dates, requested, latest) {
 }
 
 /**
- * `<option>` markup for the linked report / PR date selectors. Dates are UTC
- * (GitHub time) and are labelled `(UTC)`. A valid selected date that is not in
- * the published index (a run whose UTC day has no report yet) is kept as a
- * selected pending option so the selector never shows a different day's report.
+ * `<option>` markup for the linked report / PR date selectors. Dates are
+ * Beijing / Asia/Shanghai (UTC+8) and are labelled `Asia/Shanghai (UTC+8)`. A
+ * valid selected date that is not in the published index (a run whose Beijing
+ * day has no report yet) is kept as a selected pending option so the selector
+ * never shows a different day's report.
  */
 export function reportDateOptions(dates, selected) {
   const list = [...new Set(asArray(dates).filter(isDate))].sort().reverse();
@@ -389,7 +390,7 @@ export function reportDateOptions(dates, selected) {
   return optionDates
     .map(
       (date) =>
-        `<option value="${escapeHtml(date)}"${date === chosen ? " selected" : ""}>${escapeHtml(date)} (UTC)${list.includes(date) ? "" : " \u2014 no report"}</option>`,
+        `<option value="${escapeHtml(date)}"${date === chosen ? " selected" : ""}>${escapeHtml(date)} \u00b7 Asia/Shanghai (UTC+8)${list.includes(date) ? "" : " \u2014 no report"}</option>`,
     )
     .join("");
 }
@@ -414,24 +415,24 @@ export function aiReportFileNames(date) {
 }
 
 /**
- * Which report date follows a selected run: the run's UTC day from
- * ``created_at`` (never the snapshot's local day). ``published`` says whether
- * that day is in the index; an unpublished run day still becomes the selected
- * date so the cards show an honest pending/empty state instead of another
- * day's report.
+ * Which report date follows a selected run: the run's Beijing/Asia/Shanghai
+ * day from ``created_at`` (UTC+8), the same local day the run row uses.
+ * ``published`` says whether that day is in the index; an unpublished run day
+ * still becomes the selected date so the cards show an honest pending/empty
+ * state instead of another day's report.
  */
 export function followedReportForRun(run, dates) {
-  const date = runUtcDate(run);
+  const date = runLocalDate(run);
   if (!date) return { date: "", published: false };
   return { date, published: asArray(dates).filter(isDate).includes(date) };
 }
 
 /**
- * Where the selected run's "Daily report" link points. The bot files a run in
- * the report for the run's UTC date, so that date (from ``created_at``, not
- * the local snapshot date) decides the target. With a bot issue URL the link
- * opens the issue; with a report but no issue URL it targets the on-page
- * report card; with neither it stays a pending placeholder.
+ * Where the selected run's "Daily report" link points. Reports/issues are dated
+ * in Beijing/Asia/Shanghai time (UTC+8), so the run's local day from
+ * ``created_at`` decides the target. With a bot issue URL the link opens the
+ * issue; with a report but no issue URL it targets the on-page report card;
+ * with neither it stays a pending placeholder.
  */
 export function runReportTarget(run, options = {}) {
   const opts = asObject(options) || {};
@@ -446,7 +447,7 @@ export function runReportTarget(run, options = {}) {
     })
     .filter(Boolean);
   const cached = asObject(opts.cachedReport);
-  const date = runObj ? runUtcDate(runObj) : "";
+  const date = runObj ? runLocalDate(runObj) : "";
   if (!date) {
     return {
       date: "",
@@ -454,7 +455,7 @@ export function runReportTarget(run, options = {}) {
       href: "",
       external: false,
       label: "Daily report (pending)",
-      title: "Select a run to open its UTC date's CI Monitor daily report",
+      title: "Select a run to open its Beijing/Asia/Shanghai date's CI Monitor daily report",
       issueNumber: null,
       issueUrl: "",
     };
@@ -467,7 +468,7 @@ export function runReportTarget(run, options = {}) {
       href: "",
       external: false,
       label: "Daily report (pending)",
-      title: `Pending — no CI Monitor daily report for ${date} (UTC) yet`,
+      title: `Pending — no CI Monitor daily report for ${date} \u00b7 Asia/Shanghai (UTC+8) yet`,
       issueNumber: null,
       issueUrl: "",
     };
@@ -479,7 +480,7 @@ export function runReportTarget(run, options = {}) {
   const issueNumber = issue ? issue.number : null;
   const status = cached ? asString(cached.status).trim() : "";
   const failing = cached ? asCount((cached.summary || {}).failing) : null;
-  const bits = [`CI Monitor daily report for ${date} (UTC)`];
+  const bits = [`CI Monitor daily report for ${date} \u00b7 Asia/Shanghai (UTC+8)`];
   if (status) bits.push(status.toUpperCase());
   if (failing !== null && failing > 0) bits.push(`${failing} failing`);
   return {
@@ -944,7 +945,7 @@ export function prFilterLabel(date, group = "all", hardware = "all") {
     hardware && hardware !== "all"
       ? formatHardware(hardware)
       : "all hardware";
-  return [isDate(date) ? `${date} (UTC)` : "", groupInfo.filter, hw]
+  return [isDate(date) ? `${date} \u00b7 Asia/Shanghai (UTC+8)` : "", groupInfo.filter, hw]
     .filter(Boolean)
     .join(" \u00b7 ");
 }
@@ -1159,12 +1160,12 @@ export function renderBoard(board, options = {}) {
 /**
  * Cause PR / In-flight fix cell contents for one job row. Jobs are mapped to
  * the report's problems by the GitHub job id carried in ``problems[].jobs[]``
- * (across the run's UTC-date report and, for jobs finishing after midnight,
- * the next day's report — AMD's rule). A mapped job gets its problem's
+ * (across the run's Beijing/Asia/Shanghai-date report and, for jobs finishing
+ * after local midnight, the next day's report — AMD's rule). A mapped job gets its problem's
  * cause/exposed and fix/fix-candidate PR badges; every other failed row stays
  * an em dash with a tooltip saying why:
  *   - pending before the report index/date report has loaded;
- *   - no report is published for the run's UTC date;
+ *   - no report is published for the run's Beijing/Asia/Shanghai date;
  *   - the report has no entry for this job id;
  *   - the report maps the job to a problem but names no cause/fix PR.
  */
@@ -1218,16 +1219,17 @@ export function jobCauseFixCells(job, options = {}) {
   }
   const dashTitle = (what) => {
     if (!checked) {
-      return "Pending — the CI Monitor report for this run's UTC date has not loaded yet";
+      return "Pending — the CI Monitor report for this run's Beijing date has not loaded yet";
     }
     if (!reports.length) {
       return reportDate
-        ? `No CI Monitor report is available for this run's UTC date (${reportDate})`
+        ? `No CI Monitor report is available for this run's Beijing date (${reportDate})`
         : "No CI Monitor report is available for this run";
     }
     if (!matches.length) {
-      // Name the reports actually loaded for this run (the UTC-date report and,
-      // when published, the next day's report for jobs finishing after midnight).
+      // Name the reports actually loaded for this run (the Beijing-date report
+      // and, when published, the next day's report for jobs finishing after
+      // local midnight).
       const checkedDates = [...new Set(reports.map((report) => report.date).filter(isDate))];
       const dates = checkedDates.length
         ? checkedDates.join(" / ")
@@ -1245,4 +1247,4 @@ export function jobCauseFixCells(job, options = {}) {
   return { cause: causeHtml, fix: fixHtml };
 }
 
-export { PR_GROUPS, runUtcDate, utcDateOf };
+export { PR_GROUPS, runLocalDate, utcDateOf };

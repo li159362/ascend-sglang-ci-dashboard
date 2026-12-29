@@ -868,7 +868,7 @@ def test_served_page_references_vendored_stack_and_amd_clone_hooks(
     assert "no PR data is fabricated" in html
     assert "no narrative, problems or run analysis are fabricated" in html
     assert "Daily report (pending)" in html
-    assert "Pending — no CI Monitor daily report is available for the selected run's UTC date yet" in html
+    assert "Pending — no CI Monitor daily report is available for the selected run's Beijing date (Asia/Shanghai, UTC+8) yet" in html
     assert "Copy as image" in html
     assert html.count("data-no-capture") >= 10
     assert html.count('data-no-capture') == html.lower().count('data-no-capture')
@@ -965,9 +965,14 @@ def test_served_page_references_vendored_stack_and_amd_clone_hooks(
     assert b"copied" not in nightly_js.lower() or b"Copied image" in nightly_js
     assert b"cdn.jsdelivr" not in nightly_js.lower()
     assert b"https://cdn" not in nightly_js.lower()
-    # AMD timezone/shell helpers are used, not re-implemented: the page redraws in place on change.
-    assert b"displayTimeZoneId" in nightly_js
+    # Nightly locks the shared timezone selector to Beijing (Asia/Shanghai,
+    # UTC+8) and redraws timestamps in place; the saved preference is restored
+    # so the other pages keep their own zone.
     assert b"onTimeZoneChange" in nightly_js
+    assert b"setDisplayTimeZone" in nightly_js
+    assert b"Asia/Shanghai" in nightly_js
+    assert b"Beijing time (UTC+8)" in nightly_js
+    assert b"BEIJING_ZONE" in nightly_js
     # Removed NPU-only Test Results hooks stay gone from the controller.
     for stale in (
         b'el("run-select")',

@@ -256,24 +256,16 @@ export function formatDateTime(value, timeZone = activeTimeZone) {
 /**
  * Format an absolute moment the way AMD's `formatTimestamp` does in this
  * locale: "2026/12/25 GMT+8 13:52:03" (date, short zone name, 24h clock).
- * Every absolute time shown on the page goes through this so the chosen
- * timezone is always named. Returns "—" for missing/invalid input.
+ * Every absolute time shown on the Nightly page goes through this in Beijing
+ * time (Asia/Shanghai, UTC+8); the formatter is kept local (not delegated to
+ * the shell's viewer-selected zone) so the page always names GMT+8. Returns
+ * "—" for missing/invalid input.
  */
 export function formatTimestamp(value, timeZone = activeTimeZone) {
   if (typeof value !== "string" || value.trim() === "") return DASH;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return DASH;
   try {
-    if (
-      typeof window !== "undefined" &&
-      typeof window.formatTimestamp === "function" &&
-      timeZone === activeTimeZone
-    ) {
-      const localized = window.formatTimestamp(value);
-      if (typeof localized === "string" && localized && localized !== String(value)) {
-        return localized;
-      }
-    }
     const parts = new Intl.DateTimeFormat("en-US", {
       timeZone: resolveTimeZone(timeZone),
       year: "numeric",
@@ -321,9 +313,9 @@ export function formatWeekday(value) {
 
 /**
  * UTC calendar date of an ISO timestamp (or a valid date string), else "".
- * The bot files a run's failures in the CI Monitor report for the run's UTC
- * date, while the overview groups runs by the snapshot's local date, so the
- * run's UTC date is what links it to a report/issue.
+ * Kept as a generic conversion helper; Nightly page/report dates use Beijing
+ * time (``shanghaiDateOf`` / ``runLocalDate``) because all user-facing times
+ * are Asia/Shanghai (UTC+8).
  */
 export function utcDateOf(value) {
   if (typeof value !== "string" || !value.trim()) return "";
@@ -339,13 +331,31 @@ export function utcDateOf(value) {
 }
 
 /**
- * UTC day a run belongs to: `created_at`'s UTC date, else a valid date field.
- * AI reports/issues are dated in UTC (GitHub time), so the overview groups run
- * rows and the report links by this day — never by the snapshot's local day.
+ * Beijing / Asia/Shanghai calendar date (UTC+8) of an ISO timestamp (or valid
+ * date string), else "". Asia/Shanghai has no DST, so a fixed +8h shift is
+ * exact and independent of the viewer's or server's timezone.
  */
-export function runUtcDate(run) {
+export function shanghaiDateOf(value) {
+  if (typeof value !== "string" || !value.trim()) return "";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    const head = value.trim().slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(head) &&
+      !Number.isNaN(new Date(`${head}T00:00:00Z`).getTime())
+      ? head
+      : "";
+  }
+  return new Date(parsed.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * Beijing / Asia/Shanghai day a run belongs to (``created_at`` shifted to
+ * UTC+8, falling back to a valid date field). All Nightly page dates, report
+ * dates, auto-follow and job mapping use this local day — no UTC/local mixing.
+ */
+export function runLocalDate(run) {
   const obj = run && typeof run === "object" ? run : {};
-  const fromCreated = utcDateOf(obj.created_at);
+  const fromCreated = shanghaiDateOf(obj.created_at);
   if (fromCreated) return fromCreated;
   return /^\d{4}-\d{2}-\d{2}$/.test(String(obj.date || "")) ? String(obj.date) : "";
 }
@@ -537,9 +547,10 @@ export function lineSelectOptions(status) {
 
 /**
  * Flatten the scheduled runs of one line from `health.daily`, newest first.
- * Each returned run carries its UTC day (`created_at` in UTC, falling back to
- * the DailyEntry date) and its `lineId`; the overview groups runs by this UTC
- * day so rows match the UTC dates of the AI reports/issues.
+ * Each returned run carries its Beijing/Asia/Shanghai day (`created_at` in
+ * UTC+8, falling back to the DailyEntry date) and its `lineId`; the overview
+ * groups runs by this local day so rows match the Asia/Shanghai dates of the
+ * AI reports/issues.
  */
 export function lineRuns(status, lineId) {
   const runs = [];
@@ -548,12 +559,12 @@ export function lineRuns(status, lineId) {
     const blockRuns = block && Array.isArray(block.runs) ? block.runs : [];
     for (const run of blockRuns) {
       if (!run || !isScheduleRun(run)) continue;
-      // `date` is the UTC day used for overview rows/report mapping;
-      // `sourceDate` keeps the snapshot's local day so the run can still find
-      // its health.daily block (metrics fallback / slot coverage).
+      // `date` is the Beijing day used for overview rows/report mapping;
+      // `sourceDate` keeps the snapshot's day so the run can still find its
+      // health.daily block (metrics fallback / slot coverage).
       runs.push({
         ...run,
-        date: runUtcDate(run) || entry.date,
+        date: runLocalDate(run) || entry.date,
         sourceDate: entry.date,
         lineId,
       });
@@ -940,13 +951,14 @@ function slotsText(coverage, key) {
 
 /**
  * Plain overview row descriptors for the Daily Run Overview, in display order
- * (UTC date descending, then line order, then newest run first). One descriptor
- * per scheduled run; the row date is the run's UTC day from `created_at`, not
- * the snapshot's local day, so it matches the UTC report/issue dates. Dates
- * with no run get a placeholder row when slot coverage says a slot was missed
- * or is still pending; a placeholder's date is its slot's UTC day (falling back
- * to the entry date). Slot coverage from the day/line block is attached to the
- * first row of that date/line.
+ * (Beijing/Asia/Shanghai date descending, then line order, then newest run
+ * first). One descriptor per scheduled run; the row date is the run's local
+ * day from `created_at` (UTC+8), matching the Asia/Shanghai report/issue dates.
+ * Dates with no run get a placeholder row when slot coverage says a slot was
+ * missed or is still pending; a placeholder's date is its slot's local date
+ * (`local_date`, else scheduled_at in UTC+8, else the entry date). Slot
+ * coverage from the day/line block is attached to the first row of that
+ * date/line.
  */
 export function overviewRows(status, options = {}) {
   const opts = options && typeof options === "object" ? options : {};
@@ -989,13 +1001,20 @@ export function overviewRows(status, options = {}) {
         coverage && Array.isArray(coverage.missed_slots) && coverage.missed_slots[0]
           ? coverage.missed_slots[0]
           : null;
-      const missedUtcDay = missedSlotAt ? utcDateOf(missedSlotAt.scheduled_at) : "";
-      const pendingUtcDay = pendingSlotAt ? utcDateOf(pendingSlotAt.scheduled_at) : "";
+      const slotLocalDay = (slot) => {
+        if (!slot) return "";
+        if (/^\d{4}-\d{2}-\d{2}$/.test(String(slot.local_date || ""))) {
+          return String(slot.local_date);
+        }
+        return slot.scheduled_at ? shanghaiDateOf(slot.scheduled_at) : "";
+      };
+      const missedLocalDay = missedSlotAt ? slotLocalDay(missedSlotAt) : "";
+      const pendingLocalDay = pendingSlotAt ? slotLocalDay(pendingSlotAt) : "";
       if (runs.length > 0) {
         runs.forEach((run, index) => {
           rows.push({
             kind: "run",
-            date: runUtcDate(run) || date,
+            date: runLocalDate(run) || date,
             sourceDate: date,
             lineId,
             label: meta.label,
@@ -1019,7 +1038,7 @@ export function overviewRows(status, options = {}) {
         rows.push({
           kind: "placeholder",
           reason: "missed",
-          date: missedUtcDay || date,
+          date: missedLocalDay || date,
           lineId,
           label: meta.label,
           isBuild: meta.isBuild,
@@ -1035,7 +1054,7 @@ export function overviewRows(status, options = {}) {
         rows.push({
           kind: "placeholder",
           reason: "scheduled",
-          date: pendingUtcDay || date,
+          date: pendingLocalDay || date,
           lineId,
           label: meta.label,
           isBuild: meta.isBuild,
@@ -1228,12 +1247,12 @@ function renderPlaceholderRow(row, dateCell) {
 }
 
 function reportDateBadges(date, rows, reportDates) {
-  // Rows are already grouped by UTC day, so the overview date cell and the
-  // report date are the same UTC day. Only a date with a run can link to its
-  // report; placeholder-only dates keep the honest pending icon.
+  // Rows are already grouped by Beijing/Asia/Shanghai day, so the overview date
+  // cell and the report date are the same local day. Only a date with a run
+  // can link to its report; placeholder-only dates keep the pending icon.
   const hasRun = rows.some((row) => row.date === date && row.kind === "run");
   if (hasRun && reportDates.has(date)) {
-    return `<a class="report-date-badge has-report" href="#reportCard" data-report-date="${escapeHtml(date)}" title="${escapeHtml(`Open the ${date} (UTC) CI Monitor daily report`)}" aria-label="${escapeHtml(`Open the ${date} (UTC) CI Monitor daily report`)}"><i class="bi bi-journal-text"></i></a>`;
+    return `<a class="report-date-badge has-report" href="#reportCard" data-report-date="${escapeHtml(date)}" title="${escapeHtml(`Open the ${date} (Asia/Shanghai, UTC+8) CI Monitor daily report`)}" aria-label="${escapeHtml(`Open the ${date} (Asia/Shanghai, UTC+8) CI Monitor daily report`)}"><i class="bi bi-journal-text"></i></a>`;
   }
   return '<span class="report-date-badge is-pending" title="CI Monitor daily report pending — no published report for this date" aria-label="CI Monitor daily report pending"><i class="bi bi-journal-text"></i></span>';
 }
@@ -1241,15 +1260,15 @@ function reportDateBadges(date, rows, reportDates) {
 /**
  * Render the tbody rows of the Daily Run Overview (AMD columns: Date,
  * Workflow, Jobs Passed, Failed, Skip/Cncl, Tests Passed, Pass Rate,
- * Duration, Run). Rows are grouped by each run's UTC day (from `created_at`)
- * with a rowspan date cell labelled UTC; each run row carries
- * `data-run-id`/`data-line-id`/`data-date`/`data-valid` and `tabindex="0"` for
- * row selection. Selected runs get the `selected` class. The Run column holds
- * the status icon + `#run_number` link (AMD's ninth column); Scheduled rows
- * link `runs` to the workflow. Date cells carry a CI Monitor report icon:
- * `options.reportDates` links a UTC date cell with runs to its published
- * report (`data-report-date`), while dates without a run or report keep the
- * honest pending icon.
+ * Duration, Run). Rows are grouped by each run's Beijing/Asia/Shanghai day
+ * (from `created_at`, UTC+8) with a rowspan date cell labelled CST; each run
+ * row carries `data-run-id`/`data-line-id`/`data-date`/`data-valid` and
+ * `tabindex="0"` for row selection. Selected runs get the `selected` class.
+ * The Run column holds the status icon + `#run_number` link (AMD's ninth
+ * column); Scheduled rows link `runs` to the workflow. Date cells carry a CI
+ * Monitor report icon: `options.reportDates` links a local date cell with runs
+ * to its published report (`data-report-date`), while dates without a run or
+ * report keep the honest pending icon.
  */
 export function renderDailyOverviewRows(status, options = {}) {
   const opts = options && typeof options === "object" ? options : {};
@@ -1275,7 +1294,7 @@ export function renderDailyOverviewRows(status, options = {}) {
       seenDates.add(row.date);
       const span = perDate.get(row.date) || 1;
       const dateReportBadges = reportDateBadges(row.date, rows, reportDates);
-      dateCell = `<td rowspan="${span}" class="overview-date"><time datetime="${escapeHtml(row.date)}" title="${escapeHtml(`${row.date} (UTC)`)}"><strong>${escapeHtml(formatDateShort(row.date))}</strong> <span class="text-muted">${escapeHtml(formatWeekday(row.date))}</span> <span class="text-muted small">UTC</span></time> ${dateReportBadges}</td>`;
+      dateCell = `<td rowspan="${span}" class="overview-date"><time datetime="${escapeHtml(row.date)}" title="${escapeHtml(`${row.date} (Asia/Shanghai, UTC+8)`)}"><strong>${escapeHtml(formatDateShort(row.date))}</strong> <span class="text-muted">${escapeHtml(formatWeekday(row.date))}</span> <span class="text-muted small">CST</span></time> ${dateReportBadges}</td>`;
     }
     if (row.kind === "run") return renderRunRowCells(row, dateCell);
     return renderPlaceholderRow(row, dateCell);
@@ -1562,9 +1581,9 @@ function jobSortOrder(job) {
 }
 
 const PENDING_CAUSE_TITLE =
-  "Pending — the CI Monitor report for this run's UTC date has not loaded yet";
+  "Pending — the CI Monitor report for this run's Beijing date has not loaded yet";
 const PENDING_FIX_TITLE =
-  "Pending — the CI Monitor report for this run's UTC date has not loaded yet";
+  "Pending — the CI Monitor report for this run's Beijing date has not loaded yet";
 const NO_CAUSE_TITLE =
   "No cause PR identified for this job in the CI Monitor report";
 const NO_FIX_TITLE =
