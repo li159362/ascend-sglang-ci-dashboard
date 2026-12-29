@@ -231,3 +231,5 @@ ew；R6b87cc72（test_npu_eplb...::test_gsm8k，attempts 2，0.82<0.86）last pa
 - Nightly：补 run 搜索+状态筛选；不做全量日志回填，不做 30d/Copy/CSV/实时 Status。
 - 页面：新增 Summary（AMD 风格，仅现有 4 页数据）；移除 Benchmarks/Docker Images/Runner Health 页签。
 - AI 自动化实现：bot `.github/workflows/npu-ci-ai-automation.yml`（schedule 注释禁用；手动 dispatch；secrets 不入库）；`npu_ci_bot/{automation,deep,timeline,opencode_runtime}.py`；详见 bot `docs/ai-automation.md`。
+
+- **2026-12-29 Summary 更精准**：用户选择比 AMD 更准确；Nightly Summary 主数字按 3 条 workflow 最新完成 run 的 job/run 结果聚合（失败 run 不再显示 100%），tests parsed 仅作副指标；7 天点按 job/run 着色；Needs attention 自动展开失败 job。

@@ -55,6 +55,7 @@ const SEVERITY_RANK = { error: 3, warning: 2, info: 1 };
 const attention = {};
 let pending = SECTIONS.length;
 let lastAsOf = "";
+let attentionAutoOpened = false;
 let allLoaded;
 const loaded = new Promise((resolve) => {
   allLoaded = resolve;
@@ -94,6 +95,33 @@ function noteAsOf(value) {
 
 /* --- card plumbing ---------------------------------------------------------- */
 
+function setAttentionToggle(open) {
+  const toggle = document.getElementById("sum-attention-toggle");
+  if (!toggle) return;
+  const icon = toggle.querySelector("i");
+  const text = toggle.querySelector("span");
+  if (icon) icon.className = `bi ${open ? "bi-chevron-up" : "bi-chevron-down"}`;
+  if (text) text.textContent = open ? "Hide" : "Show";
+  toggle.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+// Failed jobs are errors in the attention list; open the panel once on the
+// first error so a failed Nightly run is visible without a click. The user can
+// still collapse it afterwards and it will not reopen on the next poll/render.
+function openAttentionIfFailure(hasFailure) {
+  if (!hasFailure || attentionAutoOpened) return;
+  attentionAutoOpened = true;
+  const collapse = document.getElementById("sum-attention-collapse");
+  if (!collapse || collapse.classList.contains("show")) return;
+  const bootstrap = window.bootstrap;
+  if (bootstrap && bootstrap.Collapse && typeof bootstrap.Collapse.getOrCreateInstance === "function") {
+    bootstrap.Collapse.getOrCreateInstance(collapse, { toggle: false }).show();
+  } else {
+    collapse.classList.add("show");
+    setAttentionToggle(true);
+  }
+}
+
 function init() {
   SECTIONS.forEach((section) => {
     const card = document.getElementById(`sum-${section.key}`);
@@ -105,16 +133,9 @@ function init() {
   });
 
   const collapse = document.getElementById("sum-attention-collapse");
-  const toggle = document.getElementById("sum-attention-toggle");
-  if (collapse && toggle) {
-    const setToggle = (open) => {
-      const icon = toggle.querySelector("i");
-      const text = toggle.querySelector("span");
-      if (icon) icon.className = `bi ${open ? "bi-chevron-up" : "bi-chevron-down"}`;
-      if (text) text.textContent = open ? "Hide" : "Show";
-    };
-    collapse.addEventListener("show.bs.collapse", () => setToggle(true));
-    collapse.addEventListener("hide.bs.collapse", () => setToggle(false));
+  if (collapse) {
+    collapse.addEventListener("show.bs.collapse", () => setAttentionToggle(true));
+    collapse.addEventListener("hide.bs.collapse", () => setAttentionToggle(false));
   }
 }
 
@@ -211,6 +232,7 @@ function renderAttention() {
           ${escapeHtml(item.message)}${more}</div>`;
       })
       .join("") + loading;
+  openAttentionIfFailure(shown.some((item) => item.severity === "error"));
 }
 
 /* --- Copy as image (local html2canvas) -------------------------------------- */

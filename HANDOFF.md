@@ -589,3 +589,5 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 - Bot：`npu-ci-ai-automation.yml`（定时**禁用**，仅手动 dispatch；每小时检查/有变化才分析；evidence 打底 + 按问题深度并行 + 合并 + 时间线 gate；secrets VOLC_API_KEY/VOLC_BASE_URL）；`automation.py`/`deep.py`/`timeline.py`/`opencode_runtime.py`；`docs/ai-automation.md`。当前 issue #1/#2 仍为 evidence 版；深度本地测试结果未发布（#53224 时间线不成立被 gate 拒绝；#54400 LOW 可过；#62653/#62487 候选；#62322 合并保留）。
 - 测试：dashboard pytest 1115（1 次 transient e2e timeout 单跑通过）/ Node 125 / build+contracts；bot pytest 76；详见提交。
 - 仍待：配置 GitHub Secret 后启用定时并做首次手动 workflow 验证；全量 NPU PRs role 回填；业务 P 项未动。
+
+- **2026-12-29 Summary precision fix**: Nightly CI card headline now aggregates latest finished runs of all 3 workflows; primary = jobs/run outcome (live 12/29: **81/95 jobs, Run failed, 6 failed jobs, 1 failed run**), tests parsed (184/184) only secondary; rows use job/run outcome; failed dots bad; Needs attention auto-expands failed workflows/jobs; no more 100% with failing jobs.

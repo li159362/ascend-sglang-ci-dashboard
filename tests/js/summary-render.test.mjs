@@ -11,6 +11,7 @@ import {
   renderDay0,
   renderNightly,
   renderNpuPrs,
+  summarizeLatest,
   testsOf,
   workflowRows,
 } from "../../web/static/js/summary-render.js";
@@ -93,8 +94,17 @@ function nightlyBlock(overrides = {}) {
       {
         run_id: 51377200404,
         event: "schedule",
+        status: "completed",
+        conclusion: "failure",
         created_at: "2026-12-23T16:06:38Z",
         html_url: "https://github.com/sgl-project/sglang/actions/runs/51377200404",
+        jobs: [
+          { name: "nightly-test-1-npu-a3 / case", suite: "nightly-test-1-npu-a3", conclusion: "failure" },
+          { name: "multi-node-poc / case", suite: "multi-node-poc", conclusion: "failure" },
+          { name: "multi-node-mix-poc / case1", suite: "multi-node-mix-poc", conclusion: "failure" },
+          { name: "multi-node-mix-poc / case2", suite: "multi-node-mix-poc", conclusion: "failure" },
+          { name: "check-all-jobs", suite: "check-all-jobs", conclusion: "failure" },
+        ],
       },
     ],
     ...overrides,
@@ -134,12 +144,22 @@ function nightlyFixture() {
             {
               run_id: 51542955395,
               event: "schedule",
+              status: "completed",
+              conclusion: "failure",
               created_at: "2026-12-24T08:11:43Z",
               html_url: "https://github.com/sgl-project/sglang/actions/runs/51542955395",
+              jobs: [
+                { name: "extra-b-test-2-npu-a3 / case", suite: "extra-b-test-2-npu-a3", conclusion: "failure" },
+                { name: "extra-b-test-4-npu-a3 / case", suite: "extra-b-test-4-npu-a3", conclusion: "failure" },
+                { name: "extra-c-test-npu / case", suite: "extra-c-test-npu", conclusion: "failure" },
+                { name: "check-all-jobs", suite: "check-all-jobs", conclusion: "failure" },
+              ],
             },
             {
               run_id: 51427093950,
               event: "schedule",
+              status: "completed",
+              conclusion: "success",
               created_at: "2026-12-23T20:08:59Z",
               html_url: "https://github.com/sgl-project/sglang/actions/runs/51427093950",
             },
@@ -162,6 +182,8 @@ function nightlyFixture() {
                 {
                   run_id: 51352399681,
                   event: "schedule",
+                  status: "completed",
+                  conclusion: "success",
                   created_at: "2026-12-23T14:10:24Z",
                   html_url: "https://github.com/sgl-project/sglang/actions/runs/51352399681",
                 },
@@ -183,6 +205,190 @@ function nightlyFixture() {
         code: "LOG_FETCH_FAILED",
         source: "npu_nightly_pr",
         message: "Failed to fetch log for job 159296283838 on line 'npu_nightly_pr': ...",
+      },
+    ],
+    workflows: {
+      npu_nightly: { label: "Nightly Test (NPU)", kind: "test" },
+      npu_nightly_pr: { label: "Nightly PR Test (NPU)", kind: "test" },
+      npu_image: { label: "Release Docker Images Nightly (NPU)", kind: "image_build" },
+    },
+    health: { summary: {}, daily: days },
+  };
+}
+
+function live1229Fixture() {
+  const block = (overrides) => ({
+    run_count: 1,
+    ongoing: false,
+    jobs_passed: 0,
+    jobs_failed: 0,
+    jobs_skipped: 0,
+    jobs_total: 0,
+    tests_passed: 0,
+    tests_total: 0,
+    tests_known_jobs: 0,
+    tests_unknown_jobs: 0,
+    runs: [],
+    ...overrides,
+  });
+  const days = [];
+  for (let day = 23; day <= 28; day += 1) {
+    days.push({
+      date: `2026-12-${day}`,
+      timezone: "Asia/Shanghai",
+      workflows: {
+        npu_nightly: block({
+          jobs_passed: 27,
+          jobs_failed: 6,
+          jobs_skipped: 2,
+          jobs_total: 35,
+          runs: [
+            {
+              run_id: 52000000000 + day,
+              event: "schedule",
+              status: "completed",
+              conclusion: "failure",
+              created_at: `2026-12-${day - 1}T16:05:00Z`,
+              html_url: `https://github.com/sgl-project/sglang/actions/runs/5200000000${day}`,
+            },
+          ],
+        }),
+        npu_nightly_pr: block({
+          run_count: 2,
+          jobs_passed: 48,
+          jobs_failed: 0,
+          jobs_skipped: 6,
+          jobs_total: 54,
+          runs: [
+            {
+              run_id: 53000000000 + day,
+              event: "schedule",
+              status: "completed",
+              conclusion: "success",
+              created_at: `2026-12-${day}T08:10:00Z`,
+              html_url: `https://github.com/sgl-project/sglang/actions/runs/5300000000${day}`,
+            },
+            {
+              run_id: 54000000000 + day,
+              event: "schedule",
+              status: "completed",
+              conclusion: "success",
+              created_at: `2026-12-${day - 1}T20:10:00Z`,
+              html_url: `https://github.com/sgl-project/sglang/actions/runs/5400000000${day}`,
+            },
+          ],
+        }),
+        npu_image: block({
+          jobs_passed: 6,
+          jobs_total: 6,
+          runs: [
+            {
+              run_id: 55000000000 + day,
+              event: "schedule",
+              status: "completed",
+              conclusion: "success",
+              created_at: `2026-12-${day}T14:10:00Z`,
+              html_url: `https://github.com/sgl-project/sglang/actions/runs/5500000000${day}`,
+            },
+          ],
+        }),
+      },
+    });
+  }
+  // 2026-12-29: real live shape — Nightly Test failed with 6 failed jobs while
+  // its 69 parsed tests all passed; Nightly PR Test passed; image run pending.
+  days.push({
+    date: "2026-12-29",
+    timezone: "Asia/Shanghai",
+    workflows: {
+      npu_nightly: block({
+        jobs_passed: 27,
+        jobs_failed: 6,
+        jobs_skipped: 2,
+        jobs_total: 35,
+        tests_passed: 69,
+        tests_total: 69,
+        tests_known_jobs: 6,
+        tests_unknown_jobs: 25,
+        runs: [
+          {
+            run_id: 52332886488,
+            event: "schedule",
+            status: "completed",
+            conclusion: "failure",
+            created_at: "2026-12-28T16:06:03Z",
+            html_url: "https://github.com/sgl-project/sglang/actions/runs/52332886488",
+            jobs: [
+              { name: "multi-node-poc / case1", suite: "multi-node-poc", conclusion: "failure" },
+              {
+                name: "multi-node-poc-accuracy-odd-day / case2",
+                suite: "multi-node-poc-accuracy-odd-day",
+                conclusion: "failure",
+              },
+              { name: "multi-node-mix-poc / case3", suite: "multi-node-mix-poc", conclusion: "failure" },
+              { name: "multi-node-mix-poc / case4", suite: "multi-node-mix-poc", conclusion: "failure" },
+              {
+                name: "multi-node-poc-hicache / case5",
+                suite: "multi-node-poc-hicache",
+                conclusion: "failure",
+              },
+              { name: "check-all-jobs", suite: "check-all-jobs", conclusion: "failure" },
+              { name: "nightly-test-1-npu-a3 / case", suite: "nightly-test-1-npu-a3", conclusion: "success" },
+            ],
+          },
+        ],
+      }),
+      npu_nightly_pr: block({
+        run_count: 2,
+        jobs_passed: 48,
+        jobs_failed: 0,
+        jobs_skipped: 6,
+        jobs_total: 54,
+        tests_passed: 115,
+        tests_total: 115,
+        tests_known_jobs: 6,
+        tests_unknown_jobs: 32,
+        runs: [
+          {
+            run_id: 52479327093,
+            event: "schedule",
+            status: "completed",
+            conclusion: "success",
+            created_at: "2026-12-29T08:12:02Z",
+            html_url: "https://github.com/sgl-project/sglang/actions/runs/52479327093",
+          },
+          {
+            run_id: 52375616178,
+            event: "schedule",
+            status: "completed",
+            conclusion: "success",
+            created_at: "2026-12-28T20:07:55Z",
+            html_url: "https://github.com/sgl-project/sglang/actions/runs/52375616178",
+          },
+        ],
+      }),
+      npu_image: block({
+        run_count: 0,
+        tests_passed: null,
+        tests_total: null,
+        tests_known_jobs: null,
+        tests_unknown_jobs: null,
+      }),
+    },
+  });
+  return {
+    generated_at: "2026-12-29T11:42:18Z",
+    degraded: true,
+    warnings: [
+      {
+        code: "LOG_FETCH_CAPPED",
+        source: "npu_nightly",
+        message: "Log fetching was capped at 6 job(s) per line for 'npu_nightly': ...",
+      },
+      {
+        code: "LOG_FETCH_CAPPED",
+        source: "npu_nightly_pr",
+        message: "Log fetching was capped at 6 job(s) per line for 'npu_nightly_pr': ...",
       },
     ],
     workflows: {
@@ -378,40 +584,134 @@ test("Coverage card never fabricates 0 for missing counts", () => {
 
 /* --- Nightly card ----------------------------------------------------------- */
 
-test("Nightly card shows each NPU workflow's latest pass rate, jobs and last 7 runs", () => {
+test("Nightly headline aggregates all 3 workflows by job outcome and never shows 100% when a run failed", () => {
+  const out = renderNightly(live1229Fixture());
+  assert.equal(out.asOf, "2026-12-29T11:42:18Z");
+
+  // Latest finished block of each workflow: Nightly Test 27/35 + Nightly PR
+  // Test 48/54 + Release Docker Images 6/6 = 81/95 jobs. Even though every
+  // parsed test passed (184/184), 6 failed jobs and 1 failed run force bad.
+  assert.equal(out.level, "bad");
+  assert.equal(out.status, "Run failed");
+  assert.match(out.html, /81<span class="fs-5 text-muted">\/95<\/span>/);
+  assert.match(out.html, /jobs passed/);
+  assert.match(out.html, /6 failed jobs/);
+  assert.match(out.html, /1 failed run/);
+  assert.match(out.html, /8 skipped/);
+  // Tests parsed are secondary and never the headline number.
+  assert.match(out.html, /tests parsed 184\/184/);
+  assert.doesNotMatch(out.html, /sum-headline[\s\S]*100%/);
+  assert.doesNotMatch(out.html, /<\/span><\/span>\s*<span class="sum-sub">[^<]*100%/);
+  assert.match(
+    out.html,
+    /failed: <a href="https:\/\/github\.com\/sgl-project\/sglang\/actions\/runs\/52332886488"[^>]*>Nightly Test \(NPU\)<\/a>/
+  );
+
+  // Per-workflow rows: jobs first, failed count, parsed tests second.
+  assert.match(out.html, /27\/35 jobs/);
+  assert.match(out.html, /6 failed/);
+  assert.match(out.html, /69\/69 tests/);
+  assert.match(out.html, /48\/54 jobs/);
+  assert.match(out.html, /115\/115 tests/);
+  assert.match(out.html, /6\/6 jobs/);
+  assert.equal((out.html.match(/class="sum-dot[ "]/g) || []).length, 7 * 3);
+
+  // Dots follow job/run outcome: 12-29 Nightly Test is bad despite 69/69 tests;
+  // the pending image run is neutral, never green.
+  assert.match(
+    out.html,
+    /class="sum-dot bad" title="2026-12-29, 27\/35 jobs, 6 failed, 2 skipped, 69\/69 tests"/
+  );
+  assert.match(out.html, /class="sum-dot" title="2026-12-29: no jobs in window"/);
+
+  // Runs in the 7-day window: 7 + 14 + 6 = 27 (image had no run on 12-29).
+  assert.match(out.html, /Runs in 7 days/);
+  assert.match(out.html, /<strong>27<\/strong>/);
+  assert.match(out.html, /Nightly 7 · PR 14 · Images 6/);
+
+  const { latest, keys } = workflowRows(live1229Fixture());
+  const agg = summarizeLatest(latest, keys);
+  assert.equal(agg.passedJobs, 81);
+  assert.equal(agg.totalJobs, 95);
+  assert.equal(agg.failedJobs, 6);
+  assert.equal(agg.skippedJobs, 8);
+  assert.equal(agg.failedRuns, 1);
+  assert.equal(agg.tests.passed, 184);
+  assert.equal(agg.tests.total, 184);
+  assert.deepEqual(
+    agg.failedWorkflows.map((item) => item.key),
+    ["npu_nightly"]
+  );
+
+  // Failed jobs are errors listing the workflow and the failing suites.
+  const errors = out.signals.filter((signal) => signal.severity === "error");
+  assert.equal(errors.length, 1);
+  assert.match(
+    errors[0].message,
+    /Nightly Test \(NPU\): 6 failed jobs · 1 failed run on 2026-12-29 \(27\/35 jobs passed, 2 skipped\)/
+  );
+  assert.match(errors[0].message, /multi-node-poc/);
+  assert.match(errors[0].message, /multi-node-poc-accuracy-odd-day/);
+  assert.match(errors[0].message, /multi-node-mix-poc ×2/);
+  assert.match(errors[0].message, /multi-node-poc-hicache/);
+  assert.match(errors[0].message, /check-all-jobs/);
+  assert.equal(errors[0].url, "https://github.com/sgl-project/sglang/actions/runs/52332886488");
+  // Capped log fetch stays an info note; degraded stays info.
+  assert.ok(out.signals.some((signal) => signal.severity === "info" && signal.message.includes("capped")));
+  assert.ok(out.signals.some((signal) => signal.severity === "info" && signal.message.includes("degraded")));
+});
+
+test("Nightly card shows each workflow's job outcome first, parsed tests second and a 7-day outcome strip", () => {
   const out = renderNightly(nightlyFixture());
   assert.equal(out.asOf, "2026-12-24T09:09:09Z");
 
-  // Headline: npu_nightly latest run = 59/60 tests (98%), 28/35 jobs (80%):
-  // the worse of the two levels is warn, so partial test counts cannot hide
-  // failing jobs.
-  assert.equal(out.status, "Nightly 98%");
-  assert.equal(out.level, "warn");
-  assert.match(out.html, /Nightly Test \(NPU\)/);
-  assert.match(out.html, /59\/60 tests · 28\/35 jobs · 12-24/);
-  assert.match(out.html, /98%/);
+  // Aggregate of 12-24 blocks: 28/35 + 44/54 + 6/6 = 78/95 jobs; 9 failed jobs
+  // and 2 failed runs (Nightly Test + Nightly PR Test) keep the card bad.
+  assert.equal(out.level, "bad");
+  assert.equal(out.status, "Run failed");
+  assert.match(out.html, /78<span class="fs-5 text-muted">\/95<\/span>/);
+  assert.match(out.html, /9 failed jobs/);
+  assert.match(out.html, /2 failed runs/);
+  assert.match(out.html, /8 skipped/);
+  assert.match(out.html, /tests parsed 163\/164/);
+  assert.doesNotMatch(out.html, /sum-headline[\s\S]*100%/);
 
-  // Three workflow rows with the 7-day run strip.
+  // Three workflow rows with job counts, failed counts and parsed tests.
+  assert.match(out.html, /Nightly Test \(NPU\)/);
+  assert.match(out.html, /28\/35 jobs/);
+  assert.match(out.html, /5 failed/);
+  assert.match(out.html, /59\/60 tests/);
   assert.match(out.html, /Nightly PR Test \(NPU\)/);
-  assert.match(out.html, /104\/104 tests · 44\/54 jobs · 12-24/);
+  assert.match(out.html, /44\/54 jobs/);
+  assert.match(out.html, /4 failed/);
+  assert.match(out.html, /104\/104 tests/);
   assert.match(out.html, /Release Docker Images Nightly \(NPU\)/);
-  assert.match(out.html, /6\/6 jobs · 12-23/);
+  assert.match(out.html, /6\/6 jobs/);
   assert.equal((out.html.match(/class="sum-dot[ "]/g) || []).length, 7 * 3);
+  assert.match(out.html, /class="sum-dot bad" title="2026-12-24, 28\/35 jobs, 5 failed, 2 skipped, 59\/60 tests"/);
+  assert.match(out.html, /class="sum-dot bad" title="2026-12-24, 44\/54 jobs, 4 failed, 6 skipped, 104\/104 tests"/);
 
   // Runs in the 7-day window: 7 + 14 + 6 = 27 (image had no run on the last day).
   assert.match(out.html, /Runs in 7 days/);
   assert.match(out.html, /<strong>27<\/strong>/);
   assert.match(out.html, /Nightly 7 · PR 14 · Images 6/);
 
-  // Warnings: capped log fetch is info; failed fetch + failing jobs are warnings.
-  assert.ok(out.signals.some((s) => s.severity === "info" && s.message.includes("capped")));
-  assert.ok(out.signals.some((s) => s.severity === "warning" && s.message.includes("could not fetch a job log")));
-  assert.ok(out.signals.some((s) => s.severity === "warning" && s.message.includes("Nightly Test (NPU): 5 failing jobs on 2026-12-24")));
-  assert.ok(out.signals.some((s) => s.severity === "warning" && s.message.includes("Nightly PR Test (NPU): 4 failing jobs on 2026-12-24")));
-  assert.ok(out.signals.some((s) => s.severity === "info" && s.message.includes("degraded")));
+  // Errors list both failed workflows; capped log fetch is info; failed fetch
+  // stays a warning; degraded stays info.
+  const errors = out.signals.filter((signal) => signal.severity === "error");
+  assert.equal(errors.length, 2);
+  assert.match(errors[0].message, /Nightly Test \(NPU\): 5 failed jobs · 1 failed run on 2026-12-24 \(28\/35 jobs passed, 2 skipped\)/);
+  assert.match(errors[0].message, /nightly-test-1-npu-a3/);
+  assert.match(errors[0].message, /multi-node-mix-poc ×2/);
+  assert.match(errors[0].message, /check-all-jobs/);
+  assert.match(errors[1].message, /Nightly PR Test \(NPU\): 4 failed jobs · 1 failed run on 2026-12-24 \(44\/54 jobs passed, 6 skipped\)/);
+  assert.match(errors[1].message, /extra-b-test-2-npu-a3/);
+  assert.ok(out.signals.some((signal) => signal.severity === "info" && signal.message.includes("capped")));
+  assert.ok(out.signals.some((signal) => signal.severity === "warning" && signal.message.includes("could not fetch a job log")));
+  assert.ok(out.signals.some((signal) => signal.severity === "info" && signal.message.includes("degraded")));
 });
 
-test("Nightly workflow rows prefer test pass rate when parsed, else jobs", () => {
+test("Nightly workflow rows use job outcome; parsed tests never decide the row level", () => {
   assert.deepEqual(testsOf({ tests_passed: 59, tests_total: 60, jobs_passed: 28, jobs_total: 35 }), {
     passed: 59,
     total: 60,
@@ -433,16 +733,147 @@ test("Nightly workflow rows prefer test pass rate when parsed, else jobs", () =>
         {
           date: "2026-12-24",
           workflows: {
-            npu_nightly: { run_count: 1, jobs_passed: 28, jobs_failed: 5, jobs_total: 35, tests_passed: 0, tests_total: 0 },
+            npu_nightly: {
+              run_count: 1,
+              jobs_passed: 28,
+              jobs_failed: 5,
+              jobs_skipped: 2,
+              jobs_total: 35,
+              tests_passed: 59,
+              tests_total: 60,
+              tests_known_jobs: 6,
+              tests_unknown_jobs: 25,
+              runs: [],
+            },
           },
         },
       ],
     },
   });
   const item = rows.latest.npu_nightly;
-  assert.equal(item.kind, "jobs");
-  assert.equal(item.rate, 80);
+  assert.equal(item.jobsKnown, true);
+  assert.equal(item.jobPct, 80);
+  assert.equal(item.testPct, 98);
   assert.equal(item.failedJobs, 5);
+  assert.equal(item.skippedJobs, 2);
+  assert.equal(item.failedRuns, 0);
+  assert.equal(item.level, "bad");
+  // Parsed tests are secondary data only.
+  assert.equal(item.tests.passed, 59);
+  assert.equal(item.tests.total, 60);
+});
+
+test("Nightly falls back to run conclusions and then tests when job data is missing", () => {
+  const runFailed = renderNightly({
+    generated_at: "2026-12-29T11:42:18Z",
+    workflows: { npu_nightly: { label: "Nightly Test (NPU)" } },
+    health: {
+      summary: {},
+      daily: [
+        {
+          date: "2026-12-29",
+          workflows: {
+            npu_nightly: {
+              run_count: 1,
+              jobs_total: 0,
+              tests_passed: 69,
+              tests_total: 69,
+              tests_known_jobs: 6,
+              tests_unknown_jobs: 25,
+              runs: [
+                {
+                  run_id: 52332886488,
+                  event: "schedule",
+                  status: "completed",
+                  conclusion: "failure",
+                  html_url: "https://github.com/sgl-project/sglang/actions/runs/52332886488",
+                },
+              ],
+            },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(runFailed.level, "bad");
+  assert.equal(runFailed.status, "Run failed");
+  assert.match(runFailed.html, /text-danger">Run failed<\/span>/);
+  assert.match(runFailed.html, /0\/1 runs passed/);
+  assert.match(runFailed.html, /1 failed run/);
+  assert.match(runFailed.html, /tests parsed 69\/69/);
+  assert.doesNotMatch(runFailed.html, /sum-headline[\s\S]*100%/);
+  assert.equal(runFailed.signals.filter((signal) => signal.severity === "error").length, 1);
+
+  const testsOnly = renderNightly({
+    generated_at: "2026-12-29T11:42:18Z",
+    workflows: { npu_nightly: { label: "Nightly Test (NPU)" } },
+    health: {
+      summary: {},
+      daily: [
+        {
+          date: "2026-12-29",
+          workflows: {
+            npu_nightly: {
+              run_count: 1,
+              jobs_total: 0,
+              tests_passed: 69,
+              tests_total: 69,
+              tests_known_jobs: 6,
+              tests_unknown_jobs: 25,
+              runs: [],
+            },
+          },
+        },
+      ],
+    },
+  });
+  // No job/run data at all: tests are the only fallback, explicitly labelled.
+  assert.equal(testsOnly.level, "good");
+  assert.equal(testsOnly.status, "Tests 100%");
+  assert.match(testsOnly.html, /69\/69 tests parsed/);
+  assert.match(testsOnly.html, /jobs\/runs unavailable/);
+  assert.equal(testsOnly.signals.filter((signal) => signal.severity === "error").length, 0);
+});
+
+test("Nightly never shows 100% when a run failed even if every job passed", () => {
+  const out = renderNightly({
+    generated_at: "2026-12-29T11:42:18Z",
+    workflows: { npu_nightly: { label: "Nightly Test (NPU)" } },
+    health: {
+      summary: {},
+      daily: [
+        {
+          date: "2026-12-29",
+          workflows: {
+            npu_nightly: {
+              run_count: 1,
+              jobs_passed: 35,
+              jobs_failed: 0,
+              jobs_skipped: 0,
+              jobs_total: 35,
+              tests_passed: 69,
+              tests_total: 69,
+              runs: [
+                {
+                  run_id: 1,
+                  event: "schedule",
+                  status: "completed",
+                  conclusion: "failure",
+                  html_url: "https://github.com/sgl-project/sglang/actions/runs/1",
+                },
+              ],
+            },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(out.level, "bad");
+  assert.equal(out.status, "Run failed");
+  assert.match(out.html, /text-danger">Run failed<\/span>/);
+  assert.match(out.html, /35\/35 jobs passed/);
+  assert.match(out.html, /1 failed run/);
+  assert.doesNotMatch(out.html, /sum-headline[\s\S]*100%/);
 });
 
 test("Nightly card shows honest no-run state when the window has no jobs", () => {
@@ -453,6 +884,7 @@ test("Nightly card shows honest no-run state when the window has no jobs", () =>
   });
   assert.equal(out.level, "unknown");
   assert.equal(out.status, null);
+  assert.match(out.html, /No finished run in the window/);
   assert.match(out.html, /no run/);
   assert.match(out.html, /Runs in 7 days/);
 });

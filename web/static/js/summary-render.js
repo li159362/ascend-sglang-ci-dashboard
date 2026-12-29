@@ -243,21 +243,127 @@ function latestRunOf(wf) {
   return latest(scheduled) || latest(runs);
 }
 
-function dayLevel(wf) {
-  const tests = testsOf(wf);
-  const jobPct = pct(wf && wf.jobs_passed, wf && wf.jobs_total);
-  const testPct = tests.kind === "tests" ? pct(tests.passed, tests.total) : null;
-  const parts = [];
-  if (jobPct !== null) parts.push(passRateLevel(jobPct));
-  if (testPct !== null) parts.push(passRateLevel(testPct));
-  return { tests, jobPct, testPct, level: worst(parts) };
+const FAIL_RUN_CONCLUSIONS = new Set(["failure", "timed_out", "startup_failure"]);
+
+function runsOf(wf) {
+  return (wf && Array.isArray(wf.runs) ? wf.runs : [])
+    .filter((run) => run && typeof run === "object")
+    .filter((run) => !run.event || run.event === "schedule");
+}
+
+function blockHasData(wf) {
+  return (
+    (Number(wf && wf.jobs_total) || 0) > 0 ||
+    runsOf(wf).length > 0 ||
+    (Number(wf && wf.tests_total) || 0) > 0 ||
+    (Number(wf && wf.run_count) || 0) > 0
+  );
+}
+
+function blockFinished(wf) {
+  if (!wf || typeof wf !== "object" || wf.ongoing || !blockHasData(wf)) return false;
+  const runs = runsOf(wf);
+  if (runs.length) return runs.every((run) => !run.status || run.status === "completed");
+  return (Number(wf.jobs_total) || 0) > 0 || (Number(wf.tests_total) || 0) > 0;
 }
 
 /**
- * One row per workflow: the latest finished run's pass rate (test pass rate
- * when test counts are parsed, else job pass rate), the jobs line beside it,
- * and a strip of the last seven days. The row colour is the worse of the test
- * and job levels, so a partial test count can never hide failing jobs.
+ * Facts for one daily workflow block. Jobs/run outcome is the primary signal;
+ * parsed test counts are kept beside it and never stand in for job failures.
+ */
+function summarizeBlock(wf) {
+  const block = wf && typeof wf === "object" ? wf : {};
+  const runs = runsOf(block);
+  const tests = testsOf(block);
+  const totalJobs = Number(block.jobs_total) || 0;
+  const passedJobs = Number(block.jobs_passed) || 0;
+  const failedJobs = Number(block.jobs_failed) || 0;
+  const skippedJobs = Number(block.jobs_skipped) || 0;
+  const conclusions = runs.map((run) => run.conclusion || "").filter(Boolean);
+  const failedRuns = runs.filter((run) => FAIL_RUN_CONCLUSIONS.has(run.conclusion)).length;
+  const passedRuns = runs.filter((run) => run.conclusion === "success").length;
+  const failedJobCounts = new Map();
+  let failureUrl = "";
+  runs.forEach((run) => {
+    if (FAIL_RUN_CONCLUSIONS.has(run.conclusion) && !failureUrl && run.html_url) failureUrl = run.html_url;
+    (Array.isArray(run.jobs) ? run.jobs : []).forEach((job) => {
+      if (!job || !FAIL_RUN_CONCLUSIONS.has(job.conclusion)) return;
+      // Suite names are short; fall back to the display name's first part.
+      const short = String(job.suite || String(job.name || "job").split(" / ")[0] || "job").trim();
+      if (short) failedJobCounts.set(short, (failedJobCounts.get(short) || 0) + 1);
+    });
+  });
+  const failedJobNames = Array.from(failedJobCounts.entries())
+    .slice(0, 8)
+    .map(([name, count]) => (count > 1 ? `${name} ×${count}` : name));
+  if (failedJobCounts.size > 8) failedJobNames.push(`+${failedJobCounts.size - 8} more`);
+  const latestRun = latestRunOf(block);
+  const url = latestRun && latestRun.html_url ? latestRun.html_url : "";
+  return {
+    tests,
+    testPct: tests.kind === "tests" ? pct(tests.passed, tests.total) : null,
+    jobPct: pct(passedJobs, totalJobs),
+    jobsKnown: totalJobs > 0,
+    passedJobs,
+    totalJobs,
+    failedJobs,
+    skippedJobs,
+    runTotal: runs.length,
+    passedRuns,
+    failedRuns,
+    conclusions,
+    failedJobNames,
+    failureUrl: failureUrl || url,
+    url,
+  };
+}
+
+/** Job/run outcome level. A failed job or failed run is always bad. */
+function outcomeLevel(info) {
+  if (info.failedJobs > 0 || info.failedRuns > 0) return "bad";
+  if (info.jobsKnown) {
+    // A run that neither succeeded nor failed (e.g. cancelled) is a caution.
+    if (info.conclusions.some((conclusion) => conclusion && conclusion !== "success")) return "warn";
+    return "good";
+  }
+  if (info.runTotal > 0) {
+    if (info.conclusions.length && info.conclusions.every((conclusion) => conclusion === "success")) return "good";
+    return "warn";
+  }
+  // Only tests are available for this block: honest fallback, no failure data.
+  if (info.tests.kind === "tests") return passRateLevel(info.testPct);
+  return "unknown";
+}
+
+function displayLevel(finishedLevel, busy) {
+  // A newer in-progress run must not hide a known failure; a good last result
+  // stands until the in-progress run finishes (AMD's summary behaviour).
+  if (busy && finishedLevel !== "bad" && finishedLevel !== "good") return "running";
+  return finishedLevel;
+}
+
+function dayDotTitle(date, info) {
+  const bits = [date];
+  if (info.jobsKnown) {
+    bits.push(`${info.passedJobs}/${info.totalJobs} jobs`);
+    if (info.failedJobs) bits.push(`${info.failedJobs} failed`);
+    if (info.skippedJobs) bits.push(`${info.skippedJobs} skipped`);
+  } else if (info.runTotal > 0) {
+    bits.push(`${info.passedRuns}/${info.runTotal} runs succeeded`);
+    if (info.failedRuns) bits.push(`${info.failedRuns} failed`);
+  } else {
+    bits.push("jobs/runs unavailable");
+  }
+  if (info.tests.kind === "tests") bits.push(`${info.tests.passed}/${info.tests.total} tests`);
+  return bits.join(", ");
+}
+
+/**
+ * One row per workflow. Primary: latest finished run's job outcome
+ * (`27/35 jobs · 6 failed`); secondary: parsed tests (`69/69 tests`). The
+ * seven-day strip is coloured by job/run outcome only, so a partial parsed
+ * test count can never hide a failed job. A newer running run is shown as a
+ * badge without masking a known failure.
  */
 export function workflowRows(data, order = WF_ORDER) {
   const health = (data && data.health) || {};
@@ -279,9 +385,7 @@ export function workflowRows(data, order = WF_ORDER) {
     const blockRuns = daily
       .map((day) => ({ date: day.date, wf: (day.workflows || {})[key] }))
       .filter((item) => item.wf && typeof item.wf === "object");
-    const finished = blockRuns.filter(
-      (item) => !item.wf.ongoing && (Number(item.wf.jobs_total) || 0) > 0
-    );
+    const finished = blockRuns.filter((item) => blockFinished(item.wf));
     const last = finished[finished.length - 1];
     const busy = blockRuns.some((item) => item.wf.ongoing);
     running[key] = busy;
@@ -293,18 +397,14 @@ export function workflowRows(data, order = WF_ORDER) {
         if (item.wf.ongoing) {
           return `<span class="sum-dot run" title="${escapeHtml(`${item.date}: running`)}"></span>`;
         }
-        const noJobs =
-          (Number(item.wf.jobs_total) || 0) === 0 && (Number(item.wf.tests_total) || 0) === 0;
-        if (noJobs) {
+        if (!blockHasData(item.wf)) {
           return `<span class="sum-dot" title="${escapeHtml(`${item.date}: no jobs in window`)}"></span>`;
         }
-        const info = dayLevel(item.wf);
-        const cls = info.level === "unknown" ? "" : info.level;
-        const title = [`${item.date}: ${info.tests.passed}/${info.tests.total} ${info.tests.kind}`];
-        if (info.tests.kind === "tests" && (Number(item.wf.jobs_total) || 0) > 0) {
-          title.push(`${Number(item.wf.jobs_passed) || 0}/${Number(item.wf.jobs_total) || 0} jobs`);
-        }
-        return `<span class="sum-dot ${cls}" title="${escapeHtml(title.join(", "))}"></span>`;
+        // Dots follow job/run outcome only; parsed tests never colour a day.
+        const info = summarizeBlock(item.wf);
+        const level = outcomeLevel(info);
+        const cls = level === "bad" ? "bad" : level === "good" ? "good" : "";
+        return `<span class="sum-dot ${cls}" title="${escapeHtml(dayDotTitle(item.date, info))}"></span>`;
       })
       .join("");
 
@@ -316,51 +416,121 @@ export function workflowRows(data, order = WF_ORDER) {
       return row(label, `<span class="text-muted">no run</span> <span class="sum-dots ms-1">${dots}</span>`);
     }
 
-    const info = dayLevel(last.wf);
-    const rate = info.tests.kind === "tests" ? info.testPct ?? info.jobPct : info.jobPct;
-    const finishedLevel = info.level;
-    const lvl = whileRunning(finishedLevel, busy);
+    const info = summarizeBlock(last.wf);
+    const finishedLevel = outcomeLevel(info);
+    const lvl = displayLevel(finishedLevel, busy);
     levels.push(lvl);
-    const run = latestRunOf(last.wf);
     const item = {
+      key,
       date: last.date,
-      kind: info.tests.kind,
-      passed: info.tests.passed,
-      total: info.tests.total,
-      passedJobs: Number(last.wf.jobs_passed) || 0,
-      totalJobs: Number(last.wf.jobs_total) || 0,
-      failedJobs: Number(last.wf.jobs_failed) || 0,
-      knownJobs: info.tests.knownJobs,
-      unknownJobs: info.tests.unknownJobs,
-      rate,
-      jobPct: info.jobPct,
+      ...info,
       level: lvl,
       finishedLevel,
       running: busy,
-      url: run && run.html_url ? run.html_url : "",
     };
     latest[key] = item;
-    const pieces = [`${item.passed}/${item.total} ${item.kind}`];
-    if (item.kind === "tests" && item.totalJobs > 0) {
-      pieces.push(`${item.passedJobs}/${item.totalJobs} jobs`);
+
+    let primary;
+    const parts = [];
+    if (info.jobsKnown) {
+      primary = levelText(lvl, `<strong>${fmt(info.passedJobs)}/${fmt(info.totalJobs)} jobs</strong>`);
+      if (info.failedJobs) {
+        parts.push(`<span class="text-danger fw-semibold">${fmt(info.failedJobs)} failed</span>`);
+      } else if (info.failedRuns) {
+        parts.push(
+          `<span class="text-danger fw-semibold">${fmt(info.failedRuns)} failed run${info.failedRuns === 1 ? "" : "s"}</span>`
+        );
+      }
+      if (info.tests.kind === "tests") {
+        parts.push(`${fmt(info.tests.passed)}/${fmt(info.tests.total)} tests`);
+      }
+    } else if (info.runTotal > 0) {
+      primary = levelText(lvl, `<strong>${fmt(info.passedRuns)}/${fmt(info.runTotal)} runs</strong>`);
+      if (info.failedRuns) {
+        parts.push(`<span class="text-danger fw-semibold">${fmt(info.failedRuns)} failed</span>`);
+      }
+      if (info.tests.kind === "tests") {
+        parts.push(`${fmt(info.tests.passed)}/${fmt(info.tests.total)} tests`);
+      }
+    } else if (info.tests.kind === "tests") {
+      // Neither jobs nor run records: tests are the only fallback, labelled so.
+      primary = levelText(lvl, `<strong>${info.testPct === null ? "—" : `${info.testPct}%`}</strong>`);
+      parts.push(`${fmt(info.tests.passed)}/${fmt(info.tests.total)} tests`, "jobs/runs unavailable");
+    } else {
+      primary = '<span class="text-muted">no job data</span>';
     }
-    pieces.push(String(item.date || "").slice(5));
+    const value = `${primary}${parts.length ? ` <span class="sum-sub">· ${parts.join(" · ")}</span>` : ""}`;
+
     const titleBits = [
-      `Latest finished run in the window: ${item.date}`,
-      item.kind === "tests"
-        ? `${item.passed}/${item.total} tests passed (${item.knownJobs === null ? "?" : item.knownJobs} test jobs parsed${item.unknownJobs ? `, ${item.unknownJobs} unknown` : ""})`
-        : `${item.passed}/${item.total} jobs passed`,
-      `${item.passedJobs}/${item.totalJobs} jobs passed`,
-      item.failedJobs ? `${item.failedJobs} failed` : "",
-      item.url ? `run: ${item.url}` : "",
+      `Latest finished run: ${item.date}`,
+      info.jobsKnown
+        ? `${info.passedJobs}/${info.totalJobs} jobs passed (${info.failedJobs} failed${info.skippedJobs ? `, ${info.skippedJobs} skipped` : ""})`
+        : "",
+      info.runTotal
+        ? `${info.passedRuns}/${info.runTotal} runs succeeded${info.failedRuns ? `, ${info.failedRuns} failed` : ""}`
+        : "",
+      info.tests.kind === "tests"
+        ? `${info.tests.passed}/${info.tests.total} tests parsed (${info.tests.knownJobs === null ? "?" : info.tests.knownJobs} test jobs parsed${info.tests.unknownJobs ? `, ${info.tests.unknownJobs} unknown` : ""})`
+        : "tests not parsed",
+      info.failedJobNames.length ? `failed jobs: ${info.failedJobNames.join(", ")}` : "",
+      info.failedRuns ? `failed run: ${info.failureUrl}` : info.url ? `run: ${info.url}` : "",
     ].filter(Boolean);
-    const value =
-      `${levelText(lvl, `<strong>${rate === null ? "—" : `${rate}%`}</strong>`)} ` +
-      `<span class="sum-sub">${escapeHtml(pieces.join(" · "))}</span>`;
+
     return row(label, `${value} <span class="sum-dots ms-1">${dots}</span>`, titleBits.join("; "));
   }).join("");
 
   return { rows, levels, latest, running, runCounts, keys };
+}
+
+/**
+ * Aggregate the latest finished run/day block of every workflow. Jobs/run
+ * outcome is the headline metric; parsed tests stay secondary.
+ */
+export function summarizeLatest(latest, keys = WF_ORDER) {
+  const items = keys.map((key) => latest[key]).filter(Boolean);
+  const sum = (field) => items.reduce((total, item) => total + (Number(item[field]) || 0), 0);
+  const testItems = items.filter((item) => item.tests && item.tests.kind === "tests");
+  const testsPassed = testItems.reduce((total, item) => total + item.tests.passed, 0);
+  const testsTotal = testItems.reduce((total, item) => total + item.tests.total, 0);
+  const testsKnownJobs = testItems.reduce((total, item) => total + (Number(item.tests.knownJobs) || 0), 0);
+  const testsUnknownJobs = testItems.reduce((total, item) => total + (Number(item.tests.unknownJobs) || 0), 0);
+  const jobsItems = items.filter((item) => item.jobsKnown);
+  const failedWorkflows = items.filter((item) => item.failedJobs > 0 || item.failedRuns > 0);
+  const levels = items.map((item) => item.finishedLevel || item.level);
+  const worstLevel = worst(levels);
+  const anyRunning = items.some((item) => item.running);
+  const failedJobs = sum("failedJobs");
+  const failedRuns = sum("failedRuns");
+  let level;
+  if (failedWorkflows.length) level = "bad";
+  else if (worstLevel === "bad" || worstLevel === "warn") level = worstLevel;
+  else if (worstLevel === "good") level = "good";
+  else if (anyRunning) level = "running";
+  else level = "unknown";
+  return {
+    items,
+    count: items.length,
+    jobsKnown: jobsItems.length > 0,
+    jobsKnownCount: jobsItems.length,
+    jobsMissing: items.length - jobsItems.length,
+    passedJobs: sum("passedJobs"),
+    totalJobs: sum("totalJobs"),
+    failedJobs,
+    skippedJobs: sum("skippedJobs"),
+    runTotal: sum("runTotal"),
+    passedRuns: sum("passedRuns"),
+    failedRuns,
+    tests: {
+      passed: testsPassed,
+      total: testsTotal,
+      pct: pct(testsPassed, testsTotal),
+      knownJobs: testsKnownJobs,
+      unknownJobs: testsUnknownJobs,
+    },
+    failedWorkflows,
+    anyRunning,
+    level,
+  };
 }
 
 function nightlyWarningMessage(warning) {
@@ -376,17 +546,86 @@ function nightlyWarningMessage(warning) {
 export function renderNightly(data, options = {}) {
   const opts = options && typeof options === "object" ? options : {};
   const windowDays = finite(opts.windowDays) ?? SUMMARY_WINDOW_DAYS;
-  const { rows, levels, latest, running, runCounts, keys } = workflowRows(data, WF_ORDER);
-  const head = latest[NIGHTLY_HEADLINE];
-  const headRunning = Boolean(running[NIGHTLY_HEADLINE]);
-  const headName = labelOf(data, NIGHTLY_HEADLINE);
-  const headline = head
+  const { rows, latest, running, runCounts, keys } = workflowRows(data, WF_ORDER);
+  const agg = summarizeLatest(latest, keys);
+  const anyRunning = keys.some((key) => running[key]);
+  const failed = agg.failedWorkflows.length > 0;
+  const jobsUsed = agg.jobsKnown;
+  const runsUsed = !jobsUsed && agg.runTotal > 0;
+  const testsUsed = !jobsUsed && !runsUsed && agg.tests.total > 0;
+
+  // Headline: jobs first. Never show 100% (or a green/amber number) when any
+  // latest finished run has failed jobs or a failed run conclusion.
+  let main = "—";
+  if (failed) {
+    if (jobsUsed && agg.failedJobs > 0 && agg.passedJobs < agg.totalJobs) {
+      main = `${fmt(agg.passedJobs)}<span class="fs-5 text-muted">/${fmt(agg.totalJobs)}</span>`;
+    } else if (jobsUsed && agg.failedJobs === 0 && agg.failedRuns > 0) {
+      main = "Run failed";
+    } else if (!jobsUsed && agg.runTotal > 0 && agg.failedRuns > 0) {
+      main = "Run failed";
+    } else {
+      main = "Run failed";
+    }
+  } else if (jobsUsed) {
+    main = `${fmt(agg.passedJobs)}<span class="fs-5 text-muted">/${fmt(agg.totalJobs)}</span>`;
+  } else if (runsUsed) {
+    main = `${fmt(agg.passedRuns)}<span class="fs-5 text-muted">/${fmt(agg.runTotal)}</span>`;
+  } else if (testsUsed) {
+    main = agg.tests.pct === null ? "—" : `${agg.tests.pct}%`;
+  }
+
+  const subBits = [];
+  if (failed && main === "Run failed") {
+    if (jobsUsed) subBits.push(`${fmt(agg.passedJobs)}/${fmt(agg.totalJobs)} jobs passed`);
+    else if (agg.runTotal > 0) subBits.push(`${fmt(agg.passedRuns)}/${fmt(agg.runTotal)} runs passed`);
+  } else if (jobsUsed) {
+    subBits.push("jobs passed");
+  } else if (runsUsed) {
+    subBits.push("runs passed");
+  }
+  if (testsUsed) subBits.push(`${fmt(agg.tests.passed)}/${fmt(agg.tests.total)} tests parsed`);
+  if (failed) {
+    if (agg.failedJobs) {
+      subBits.push(
+        `<span class="text-danger fw-semibold">${fmt(agg.failedJobs)} failed job${agg.failedJobs === 1 ? "" : "s"}</span>`
+      );
+    }
+    if (agg.failedRuns) {
+      subBits.push(
+        `<span class="text-danger fw-semibold">${fmt(agg.failedRuns)} failed run${agg.failedRuns === 1 ? "" : "s"}</span>`
+      );
+    }
+  } else if (jobsUsed || runsUsed) {
+    subBits.push("no failed jobs or runs");
+  }
+  if (jobsUsed && agg.skippedJobs) subBits.push(`${fmt(agg.skippedJobs)} skipped`);
+  if (jobsUsed && agg.jobsMissing) {
+    subBits.push(`jobs missing for ${agg.jobsMissing} workflow${agg.jobsMissing === 1 ? "" : "s"}`);
+  }
+  if (testsUsed) subBits.push("jobs/runs unavailable");
+
+  const testsBit =
+    agg.tests.total > 0
+      ? `tests parsed ${fmt(agg.tests.passed)}/${fmt(agg.tests.total)}`
+      : "tests not parsed";
+  const latestText = `Latest finished run of each workflow${agg.count < keys.length ? ` (${agg.count}/${keys.length})` : ""}`;
+  const failedLinks = agg.failedWorkflows
+    .map((item) => {
+      const name = labelOf(data, item.key);
+      return link(item.failureUrl || item.url, escapeHtml(name), "text-danger text-decoration-none fw-semibold");
+    })
+    .join(", ");
+  const secondary = `${latestText}${failedLinks ? ` · failed: ${failedLinks}` : ""} · ${testsBit}`;
+  const headline = agg.count
     ? `<div class="d-flex align-items-baseline gap-2 mb-1 flex-wrap">
-        <span class="sum-headline">${levelText(head.level, head.rate === null ? "—" : `${head.rate}%`)}</span>
-        <span class="sum-sub">${link(head.url, `<strong>${escapeHtml(headName)}</strong>`)} · ${head.passed}/${head.total} ${escapeHtml(head.kind)} passed${head.kind === "tests" ? ` · ${head.passedJobs}/${head.totalJobs} jobs` : ""} · ${escapeHtml(String(head.date || "").slice(5))}${head.running ? " · today's run in progress" : ""}</span></div>`
-    : headRunning
-      ? `<div class="mb-1"><span class="sum-headline text-primary">running</span> <span class="sum-sub">${escapeHtml(headName)}, first run in the window</span></div>`
-      : "";
+        <span class="sum-headline">${levelText(agg.level, main)}</span>
+        ${subBits.length ? `<span class="sum-sub">${subBits.join(" · ")}</span>` : ""}
+      </div>
+      <div class="sum-sub mb-1">${secondary}</div>`
+    : anyRunning
+      ? `<div class="mb-1"><span class="sum-headline text-primary">running</span> <span class="sum-sub">first run in the window</span></div>`
+      : '<div class="sum-sub mb-1">No finished run in the window.</div>';
 
   const totalRuns = keys.reduce((total, key) => total + (runCounts[key] || 0), 0);
   // Compact row labels; the full workflow names live in the row's tooltip.
@@ -413,24 +652,32 @@ export function renderNightly(data, options = {}) {
       message: `Nightly CI snapshot is degraded${warnings.length ? ` (${warnings.length} warning${warnings.length === 1 ? "" : "s"})` : ""}; some test counts are unknown.`,
     });
   }
+  // Failed jobs/runs are errors: they sort to the top of Needs attention and
+  // auto-expand the panel, ahead of log-fetch and Day-0 warning noise.
   keys.forEach((key) => {
     const item = latest[key];
-    if (!item || item.failedJobs <= 0) return;
+    if (!item || (item.failedJobs <= 0 && item.failedRuns <= 0)) return;
+    const bits = [];
+    if (item.failedJobs) bits.push(`${item.failedJobs} failed job${item.failedJobs === 1 ? "" : "s"}`);
+    if (item.failedRuns) bits.push(`${item.failedRuns} failed run${item.failedRuns === 1 ? "" : "s"}`);
+    const jobsBit = item.jobsKnown
+      ? ` (${item.passedJobs}/${item.totalJobs} jobs passed${item.skippedJobs ? `, ${item.skippedJobs} skipped` : ""})`
+      : "";
+    const names = item.failedJobNames.length ? ` — ${item.failedJobNames.join(", ")}` : "";
     signals.push({
-      severity: "warning",
-      message: `${labelOf(data, key)}: ${item.failedJobs} failing job${item.failedJobs === 1 ? "" : "s"} on ${item.date}`,
-      url: item.url,
+      severity: "error",
+      message: `${labelOf(data, key)}: ${bits.join(" · ")} on ${item.date}${jobsBit}${names}`,
+      url: item.failureUrl || item.url,
     });
   });
 
-  const level = head ? head.level : headRunning ? "running" : worst(levels);
-  const status = head
-    ? head.rate === null
-      ? "Nightly —"
-      : `Nightly ${head.rate}%`
-    : headRunning
-      ? "Nightly running"
-      : null;
+  const level = agg.count ? agg.level : anyRunning ? "running" : "unknown";
+  let status = null;
+  if (failed) status = "Run failed";
+  else if (jobsUsed) status = `${fmt(agg.passedJobs)}/${fmt(agg.totalJobs)} jobs`;
+  else if (runsUsed) status = `${fmt(agg.passedRuns)}/${fmt(agg.runTotal)} runs`;
+  else if (testsUsed) status = `Tests ${agg.tests.pct === null ? "—" : `${agg.tests.pct}%`}`;
+  else if (anyRunning) status = "Nightly running";
 
   return {
     level,
@@ -438,7 +685,7 @@ export function renderNightly(data, options = {}) {
     asOf: data && data.generated_at,
     signals,
     html: `${headline}
-      <div class="sum-sub mb-1">Latest finished run's pass rate: tests when parsed, else jobs · last 7 runs</div>
+      <div class="sum-sub mb-1">Per workflow: latest finished run's jobs · parsed tests · last 7 days</div>
       ${rows}${runsRow}`,
   };
 }

@@ -382,6 +382,9 @@ def test_served_summary_assets_carry_amd_copy_and_read_only_existing_apis(
         "sum-attention",
         "section.urls.map(apiUrl)",
         "window.AppShell",
+        "openAttentionIfFailure",
+        "attentionAutoOpened",
+        "Collapse.getOrCreateInstance",
     ):
         assert needle in js, f"summary.js missing {needle!r}"
     assert "/api/" not in js, "summary.js must resolve API paths through SUMMARY_SOURCES"
@@ -396,6 +399,11 @@ def test_served_summary_assets_carry_amd_copy_and_read_only_existing_apis(
         "renderDay0",
         "renderNpuPrs",
         "workflowRows",
+        "summarizeLatest",
+        "Run failed",
+        "failed jobs",
+        "failedJobNames",
+        "jobs_skipped",
         "All registrations",
         "P-11 provisional",
         "label:npu",
