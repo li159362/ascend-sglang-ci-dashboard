@@ -337,6 +337,32 @@ export function normalizeReport(raw, date = "") {
       test_problems: asCount(summary.test_problems),
       failing: asCount(failingRaw),
     },
+    workflows: asArray(src.workflows)
+      .map((w) => {
+        const o = asObject(w);
+        if (!o) return null;
+        const runs = asArray(o.runs)
+          .map((r) => {
+            const ro = asObject(r);
+            if (!ro) return null;
+            return {
+              id: asString(ro.id),
+              conclusion: asString(ro.conclusion),
+              created_at: asString(ro.created_at),
+              html_url: asString(ro.html_url),
+              failed_jobs: asCount(ro.failed_jobs),
+            };
+          })
+          .filter(Boolean);
+        return {
+          api_name: asString(o.api_name) || asString(o.name),
+          name: asString(o.name),
+          kind: asString(o.kind),
+          failed_jobs: asCount(o.failed_jobs),
+          runs,
+        };
+      })
+      .filter(Boolean),
     problems: asArray(src.problems).map(normalizeProblem).filter(Boolean),
     prs: asArray(src.prs).map(normalizePr).filter(Boolean),
     board: {
@@ -706,6 +732,16 @@ export function renderReportBody(report, options = {}) {
   const parts = [];
   const summary = renderSummaryLine(r);
   if (summary) parts.push(summary);
+  if (r.workflows && r.workflows.length) {
+    parts.push(
+      `<div class="report-workflows small mb-2"><span class="fw-semibold">Workflows</span> <span class="text-muted fw-normal">(${r.workflows.length})</span><ul class="mb-1 ps-3">${r.workflows
+        .map(
+          (w) =>
+            `<li><code>${escapeHtml(w.api_name)}</code> — ${w.failed_jobs} failed job${w.failed_jobs === 1 ? "" : "s"}, ${w.runs.length} run${w.runs.length === 1 ? "" : "s"}${w.runs.some((x) => x.conclusion === "failure") ? "" : " (all passed)"}</li>`,
+        )
+        .join("")}</ul></div>`,
+    );
+  }
   if (r.tldr.length) {
     parts.push(
       `<div class="report-tldr"><div class="fw-semibold small mb-1">TL;DR</div>${r.tldr

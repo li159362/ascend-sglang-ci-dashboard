@@ -70,7 +70,7 @@ itself stays untracked):
 - `python scripts/build_ai_report_index.py [--check]` derives/validates `index.json` from the dated reports
   (fails closed on malformed data; prefers `ai-report-<date>.json` when both names exist).
 
-The page fetches `index.json` and the selected report (tries `ai-report-<date>.json`, falls back to
+Each report aggregates all configured NPU workflows for its Beijing day (`workflows[]`, `runs[]`), and the Daily Report lists them. The page fetches `index.json` and the selected report (tries `ai-report-<date>.json`, falls back to
 `<date>.json`):
 
 - **Cause & Fix PRs** — dates from the index, `prGroup` filters by PR kind (`All PRs`, `Cause / Exposed`,

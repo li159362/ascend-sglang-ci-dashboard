@@ -393,7 +393,10 @@ def build_site(
     # publishes them); copy them into the static API in both local builds and
     # the deploy workflow. Missing dir is fine (cards stay pending).
     if DEFAULT_AI_REPORTS_DIR.is_dir():
-        shutil.copytree(DEFAULT_AI_REPORTS_DIR, site_path / "api" / "nightly-ci" / "ai-report", dirs_exist_ok=True)
+        ai_target = site_path / "api" / "nightly-ci" / "ai-report"
+        if ai_target.exists():
+            shutil.rmtree(ai_target)
+        shutil.copytree(DEFAULT_AI_REPORTS_DIR, ai_target)
     for output_path, document in rendered:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(document, encoding="utf-8", newline="\n")

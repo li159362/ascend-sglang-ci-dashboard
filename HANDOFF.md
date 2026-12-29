@@ -576,3 +576,10 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 - 自动跟随：默认跑最新 run → 12/29/#2；选 52134850847 → 12/28/#1；选 52332886488 → 12/29/#2；job Cause/In-flight、overview 徽标同北京日期。
 - 报告/issue 同步北京日期：Issue #1 `[CI Monitor] NPU Daily Report - 2026-12-28`（4 problems, PR #59149）；Issue #2 `[CI Monitor] NPU Daily Report - 2026-12-29`（最终 5 problems, fix PR #62322；run #2521 已完成）；exports `ai-reports/ai-report-2026-12-28.json` + `ai-report-2026-12-29.json`，index 12/29,12/28。
 - 测试：pytest 1082/4，Node 88，headless 23/23；no sglang writes/no auto-rerun。
+
+**2026-12-29 多流水线按日汇总（回填 12/28、12/29）**
+- 新增 `npu_ci_bot.day`：按北京日期收集**所有已配置 NPU 流水线**的 completed scheduled/main runs；`cli day --date YYYY-MM-DD` 输出 `day-facts-v1`（`workflows`、`runs`、合并 problems，job 带 `workflow/run_id`）；`render_issue`/`ai-report` 带 workflows 维度；页面 Daily Report 显示 Workflows 列表。
+- 12/28（Issue #1）：2 workflows / 3 runs（nightly-test 52134850847 + nightly-pr 52164543901 success + nightly-pr 52254540360 failure）→ 5 problems（新增 `R645ef31d` nightly-pr）；**PR #59149 已撤回**：历史核对显示 `Rcd40d610`/`R26166e8d` 自 12/25 起就失败（此前 all-bases history bug 误标 new/pass），12/27 合入的 #59149 不能解释更早失败；现为 continuing，无 suspect/fix。
+- 12/29（Issue #2）：2 workflows / 2 runs（nightly-test 52332886488 + nightly-pr 52375616178 success）→ 5 problems；fix PR #62322（EdwardXuy, open）保留。
+- 两 issue 均按北京时间；exports `ai-report-2026-12-28.json`/`ai-report-2026-12-29.json`；index 12/29,12/28。
+- 仍只读 sglang；无 auto-rerun/PR 评论；API key 不落库。
