@@ -1,6 +1,7 @@
 # Ascend SGLang CI Dashboard · Handoff
 
-> 2026-12-25：为移除内部业务/调研资料，main 与 eat/nightly-ci 的历史已重写并 force-push；文档中提到的旧 commit SHA 均为重写前引用。
+> 2026-12-25：为移除内部业务/调研资料，main 与 
+eat/nightly-ci 的历史已重写并 force-push；文档中提到的旧 commit SHA 均为重写前引用。
 > 最后更新：2026-12-24（Nightly CI 实现、验收与全分支评审修复完成；同日按用户新标准移除 NVIDIA 线路，NPU 3 线路快照已重采；同日按用户「1:1 照抄 AMD」标准完成 Nightly CI 页面 AMD 克隆并通过真实快照浏览器冒烟；当前状态见 §3.1）
 > 目的：切换 DSH 工作区后，新 session 不依赖旧聊天历史，也能按当前状态继续。
 
@@ -546,7 +547,8 @@ NEXT_SESSION_PROMPT.md
 - 下一步 Phase 1：自动采集两 workflow 的 facts/ledger（test file+function+error、history、stable IDs）；再 Phase 2 notes+校验+issue。
 - 看板仓库改动（docs/图/本记录）本地 commit，**未 push**；bot 仓库已 push。
 
-**NPU AI Phase 1（2026-12-28，bot repo 5e6401/4ce8214，已 push）**
+**NPU AI Phase 1（2026-12-28，bot repo 
+5e6401/4ce8214，已 push）**
 - 只读 facts/ledger：
 pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+error；历史 last pass/first fail+compare；tests 8 passed；无 AI/issue/rerun/dispatch/流水线改动。
 - 真实：run 52134850847 → 4 test problems（test-8 GSM8K 0.82<0.86 attempts2，last pass 51972598113，first fail 52134850847，101 commits；Kimi/DeepSeek Pro 多机）；run 52254540360 → 1 test problem（R645ef31d）。产物 bot repo phase1/、docs/phase1-facts.md。
@@ -568,6 +570,9 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 
 - **2026-12-29 fix**: validator accepted prose suspect evidence; read-only PR metadata fetch; PR #59149 (merged, author xiedeyantu, LOW confidence cause candidate) now in issue #1/export/Cause & Fix/PR Author; no fix PR yet; no sglang writes.
 
-- **2026-12-29 UTC consistency fix (`1fb11e1`)**: page runs/reports now consistently use GitHub **UTC** dates. Daily Run Overview groups each run by its UTC day and labels `UTC`; selecting a run auto-follows the matching UTC-date report/issue (12/27 UTC run 52134850847 → issue #1; 12/28 UTC run 52332886488 → issue #2). Reports remain UTC: #1=12/27, #2=12/28. 12/28 report is partial while run 52332886488 is in_progress; 12/29 UTC runs have not started. No local-date conversion.
-
-- **2026-12-29 UTC fix**: root cause was page run rows grouped by Asia/Shanghai local day while AI reports used UTC (plus auto-follow did not switch). Fixed in `1fb11e1`; tests 1082/4, Node 88, headless smoke 19/19; no sglang writes/no auto-rerun.
+**2026-12-29 北京时间最终口径（`3fb2bdd`，已覆盖先前 UTC 方案）**
+- 用户最终确认：**所有展示时间统一为北京时间 Asia/Shanghai (UTC+8)**；GitHub API/日志原始 UTC 仅在链接背后的日志里，不在页面/报告展示。
+- 页面 run 行按 `created_at` 的北京日期分组并标 `CST`：run `52134850847`（UTC 12/27 16:05）→ **12/28**；run `52332886488`（UTC 12/28 16:06）→ **12/29**。Nightly 时区选择器锁定为 `Beijing time (UTC+8)`；Last Updated / run/job / report / issue 时间均显示 GMT+8。
+- 自动跟随：默认跑最新 run → 12/29/#2；选 52134850847 → 12/28/#1；选 52332886488 → 12/29/#2；job Cause/In-flight、overview 徽标同北京日期。
+- 报告/issue 同步北京日期：Issue #1 `[CI Monitor] NPU Daily Report - 2026-12-28`（4 problems, PR #59149）；Issue #2 `[CI Monitor] NPU Daily Report - 2026-12-29`（最终 5 problems, fix PR #62322；run #2521 已完成）；exports `ai-reports/ai-report-2026-12-28.json` + `ai-report-2026-12-29.json`，index 12/29,12/28。
+- 测试：pytest 1082/4，Node 88，headless 23/23；no sglang writes/no auto-rerun。
