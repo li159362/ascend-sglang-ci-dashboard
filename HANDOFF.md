@@ -567,3 +567,5 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 - 验证：pytest 1082/4；Node 86；真实 AI 卡浏览器 smoke 21/21；dashboard commit 3abac2d + root build/ai-reports commit；待 push/deploy 本 commit。
 
 - **2026-12-29 fix**: validator accepted prose suspect evidence; read-only PR metadata fetch; PR #59149 (merged, author xiedeyantu, LOW confidence cause candidate) now in issue #1/export/Cause & Fix/PR Author; no fix PR yet; no sglang writes.
+
+- **2026-12-29 12/28 report**: issue #2 `[CI Monitor] NPU Daily Report - 2026-12-28` published (partial; run 52332886488 still in_progress; 3 failed jobs → 3 problems; fix PR #62322 by EdwardXuy; LOW-confidence hypotheses; partial marker; no auto-rerun); export `ai-reports/ai-report-2026-12-28.json`; index latest 12/28. Note: 12/29 UTC runs have not started yet; 12/28 UTC run = local 12/29 00:06.
