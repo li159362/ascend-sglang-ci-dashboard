@@ -565,3 +565,5 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 - Dashboard：`ai-reports/` 为 tracked 源；`build_site.py` 构建时复制到 `site/api/nightly-ci/ai-report/`；page 填 3 个 AMD 卡（Cause & Fix / Daily Report / PR Author）+ issue 链接/日期切换/Job Cause/In-flight；首期 `prs:[]`、`board.authors:[]` 显示诚实空态。
 - 模型说明：用户要求 DeepSeek-V4.1-Flash 火山AI网关；本地 OpenCode 无 Volcano provider，free/flash 运行卡住；issue #1 暂用 `deepseek/deepseek-v4-pro` 的 notes；用户给配置后 `draft`/`publish` 重跑并 PATCH #1 + 刷新 `ai-reports/`。
 - 验证：pytest 1082/4；Node 86；真实 AI 卡浏览器 smoke 21/21；dashboard commit 3abac2d + root build/ai-reports commit；待 push/deploy 本 commit。
+
+- **2026-12-29 fix**: validator accepted prose suspect evidence; read-only PR metadata fetch; PR #59149 (merged, author xiedeyantu, LOW confidence cause candidate) now in issue #1/export/Cause & Fix/PR Author; no fix PR yet; no sglang writes.

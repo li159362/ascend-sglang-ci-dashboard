@@ -98,7 +98,7 @@ not committed. The builder is `scripts/build_ai_report_index.py` (accepts both n
 the live `site/` export when present).
 
 
-**Live data (2026-12-28)**: bot issue #1 — <https://github.com/li159362/ascend-sglang-ci-bot/issues/1> (`[CI Monitor] NPU Daily Report - 2026-12-27`, label `ci-monitor`); exported `ai-reports/ai-report-2026-12-27.json` + `ai-reports/index.json`; 4 problems, `prs: []`, `board.authors: []` (honest empty). **Model note**: user asked to test DeepSeek-V4.1-Flash via 火山AI网关; the local OpenCode config currently has no Volcano provider and the free/flash runs hung, so issue #1 used the existing `deepseek/deepseek-v4-pro` notes. Rerun `draft`/`publish` with the Volcano model once the user provides the provider config; issue #1 is idempotently PATCHed and `ai-reports/` refreshed.
+**Live data (2026-12-28)**: bot issue #1 — <https://github.com/li159362/ascend-sglang-ci-bot/issues/1> (`[CI Monitor] NPU Daily Report - 2026-12-27`, label `ci-monitor`); exported `ai-reports/ai-report-2026-12-27.json` + `ai-reports/index.json`; 4 problems; Cause candidate PR #59149 (merged, LOW confidence, author `xiedeyantu`), `board.authors` 1 author (no fix PR). **Model note**: user asked to test DeepSeek-V4.1-Flash via 火山AI网关; the local OpenCode config currently has no Volcano provider and the free/flash runs hung, so issue #1 used the existing `deepseek/deepseek-v4-pro` notes. Rerun `draft`/`publish` with the Volcano model once the user provides the provider config; issue #1 is idempotently PATCHed and `ai-reports/` refreshed.
 
 **Verification (2026-12-28)**: `pytest` **1082 passed, 4 skipped**; Node **86 passed**
 (`nightly-render` 46, `nightly-ai-report` 16, `npu-prs-render` 24);

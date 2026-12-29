@@ -215,3 +215,5 @@ ew；R6b87cc72（test_npu_eplb...::test_gsm8k，attempts 2，0.82<0.86）last pa
 - Dashboard：`3abac2d` 填 Cause & Fix PRs、CI Monitor Daily Report、CI Failures by PR Author、issue 链接/日期切换、run→report 链接、job Cause/In-flight；`prs:[]`/`authors:[]` 诚实空态；主仓/其他页面未改。
 - 模型：用户要求 DeepSeek-V4.1-Flash 火山AI网关；本地无 Volcano provider，free/flash 运行超时；首期 issue 用 `deepseek/deepseek-v4-pro` notes，待配置后替换并 PATCH issue #1。
 - 验证：pytest 1082/4；Node 86；真实 AI 卡 smoke 21/21 + 合成 run 映射 21/21。
+
+- **2026-12-29**: 校验器改为允许 suspect evidence 为文字（要求问题 evidence 含 GitHub URL）；publish 只读 GET PR metadata 填 title/author/state；PR #59149（merged, xiedeyantu, LOW）进入 Cause & Fix/PR Author；仍无 fix PR、无 auto-rerun、无 sglang 写入。

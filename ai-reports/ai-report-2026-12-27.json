@@ -1,13 +1,13 @@
 {
   "schema_version": "ai-report-v1",
   "date": "2026-12-27",
-  "generated_at": "2026-12-28T23:41:41Z",
+  "generated_at": "2026-12-29T01:08:45Z",
   "model": "火山AI网关/dashscope/deepseek-v4.1-flash",
   "issue": {
     "number": 1,
     "url": "https://github.com/li159362/ascend-sglang-ci-bot/issues/1",
     "state": "open",
-    "updated_at": "2026-12-28T23:41:40Z"
+    "updated_at": "2026-12-29T01:08:45Z"
   },
   "status": "RED",
   "tldr": [
@@ -196,10 +196,36 @@
       ]
     }
   ],
-  "prs": [],
+  "prs": [
+    {
+      "problem_id": "Rcd40d610",
+      "kind": "cause",
+      "repo": "sgl-project/sglang",
+      "number": 59149,
+      "url": "https://github.com/sgl-project/sglang/pull/59149",
+      "title": "[Perf] [NPU] attention: Overlap DeepSeek V4.1 attention preparation during target verification",
+      "author": "xiedeyantu",
+      "state": "merged",
+      "confidence": "LOW",
+      "evidence": "Touches python/sglang/srt/hardware_backend/npu/attention/ascend_dsv4_backend.py, python/sglang/srt/models/deepseek_v4.py and deepseek_v4_backend.py, and turns on Ascend decoder SWA replay for low-ratio layers; merged 2026-12-27 07:52 UTC, between last pass 5e7e60ed and first fail 699b344f.",
+      "merged_at": "2026-12-27T07:52:43Z"
+    }
+  ],
   "board": {
     "window": "report 2026-12-27",
-    "authors": []
+    "authors": [
+      {
+        "author": "xiedeyantu",
+        "causes": [
+          {
+            "number": 59149,
+            "title": "[Perf] [NPU] attention: Overlap DeepSeek V4.1 attention preparation during target verification",
+            "url": "https://github.com/sgl-project/sglang/pull/59149"
+          }
+        ],
+        "fixes": []
+      }
+    ]
   },
   "issue_comments": [],
   "validation": {
