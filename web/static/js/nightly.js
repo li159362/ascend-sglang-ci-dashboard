@@ -35,6 +35,7 @@
 
 import {
   aiReportFileNames,
+  followedReportForRun,
   jobCauseFixCells,
   nextDate,
   normalizeReport,
@@ -46,8 +47,8 @@ import {
   renderReportStatus,
   reportDateOptions,
   runReportTarget,
+  runUtcDate,
   selectReportDate,
-  utcDateOf,
 } from "./nightly-ai-report.js";
 import {
   applyFilters,
@@ -118,6 +119,8 @@ const state = {
   reportRequests: {},
   reportRequestSeq: 0,
   reportIndexSeq: 0,
+  reportFollowRunKey: "",
+  reportFollowDate: "",
   prGroup: "all",
   prImage: "all",
   commentsShown: true,
@@ -222,7 +225,9 @@ function blockForRun(run) {
     state.status.health && Array.isArray(state.status.health.daily)
       ? state.status.health.daily
       : [];
-  const entry = daily.find((item) => item && item.date === run.date);
+  // run.date is the UTC day used for overview/report mapping; the daily block
+  // is still keyed by the snapshot's local day (`sourceDate`).
+  const entry = daily.find((item) => item && item.date === (run.sourceDate || run.date));
   return entry && entry.workflows && entry.workflows[run.lineId]
     ? entry.workflows[run.lineId]
     : null;
@@ -396,7 +401,8 @@ function renderKpiSection() {
   const record = runs.find((item) => String(item.run_id) === String(run.run_id)) || run;
   const name = runNumber(record);
   if (label) {
-    label.textContent = `${record.date || "\u2014"} \u00b7 ${lineLabelFor(record.lineId)} \u00b7 #${name}`;
+    const dateLabel = record.date ? `${record.date} UTC` : "\u2014";
+    label.textContent = `${dateLabel} \u00b7 ${lineLabelFor(record.lineId)} \u00b7 #${name}`;
     label.title = `Selected run ${record.run_id}${record.valid === false ? " (no valid jobs)" : ""}`;
   }
   setHtml(
@@ -490,7 +496,7 @@ function renderTestResults() {
       causeFix: (job) =>
         jobCauseFixCells(job, {
           reports: synced ? state.jobReports : [],
-          reportDate: synced ? state.jobReportDate : utcDateOf(run.created_at) || run.date || "",
+          reportDate: synced ? state.jobReportDate : runUtcDate(run),
           candidates: synced ? state.jobReportCandidates : [],
           checked: synced && state.jobReportChecked && !state.jobReportPending,
         }),
@@ -960,6 +966,7 @@ function renderStatus(doc, options = {}) {
 
   syncFilterControls();
   syncRunReports(selectedRun());
+  followRunReport();
   renderWarningsSection(doc);
   renderDailySection();
   renderKpiSection();
@@ -1059,6 +1066,7 @@ function selectRun(runId) {
   state.runError = "";
   state.loadingRunId = "";
   syncRunReports(selectedRun());
+  followRunReport();
   renderKpiSection();
   renderDailySection();
   renderTestResults();
@@ -1088,6 +1096,7 @@ function selectLine(lineId) {
     state.loadingRunId = "";
   }
   syncRunReports(selectedRun());
+  followRunReport();
   renderLineControls(state.status);
   syncFilterControls();
   renderDailySection();
@@ -1277,13 +1286,12 @@ function indexIssueForDate(date) {
 
 function jobReportKey(run) {
   if (!run) return "";
-  const date = utcDateOf(run.created_at) || run.date || "";
-  return `${run.run_id}|${date}`;
+  return `${run.run_id}|${runUtcDate(run)}`;
 }
 
 function cachedReportForRun(run) {
   if (!run) return null;
-  const date = utcDateOf(run.created_at) || run.date || "";
+  const date = runUtcDate(run);
   return date && state.reportCache[date] ? state.reportCache[date] : null;
 }
 
@@ -1404,7 +1412,7 @@ function syncRunReports(run) {
     state.jobReportSeq += 1;
     return;
   }
-  const date = utcDateOf(run.created_at) || run.date || "";
+  const date = runUtcDate(run);
   const candidates = [date, nextDate(date)].filter(
     (item) => item && state.reportDates.includes(item),
   );
@@ -1438,6 +1446,42 @@ function syncRunReports(run) {
   });
 }
 
+// The Daily Report / Cause & Fix cards follow the selected run's UTC day
+// (GitHub time), never the snapshot's local day or the global latest report.
+// Selecting a different run moves both pickers (and the loaded report) to that
+// run's UTC day; a manual date-picker choice is kept until the run changes
+// again. An unpublished run day still becomes the selected date so the cards
+// show an honest pending/empty state instead of another day's report.
+function followRunReport(force = false) {
+  const run = selectedRun();
+  if (!run) {
+    if (force) {
+      state.reportFollowRunKey = "";
+      state.reportFollowDate = "";
+    }
+    return false;
+  }
+  const followed = followedReportForRun(run, state.reportDates);
+  const key = `${run.run_id}|${followed.date}`;
+  if (!force && key === state.reportFollowRunKey) return false;
+  state.reportFollowRunKey = key;
+  state.reportFollowDate = followed.date;
+  if (!followed.date) return false;
+  const changed = state.selectedReportDate !== followed.date;
+  state.selectedReportDate = followed.date;
+  syncReportPickers();
+  if (!state.reportIndexLoaded) {
+    renderAiReportSection();
+    return true;
+  }
+  if (changed || state.reportDetailDate !== followed.date) {
+    loadSelectedReport();
+  } else {
+    renderAiReportSection();
+  }
+  return true;
+}
+
 function applyReportIndexUnavailable(message) {
   state.reportIndex = {
     published: false,
@@ -1451,7 +1495,10 @@ function applyReportIndexUnavailable(message) {
   state.reportDates = [];
   state.reportIndexLoaded = true;
   state.reportIndexError = message || "";
-  state.selectedReportDate = "";
+  const run = selectedRun();
+  const runDate = run ? runUtcDate(run) : "";
+  state.selectedReportDate = runDate;
+  state.reportFollowDate = runDate;
   state.reportDetail = null;
   state.reportDetailDate = "";
   state.reportError = "";
@@ -1520,11 +1567,23 @@ async function loadReportIndex(options = {}) {
   state.reportDates = index.available ? index.dates : [];
   state.reportIndexLoaded = true;
   state.reportIndexError = "";
-  state.selectedReportDate = selectReportDate(
-    state.reportDates,
-    state.selectedReportDate,
-    index.latest,
-  );
+  // Keep a manually picked published date, or the selected run's UTC day
+  // (published or not); only fall back to the latest report when no run/date
+  // preference exists yet.
+  const run = selectedRun();
+  const runDate = run ? runUtcDate(run) : "";
+  const requested = state.selectedReportDate || state.reportFollowDate || "";
+  if (requested && (state.reportDates.includes(requested) || requested === runDate)) {
+    state.selectedReportDate = requested;
+  } else if (runDate) {
+    state.selectedReportDate = runDate;
+  } else {
+    state.selectedReportDate = selectReportDate(
+      state.reportDates,
+      requested,
+      index.latest,
+    );
+  }
   syncRunReports(selectedRun());
   renderReportPickers();
   renderAiReportSection();
@@ -1551,6 +1610,21 @@ async function loadSelectedReport(options = {}) {
     state.reportDetailDate = "";
     state.reportLoading = false;
     renderAiReportSection();
+    return;
+  }
+  if (!state.reportDates.includes(date)) {
+    // The selected run's UTC day has no published report: keep that date and
+    // show the honest pending/empty state rather than another day's report.
+    state.reportDetail = null;
+    state.reportDetailDate = date;
+    state.reportLoading = false;
+    state.reportError = "";
+    state.reportUnpublished = true;
+    renderAiReportSection();
+    if (state.selectedRunId) {
+      syncRunReports(selectedRun());
+      if (state.runDetail) renderTestResults();
+    }
     return;
   }
   if (!options.refresh && state.reportCache[date]) {
@@ -1595,15 +1669,27 @@ async function loadSelectedReport(options = {}) {
 
 function selectReport(date) {
   const previous = state.selectedReportDate;
-  const next = selectReportDate(
-    state.reportDates,
-    date,
-    state.reportIndex ? state.reportIndex.latest : "",
-  );
+  const requested = typeof date === "string" ? date.trim() : "";
+  const run = selectedRun();
+  const runDate = run ? runUtcDate(run) : "";
+  const allowed =
+    /^\d{4}-\d{2}-\d{2}$/.test(requested) &&
+    (state.reportDates.includes(requested) || requested === runDate);
+  const next = allowed
+    ? requested
+    : selectReportDate(
+        state.reportDates,
+        requested,
+        state.reportIndex ? state.reportIndex.latest : "",
+      );
   if (!next) return;
   state.selectedReportDate = next;
   syncReportPickers();
-  if (next === previous && state.reportDetail && state.reportDetailDate === next) {
+  if (
+    next === previous &&
+    (state.reportDetail || state.reportUnpublished) &&
+    state.reportDetailDate === next
+  ) {
     renderAiReportSection();
     return;
   }
@@ -1613,15 +1699,16 @@ function selectReport(date) {
 function syncReportPickers() {
   const dates = state.reportDates;
   const published = Boolean(state.reportIndex && state.reportIndex.published);
-  const optionsHtml = dates.length
-    ? reportDateOptions(dates, state.selectedReportDate)
-    : `<option value="">${published ? "no reports" : "pending"}</option>`;
+  let optionsHtml = reportDateOptions(dates, state.selectedReportDate);
+  if (!optionsHtml) {
+    optionsHtml = `<option value="">${published ? "no reports" : "pending"}</option>`;
+  }
   for (const id of ["reportDate", "prDate"]) {
     const select = el(id);
     if (!select) continue;
     select.innerHTML = optionsHtml;
     select.disabled = dates.length === 0;
-    select.value = dates.length ? state.selectedReportDate : "";
+    select.value = state.selectedReportDate || "";
   }
   const group = el("prGroup");
   if (group) {
@@ -1658,7 +1745,7 @@ function renderReportMeta() {
       issueLink.removeAttribute("aria-disabled");
       issueLink.removeAttribute("tabindex");
       issueLink.removeAttribute("role");
-      issueLink.title = `Open the ${date || "CI Monitor"} report issue on GitHub${issueNumber ? ` (issue #${issueNumber})` : ""}`;
+      issueLink.title = `Open the CI Monitor report issue for ${date || "this date"} (UTC) on GitHub${issueNumber ? ` (issue #${issueNumber})` : ""}`;
     } else {
       issueLink.removeAttribute("href");
       issueLink.removeAttribute("target");
@@ -1725,11 +1812,23 @@ function renderReportBodySection() {
     return;
   }
   if (!state.reportDates.length) {
-    node.innerHTML = renderReportEmpty({ reason: "unavailable", date: "" });
+    node.innerHTML = renderReportEmpty({
+      reason: "unavailable",
+      date,
+      issue: date ? indexIssueForDate(date) : null,
+    });
     return;
   }
   if (state.reportLoading) {
     node.innerHTML = renderReportEmpty({ reason: "loading", date });
+    return;
+  }
+  if (state.reportUnpublished) {
+    node.innerHTML = renderReportEmpty({
+      reason: "unavailable",
+      date,
+      issue: indexIssueForDate(date),
+    });
     return;
   }
   if (state.reportError) {
@@ -1784,6 +1883,11 @@ function renderPrSection() {
   if (state.reportLoading) {
     body.innerHTML =
       '<div class="text-center text-muted py-3"><span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> Loading CI Monitor report\u2026</div>';
+    return;
+  }
+  if (state.reportUnpublished) {
+    body.innerHTML =
+      '<div class="text-muted p-3">No CI Monitor report is available for this date yet.</div>';
     return;
   }
   if (state.reportError || !state.reportDetail) {

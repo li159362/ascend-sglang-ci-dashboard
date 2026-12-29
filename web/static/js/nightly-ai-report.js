@@ -35,6 +35,7 @@ import {
   escapeHtml,
   formatHardware,
   formatTimestamp,
+  runUtcDate,
   safeUrl,
   utcDateOf,
 } from "./nightly-render.js";
@@ -374,14 +375,21 @@ export function selectReportDate(dates, requested, latest) {
   return [...list].sort().reverse()[0];
 }
 
-/** `<option>` markup for the linked report / PR date selectors. */
+/**
+ * `<option>` markup for the linked report / PR date selectors. Dates are UTC
+ * (GitHub time) and are labelled `(UTC)`. A valid selected date that is not in
+ * the published index (a run whose UTC day has no report yet) is kept as a
+ * selected pending option so the selector never shows a different day's report.
+ */
 export function reportDateOptions(dates, selected) {
   const list = [...new Set(asArray(dates).filter(isDate))].sort().reverse();
-  const chosen = selectReportDate(list, selected, "");
-  return list
+  const chosen = isDate(selected) ? selected : selectReportDate(list, "", "");
+  const optionDates =
+    isDate(selected) && !list.includes(selected) ? [selected, ...list] : list;
+  return optionDates
     .map(
       (date) =>
-        `<option value="${escapeHtml(date)}"${date === chosen ? " selected" : ""}>${escapeHtml(date)}</option>`,
+        `<option value="${escapeHtml(date)}"${date === chosen ? " selected" : ""}>${escapeHtml(date)} (UTC)${list.includes(date) ? "" : " \u2014 no report"}</option>`,
     )
     .join("");
 }
@@ -406,6 +414,19 @@ export function aiReportFileNames(date) {
 }
 
 /**
+ * Which report date follows a selected run: the run's UTC day from
+ * ``created_at`` (never the snapshot's local day). ``published`` says whether
+ * that day is in the index; an unpublished run day still becomes the selected
+ * date so the cards show an honest pending/empty state instead of another
+ * day's report.
+ */
+export function followedReportForRun(run, dates) {
+  const date = runUtcDate(run);
+  if (!date) return { date: "", published: false };
+  return { date, published: asArray(dates).filter(isDate).includes(date) };
+}
+
+/**
  * Where the selected run's "Daily report" link points. The bot files a run in
  * the report for the run's UTC date, so that date (from ``created_at``, not
  * the local snapshot date) decides the target. With a bot issue URL the link
@@ -425,9 +446,7 @@ export function runReportTarget(run, options = {}) {
     })
     .filter(Boolean);
   const cached = asObject(opts.cachedReport);
-  const date = runObj
-    ? utcDateOf(runObj.created_at) || (isDate(runObj.date) ? runObj.date : "")
-    : "";
+  const date = runObj ? runUtcDate(runObj) : "";
   if (!date) {
     return {
       date: "",
@@ -448,7 +467,7 @@ export function runReportTarget(run, options = {}) {
       href: "",
       external: false,
       label: "Daily report (pending)",
-      title: `Pending — no CI Monitor daily report for ${date} yet`,
+      title: `Pending — no CI Monitor daily report for ${date} (UTC) yet`,
       issueNumber: null,
       issueUrl: "",
     };
@@ -460,7 +479,7 @@ export function runReportTarget(run, options = {}) {
   const issueNumber = issue ? issue.number : null;
   const status = cached ? asString(cached.status).trim() : "";
   const failing = cached ? asCount((cached.summary || {}).failing) : null;
-  const bits = [`CI Monitor daily report for ${date}`];
+  const bits = [`CI Monitor daily report for ${date} (UTC)`];
   if (status) bits.push(status.toUpperCase());
   if (failing !== null && failing > 0) bits.push(`${failing} failing`);
   return {
@@ -925,7 +944,7 @@ export function prFilterLabel(date, group = "all", hardware = "all") {
     hardware && hardware !== "all"
       ? formatHardware(hardware)
       : "all hardware";
-  return [isDate(date) ? date : "", groupInfo.filter, hw]
+  return [isDate(date) ? `${date} (UTC)` : "", groupInfo.filter, hw]
     .filter(Boolean)
     .join(" \u00b7 ");
 }
@@ -1207,8 +1226,13 @@ export function jobCauseFixCells(job, options = {}) {
         : "No CI Monitor report is available for this run";
     }
     if (!matches.length) {
-      const dates = candidates.length > 1 ? candidates.join(" / ") : reportDate || "run date";
-      return `No CI Monitor report entry for job ${jobId || "?"} in the ${dates} report${candidates.length > 1 ? "s" : ""}`;
+      // Name the reports actually loaded for this run (the UTC-date report and,
+      // when published, the next day's report for jobs finishing after midnight).
+      const checkedDates = [...new Set(reports.map((report) => report.date).filter(isDate))];
+      const dates = checkedDates.length
+        ? checkedDates.join(" / ")
+        : candidates.join(" / ") || reportDate || "run date";
+      return `No CI Monitor report entry for job ${jobId || "?"} in the ${dates} report${checkedDates.length > 1 ? "s" : ""}`;
     }
     return `Problem ${problemIds.join(", ")} in the ${matchDate || reportDate || "CI Monitor"} report — no ${what} PR identified`;
   };
@@ -1221,4 +1245,4 @@ export function jobCauseFixCells(job, options = {}) {
   return { cause: causeHtml, fix: fixHtml };
 }
 
-export { PR_GROUPS, utcDateOf };
+export { PR_GROUPS, runUtcDate, utcDateOf };

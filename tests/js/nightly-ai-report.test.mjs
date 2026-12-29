@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 
 import {
   aiReportFileNames,
+  followedReportForRun,
   jobCauseFixCells,
   normalizeReport,
   normalizeReportIndex,
@@ -27,6 +28,7 @@ import {
   reportDateOptions,
   reportDatesFromIndex,
   runReportTarget,
+  runUtcDate,
   selectReportDate,
 } from "../../web/static/js/nightly-ai-report.js";
 import {
@@ -305,7 +307,7 @@ test("sample with no cause/fix PRs shows the explicit empty state in both cards"
   assert.match(pr.html, /No cause\/fix PRs identified in this report\./);
   assert.doesNotMatch(pr.html, /pr-badge/);
   assert.doesNotMatch(pr.html, /#\d+/);
-  assert.equal(pr.filterLabel, "2026-12-27 · all PRs · all hardware");
+  assert.equal(pr.filterLabel, "2026-12-27 (UTC) · all PRs · all hardware");
 
   const board = renderBoard(SAMPLE.board, { date: "2026-12-27" });
   assert.equal(board.authors, 0);
@@ -366,7 +368,7 @@ test("Cause & Fix PRs groups by problem and splits cause/exposed from fix/fix?",
   });
   assert.equal(result.count, 3);
   assert.equal(result.visibleRows, 3);
-  assert.equal(result.filterLabel, "2026-12-28 · all PRs · all hardware");
+  assert.equal(result.filterLabel, "2026-12-28 (UTC) · all PRs · all hardware");
   const html = result.html;
   assert.match(html, /<table class="table table-sm table-bordered table-wrap report-table pr-table mb-0">/);
   assert.match(
@@ -469,9 +471,9 @@ test("Cause & Fix PRs filters by kind group and hardware without inventing rows"
 });
 
 test("PR filter labels follow the selected date, kind and hardware", () => {
-  assert.equal(prFilterLabel("2026-12-27", "all", "all"), "2026-12-27 · all PRs · all hardware");
-  assert.equal(prFilterLabel("2026-12-27", "cause", "a3"), "2026-12-27 · cause / exposed · A3");
-  assert.equal(prFilterLabel("2026-12-27", "fix", "a5"), "2026-12-27 · fix / fix? · A5");
+  assert.equal(prFilterLabel("2026-12-27", "all", "all"), "2026-12-27 (UTC) · all PRs · all hardware");
+  assert.equal(prFilterLabel("2026-12-27", "cause", "a3"), "2026-12-27 (UTC) · cause / exposed · A3");
+  assert.equal(prFilterLabel("2026-12-27", "fix", "a5"), "2026-12-27 (UTC) · fix / fix? · A5");
   assert.equal(prFilterLabel("", "fixed", "950"), "merged fixes · 950");
   assert.equal(prFilterLabel("bad", "nope", "all"), "all PRs · all hardware");
 });
@@ -548,7 +550,7 @@ test("job Cause PR / In-flight fix cells map by job id and carry PR badges", () 
     { id: 123456 },
     { reports: [report], reportDate: "2026-12-28", candidates: ["2026-12-28", "2026-12-29"], checked: true },
   );
-  assert.match(unmapped.cause, /No CI Monitor report entry for job 123456 in the 2026-12-28 \/ 2026-12-29 reports/);
+  assert.match(unmapped.cause, /No CI Monitor report entry for job 123456 in the 2026-12-28 report/);
 
   const noReport = jobCauseFixCells(
     { id: 9001 },
@@ -691,8 +693,18 @@ test("index dates and pickers switch dates and fall back honestly", () => {
   assert.equal(selectReportDate([], "2026-12-27"), "");
   // Unknown/invalid dates are never invented as options.
   assert.equal(selectReportDate(["2026-12-27", "bad"], "bad", ""), "2026-12-27");
-  assert.equal(reportDateOptions(twoDays.dates, "2026-12-26"), '<option value="2026-12-27">2026-12-27</option><option value="2026-12-26" selected>2026-12-26</option>');
-  assert.equal(reportDateOptions([], "2026-12-26"), "");
+  assert.equal(
+    reportDateOptions(twoDays.dates, "2026-12-26"),
+    '<option value="2026-12-27">2026-12-27 (UTC)</option><option value="2026-12-26" selected>2026-12-26 (UTC)</option>',
+  );
+  // A valid selected date with no published report stays a selected pending
+  // option; an empty selection with no dates has no options at all.
+  assert.equal(
+    reportDateOptions([], "2026-12-26"),
+    '<option value="2026-12-26" selected>2026-12-26 (UTC) \u2014 no report</option>',
+  );
+  assert.equal(reportDateOptions([], ""), "");
+  assert.equal(reportDateOptions(twoDays.dates, "2026-12-25"), '<option value="2026-12-25" selected>2026-12-25 (UTC) \u2014 no report</option><option value="2026-12-27">2026-12-27 (UTC)</option><option value="2026-12-26">2026-12-26 (UTC)</option>');
 
   // Dates can also be recovered from issues when `dates` is missing.
   const issuesOnly = normalizeReportIndex({
@@ -739,7 +751,7 @@ test("runReportTarget points at the run UTC date's issue, report card, or pendin
   assert.equal(withIssue.label, "Daily report #1");
   assert.equal(
     withIssue.title,
-    "CI Monitor daily report for 2026-12-27 · RED · 4 failing",
+    "CI Monitor daily report for 2026-12-27 (UTC) · RED · 4 failing",
   );
 
   const indexOnly = runReportTarget(run, {
@@ -748,7 +760,7 @@ test("runReportTarget points at the run UTC date's issue, report card, or pendin
   });
   assert.equal(indexOnly.external, true);
   assert.equal(indexOnly.label, "Daily report #1");
-  assert.equal(indexOnly.title, "CI Monitor daily report for 2026-12-27");
+  assert.equal(indexOnly.title, "CI Monitor daily report for 2026-12-27 (UTC)");
 
   // A published report without an issue URL targets the on-page report card.
   const reportOnly = runReportTarget(run, { dates: ["2026-12-27"], issues: [] });
@@ -762,7 +774,7 @@ test("runReportTarget points at the run UTC date's issue, report card, or pendin
   assert.equal(pending.available, false);
   assert.equal(pending.href, "");
   assert.equal(pending.label, "Daily report (pending)");
-  assert.match(pending.title, /Pending — no CI Monitor daily report for 2026-12-27 yet/);
+  assert.match(pending.title, /Pending — no CI Monitor daily report for 2026-12-27 \(UTC\) yet/);
 
   // No run selected -> pending; a run with no usable date -> pending.
   assert.equal(runReportTarget(null, { dates: INDEX.dates }).available, false);
@@ -821,7 +833,7 @@ test("report states stay honest for loading, missing, error and pending data", (
   assert.equal(emptyPr.count, 0);
   assert.match(emptyPr.html, /No CI Monitor report is available for this date yet\./);
   assert.doesNotMatch(emptyPr.html, /No cause\/fix PRs identified/);
-  assert.equal(emptyPr.filterLabel, "2026-12-26 · all PRs · all hardware");
+  assert.equal(emptyPr.filterLabel, "2026-12-26 (UTC) · all PRs · all hardware");
   const noAuthors = renderBoard(null, { date: "2026-12-26" });
   assert.match(noAuthors.causesHtml, /No cause\/fix PRs identified/);
   assert.equal(noAuthors.causesCount, "· 0 authors");
@@ -864,6 +876,107 @@ test("report body handles empty reports, carry-overs and hidden issue comments",
   assert.doesNotMatch(hidden, /Issue comments/);
   assert.doesNotMatch(hidden, /@maintainer/);
   assert.match(hidden, /Problems <span/);
+});
+
+test("UTC run-day mapping: run 52134850847 -> report 12/27, run 52332886488 -> report 12/28", () => {
+  // GitHub/UTC dates are the single source of truth for run rows, report
+  // dates and issue links. The snapshot files these runs under local dates
+  // 12/28 and 12/29 (UTC+8), which must not leak into the report mapping.
+  const utcIndex = normalizeReportIndex({
+    available: true,
+    generated_at: "2026-12-29T01:45:00Z",
+    dates: ["2026-12-28", "2026-12-27"],
+    latest: "2026-12-28",
+    source_issue_repo: "li159362/ascend-sglang-ci-bot",
+    issues: [
+      {
+        date: "2026-12-28",
+        number: 2,
+        url: "https://github.com/li159362/ascend-sglang-ci-bot/issues/2",
+        status: "open",
+        updated_at: "2026-12-29T01:39:45Z",
+      },
+      {
+        date: "2026-12-27",
+        number: 1,
+        url: "https://github.com/li159362/ascend-sglang-ci-bot/issues/1",
+        status: "open",
+        updated_at: "2026-12-29T01:08:45Z",
+      },
+    ],
+  });
+  assert.deepEqual(utcIndex.dates, ["2026-12-28", "2026-12-27"]);
+  assert.equal(utcIndex.latest, "2026-12-28");
+
+  const runA = {
+    run_id: 52134850847,
+    run_number: 2513,
+    created_at: "2026-12-27T16:05:34Z",
+    date: "2026-12-28", // snapshot's local day; ignored for report mapping
+  };
+  const runB = {
+    run_id: 52332886488,
+    run_number: 2521,
+    created_at: "2026-12-28T16:06:00Z",
+    date: "2026-12-29", // snapshot's local day; ignored for report mapping
+  };
+  assert.equal(runUtcDate(runA), "2026-12-27");
+  assert.equal(runUtcDate(runB), "2026-12-28");
+  assert.equal(runUtcDate(runA), utcDateOf("2026-12-27T16:05:34Z"));
+  assert.equal(runUtcDate(runA) === runA.date, false, "local date must not be used");
+
+  // Auto-follow: each run selects its own UTC report date.
+  assert.deepEqual(followedReportForRun(runA, utcIndex.dates), {
+    date: "2026-12-27",
+    published: true,
+  });
+  assert.deepEqual(followedReportForRun(runB, utcIndex.dates), {
+    date: "2026-12-28",
+    published: true,
+  });
+
+  // Daily report link: issue #1 for run A, issue #2 for run B.
+  const targetA = runReportTarget(runA, {
+    dates: utcIndex.dates,
+    issues: utcIndex.issues,
+  });
+  assert.equal(targetA.date, "2026-12-27");
+  assert.equal(targetA.href, "https://github.com/li159362/ascend-sglang-ci-bot/issues/1");
+  assert.equal(targetA.label, "Daily report #1");
+  assert.equal(targetA.title, "CI Monitor daily report for 2026-12-27 (UTC)");
+  const targetB = runReportTarget(runB, {
+    dates: utcIndex.dates,
+    issues: utcIndex.issues,
+  });
+  assert.equal(targetB.date, "2026-12-28");
+  assert.equal(targetB.href, "https://github.com/li159362/ascend-sglang-ci-bot/issues/2");
+  assert.equal(targetB.label, "Daily report #2");
+  assert.equal(targetB.title, "CI Monitor daily report for 2026-12-28 (UTC)");
+
+  // UTC days with no published report stay selected as pending (never fall
+  // back to the latest report): local 12/27 is UTC 12/26.
+  const runC = {
+    run_id: 60000000001,
+    created_at: "2026-12-26T16:05:00Z",
+    date: "2026-12-27",
+  };
+  assert.deepEqual(followedReportForRun(runC, utcIndex.dates), {
+    date: "2026-12-26",
+    published: false,
+  });
+  const targetC = runReportTarget(runC, { dates: utcIndex.dates, issues: utcIndex.issues });
+  assert.equal(targetC.date, "2026-12-26");
+  assert.equal(targetC.available, false);
+  assert.equal(targetC.href, "");
+  assert.equal(targetC.label, "Daily report (pending)");
+  assert.match(targetC.title, /Pending — no CI Monitor daily report for 2026-12-26 \(UTC\) yet/);
+  assert.match(
+    reportDateOptions(utcIndex.dates, "2026-12-26"),
+    /^<option value="2026-12-26" selected>2026-12-26 \(UTC\) \u2014 no report<\/option>/,
+  );
+
+  // The selected-run label style used by the controller also names UTC.
+  assert.equal(runUtcDate({ created_at: "2026-12-27T16:05:34Z" }), "2026-12-27");
 });
 
 /* --- markdown and escaping --------------------------------------------------- */
@@ -1094,7 +1207,7 @@ test("sample report still renders escaped date cells when no report date matches
   });
   const cell = html.match(/<td rowspan="1" class="overview-date">[\s\S]*?<\/td>/)[0];
   assert.match(cell, /data-report-date="2026-12-27"/);
-  assert.match(cell, /Open the 2026-12-27 CI Monitor daily report/);
+  assert.match(cell, /Open the 2026-12-27 \(UTC\) CI Monitor daily report/);
   // The date with no run/report keeps the pending icon.
   const cells = html.match(/<td rowspan="1" class="overview-date">[\s\S]*?<\/td>/g) || [];
   assert.equal(cells.length, 2);

@@ -203,8 +203,10 @@ def test_live_site_export_is_contract_valid_and_indexed(tmp_path: Path) -> None:
         assert isinstance(document["tldr"], list)
         assert document["problems"], path.name
 
-    # If the first real report is present, its issue/date match the index and
-    # its PR/board lists stay honest lists (empty for the first real issue).
+    # If the first real report is present, its issue/date match the index. Its
+    # PR/board lists may be empty (the first dry-run issue) or populated later
+    # (the real issue gained a cause PR and a board author); either way the
+    # dashboard renders only what the export lists and never invents entries.
     real = SITE_DIR / "ai-report-2026-12-27.json"
     if real.is_file():
         document = load(real)
@@ -212,12 +214,19 @@ def test_live_site_export_is_contract_valid_and_indexed(tmp_path: Path) -> None:
         assert document["issue"]["number"] == 1
         assert document["issue"]["url"] == "https://github.com/li159362/ascend-sglang-ci-bot/issues/1"
         assert document["issue"]["state"] == "open"
-        assert document["prs"] == []
-        assert document["board"]["authors"] == []
+        assert isinstance(document["prs"], list)
+        assert isinstance(document["board"]["authors"], list)
+        for pr in document["prs"]:
+            assert pr["kind"] in {"cause", "exposed", "fix", "fix_candidate"}
+            assert pr["url"].startswith("https://github.com/")
+            assert isinstance(pr["number"], int) and pr["number"] > 0
+        for author in document["board"]["authors"]:
+            assert isinstance(author["author"], str) and author["author"]
+            assert isinstance(author["causes"], list) and isinstance(author["fixes"], list)
         # The real export carries optional extras (ask, summary.failed_jobs,
         # history, model); the validator tolerates them and the page renders
         # ask when present. Nothing here is fabricated by the dashboard.
-        assert isinstance(document["problems"], list) and len(document["problems"]) == 4
+        assert isinstance(document["problems"], list) and document["problems"]
         for problem in document["problems"]:
             assert problem["jobs"] and problem["tests"] and problem["evidence"]
         issue = next(issue for issue in index["issues"] if issue["date"] == "2026-12-27")

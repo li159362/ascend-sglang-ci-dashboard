@@ -338,6 +338,18 @@ export function utcDateOf(value) {
   return parsed.toISOString().slice(0, 10);
 }
 
+/**
+ * UTC day a run belongs to: `created_at`'s UTC date, else a valid date field.
+ * AI reports/issues are dated in UTC (GitHub time), so the overview groups run
+ * rows and the report links by this day — never by the snapshot's local day.
+ */
+export function runUtcDate(run) {
+  const obj = run && typeof run === "object" ? run : {};
+  const fromCreated = utcDateOf(obj.created_at);
+  if (fromCreated) return fromCreated;
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(obj.date || "")) ? String(obj.date) : "";
+}
+
 /** Human label for a hardware value: "A3", "A5", "950", "CPU", or "—". */
 export function formatHardware(value) {
   if (value === null || value === undefined) return DASH;
@@ -525,7 +537,9 @@ export function lineSelectOptions(status) {
 
 /**
  * Flatten the scheduled runs of one line from `health.daily`, newest first.
- * Each returned run carries the DailyEntry `date` and its `lineId`.
+ * Each returned run carries its UTC day (`created_at` in UTC, falling back to
+ * the DailyEntry date) and its `lineId`; the overview groups runs by this UTC
+ * day so rows match the UTC dates of the AI reports/issues.
  */
 export function lineRuns(status, lineId) {
   const runs = [];
@@ -534,7 +548,15 @@ export function lineRuns(status, lineId) {
     const blockRuns = block && Array.isArray(block.runs) ? block.runs : [];
     for (const run of blockRuns) {
       if (!run || !isScheduleRun(run)) continue;
-      runs.push({ ...run, date: entry.date, lineId });
+      // `date` is the UTC day used for overview rows/report mapping;
+      // `sourceDate` keeps the snapshot's local day so the run can still find
+      // its health.daily block (metrics fallback / slot coverage).
+      runs.push({
+        ...run,
+        date: runUtcDate(run) || entry.date,
+        sourceDate: entry.date,
+        lineId,
+      });
     }
   }
   runs.sort(compareRunsDesc);
@@ -918,10 +940,13 @@ function slotsText(coverage, key) {
 
 /**
  * Plain overview row descriptors for the Daily Run Overview, in display order
- * (date descending, then line order, then newest run first). One descriptor
- * per scheduled run; dates with no run get a placeholder row when slot
- * coverage says a slot was missed or is still pending. Slot coverage from the
- * day/line block is attached to the first row of that date/line.
+ * (UTC date descending, then line order, then newest run first). One descriptor
+ * per scheduled run; the row date is the run's UTC day from `created_at`, not
+ * the snapshot's local day, so it matches the UTC report/issue dates. Dates
+ * with no run get a placeholder row when slot coverage says a slot was missed
+ * or is still pending; a placeholder's date is its slot's UTC day (falling back
+ * to the entry date). Slot coverage from the day/line block is attached to the
+ * first row of that date/line.
  */
 export function overviewRows(status, options = {}) {
   const opts = options && typeof options === "object" ? options : {};
@@ -960,11 +985,18 @@ export function overviewRows(status, options = {}) {
         coverage && Array.isArray(coverage.pending_slots) && coverage.pending_slots[0]
           ? coverage.pending_slots[0]
           : null;
+      const missedSlotAt =
+        coverage && Array.isArray(coverage.missed_slots) && coverage.missed_slots[0]
+          ? coverage.missed_slots[0]
+          : null;
+      const missedUtcDay = missedSlotAt ? utcDateOf(missedSlotAt.scheduled_at) : "";
+      const pendingUtcDay = pendingSlotAt ? utcDateOf(pendingSlotAt.scheduled_at) : "";
       if (runs.length > 0) {
         runs.forEach((run, index) => {
           rows.push({
             kind: "run",
-            date,
+            date: runUtcDate(run) || date,
+            sourceDate: date,
             lineId,
             label: meta.label,
             isBuild: meta.isBuild,
@@ -987,7 +1019,7 @@ export function overviewRows(status, options = {}) {
         rows.push({
           kind: "placeholder",
           reason: "missed",
-          date,
+          date: missedUtcDay || date,
           lineId,
           label: meta.label,
           isBuild: meta.isBuild,
@@ -1003,7 +1035,7 @@ export function overviewRows(status, options = {}) {
         rows.push({
           kind: "placeholder",
           reason: "scheduled",
-          date,
+          date: pendingUtcDay || date,
           lineId,
           label: meta.label,
           isBuild: meta.isBuild,
@@ -1018,6 +1050,20 @@ export function overviewRows(status, options = {}) {
       }
     }
   }
+  const lineRank = (lineId) => {
+    const index = configured.indexOf(lineId);
+    return index === -1 ? configured.length : index;
+  };
+  rows.sort((left, right) => {
+    const dateDiff = String(right.date || "").localeCompare(String(left.date || ""));
+    if (dateDiff !== 0) return dateDiff;
+    const lineDiff = lineRank(left.lineId) - lineRank(right.lineId);
+    if (lineDiff !== 0) return lineDiff;
+    if (left.kind === "run" && right.kind === "run") return compareRunsDesc(left.run, right.run);
+    if (left.kind === "run") return -1;
+    if (right.kind === "run") return 1;
+    return 0;
+  });
   return rows;
 }
 
@@ -1182,39 +1228,28 @@ function renderPlaceholderRow(row, dateCell) {
 }
 
 function reportDateBadges(date, rows, reportDates) {
-  const utcDates = [];
-  if (reportDates.size > 0) {
-    for (const row of rows) {
-      if (row.date !== date || row.kind !== "run") continue;
-      const utc = utcDateOf(row.run && row.run.created_at);
-      if (utc && reportDates.has(utc) && !utcDates.includes(utc)) {
-        utcDates.push(utc);
-      }
-    }
+  // Rows are already grouped by UTC day, so the overview date cell and the
+  // report date are the same UTC day. Only a date with a run can link to its
+  // report; placeholder-only dates keep the honest pending icon.
+  const hasRun = rows.some((row) => row.date === date && row.kind === "run");
+  if (hasRun && reportDates.has(date)) {
+    return `<a class="report-date-badge has-report" href="#reportCard" data-report-date="${escapeHtml(date)}" title="${escapeHtml(`Open the ${date} (UTC) CI Monitor daily report`)}" aria-label="${escapeHtml(`Open the ${date} (UTC) CI Monitor daily report`)}"><i class="bi bi-journal-text"></i></a>`;
   }
-  utcDates.sort().reverse();
-  if (utcDates.length === 0) {
-    return '<span class="report-date-badge is-pending" title="CI Monitor daily report pending — no published report for this date" aria-label="CI Monitor daily report pending"><i class="bi bi-journal-text"></i></span>';
-  }
-  return utcDates
-    .map(
-      (utc) =>
-        `<a class="report-date-badge has-report" href="#reportCard" data-report-date="${escapeHtml(utc)}" title="${escapeHtml(`Open the ${utc} CI Monitor daily report`)}" aria-label="${escapeHtml(`Open the ${utc} CI Monitor daily report`)}"><i class="bi bi-journal-text"></i></a>`,
-    )
-    .join(" ");
+  return '<span class="report-date-badge is-pending" title="CI Monitor daily report pending — no published report for this date" aria-label="CI Monitor daily report pending"><i class="bi bi-journal-text"></i></span>';
 }
 
 /**
  * Render the tbody rows of the Daily Run Overview (AMD columns: Date,
  * Workflow, Jobs Passed, Failed, Skip/Cncl, Tests Passed, Pass Rate,
- * Duration, Run). Rows are grouped by date with a rowspan date cell; each run
- * row carries `data-run-id`/`data-line-id`/`data-date`/`data-valid` and
- * `tabindex="0"` for row selection. Selected runs get the `selected` class.
- * The Run column holds the status icon + `#run_number` link (AMD's ninth
- * column); Scheduled rows link `runs` to the workflow. Date cells carry a
- * CI Monitor report icon: `options.reportDates` links each UTC report date
- * covered by that local date's runs to the report card (`data-report-date`),
- * while dates without a published report keep the honest pending icon.
+ * Duration, Run). Rows are grouped by each run's UTC day (from `created_at`)
+ * with a rowspan date cell labelled UTC; each run row carries
+ * `data-run-id`/`data-line-id`/`data-date`/`data-valid` and `tabindex="0"` for
+ * row selection. Selected runs get the `selected` class. The Run column holds
+ * the status icon + `#run_number` link (AMD's ninth column); Scheduled rows
+ * link `runs` to the workflow. Date cells carry a CI Monitor report icon:
+ * `options.reportDates` links a UTC date cell with runs to its published
+ * report (`data-report-date`), while dates without a run or report keep the
+ * honest pending icon.
  */
 export function renderDailyOverviewRows(status, options = {}) {
   const opts = options && typeof options === "object" ? options : {};
@@ -1226,7 +1261,6 @@ export function renderDailyOverviewRows(status, options = {}) {
       : "No scheduled runs found.";
     return `<tr><td colspan="9" class="text-center text-muted py-3">${escapeHtml(message)}</td></tr>`;
   }
-  const timezone = (status && status.timezone) || DISPLAY_TIMEZONE;
   const reportDates = new Set(
     Array.isArray(opts.reportDates)
       ? opts.reportDates.filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(String(date)))
@@ -1241,7 +1275,7 @@ export function renderDailyOverviewRows(status, options = {}) {
       seenDates.add(row.date);
       const span = perDate.get(row.date) || 1;
       const dateReportBadges = reportDateBadges(row.date, rows, reportDates);
-      dateCell = `<td rowspan="${span}" class="overview-date"><time datetime="${escapeHtml(row.date)}" title="${escapeHtml(`${row.date} (${timezone})`)}"><strong>${escapeHtml(formatDateShort(row.date))}</strong> <span class="text-muted">${escapeHtml(formatWeekday(row.date))}</span></time> ${dateReportBadges}</td>`;
+      dateCell = `<td rowspan="${span}" class="overview-date"><time datetime="${escapeHtml(row.date)}" title="${escapeHtml(`${row.date} (UTC)`)}"><strong>${escapeHtml(formatDateShort(row.date))}</strong> <span class="text-muted">${escapeHtml(formatWeekday(row.date))}</span> <span class="text-muted small">UTC</span></time> ${dateReportBadges}</td>`;
     }
     if (row.kind === "run") return renderRunRowCells(row, dateCell);
     return renderPlaceholderRow(row, dateCell);

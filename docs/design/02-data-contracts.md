@@ -425,13 +425,22 @@ JobRecord = {
 - 诚实空态：`prs: []` → `No cause/fix PRs identified in this report.`；`board.authors: []` → 同样空态；无
   report/日期未发布/index 不可读 → pending/空态，不显示假 PR/issue/计数/日期。`issue` 为可选对象（缺失时
   页面 issue 链接保持 pending）。issue 链接仅在 URL 为 http(s) 时启用。
+- **日期口径（2026-12-29 UTC 修复）**：Daily Run Overview 的 run 行按 `created_at` 的 **UTC 日** 分组/
+  排序/显示（如 `12/28 Mon UTC`、`12/27 Sun UTC`），不使用快照 `health.daily` 的 Asia/Shanghai 本地日；
+  占位行按其 slot `scheduled_at` 的 UTC 日。run→report 链接、job 表映射、报告/PR 日期选择器（选项文本
+  `YYYY-MM-DD (UTC)`）、`prFilterLabel` 的日期与选中 run 徽章均使用 UTC 日并标明 UTC。选中 run（含默认
+  最新 run）时自动将 Daily Report / Cause & Fix 切到该 run 的 UTC 日并加载对应 report/issue（`[CI Monitor]
+  NPU Daily Report - <UTC date>`）；手动切换日期后保持到 run 改变。该 UTC 日无 report 时保持选中该日期
+  并显示 pending/empty（选择器保留 `YYYY-MM-DD (UTC) — no report`），不回退到别的日期；无 index 时同样
+  以选中 run 的 UTC 日作为 pending。本次修复范围是 overview 行、报告映射、运行链接与选择器；Job Status
+  Matrix 列与 Pass Rate Trend 仍按快照 `health.daily` 日期（未改）。
 - 运行链接与 job 表映射：选中 run 的 `Daily report` 链接按 run 的 **UTC 日期**（`created_at` 的 UTC 日，
   而非快照本地日）指向当天 report：有 issue URL → 打开 issue；有 report 无 issue → 指向页内 `#reportCard`；
   都没有 → pending。job 表 Cause PR / In-flight fix 用 report `problems[].jobs[].id` 按 GitHub job id
   映射（先查该 run 的 UTC 日 report，再查次日 report，覆盖跨 UTC 午夜完成的 job）；映射到 problem 但无
   cause/fix PR → `—` + tooltip 说明；无 report / job 未出现在 report → `—` + 对应诚实 tooltip；gate job 维持
-  `gate`；非失败行保持空白。overview 日期单元格按该本地日 run 的 UTC 日期链接已发布 report（可多个），无
-  发布 report 保留 pending 图标。
+  `gate`；非失败行保持空白。overview 日期单元格按该 UTC 日链接已发布 report（占位行不链接），无发布
+  report 保留 pending 图标。
 
 ---
 
