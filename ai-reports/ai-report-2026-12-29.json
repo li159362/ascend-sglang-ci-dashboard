@@ -1,7 +1,7 @@
 {
   "schema_version": "ai-report-v1",
   "date": "2026-12-29",
-  "generated_at": "2026-12-29T06:34:53Z",
+  "generated_at": "2026-12-29T06:42:06Z",
   "model": "火山AI网关/dashscope/deepseek-v4.1-flash",
   "issue": {
     "number": 2,
@@ -131,6 +131,9 @@
       "disconfirming": "All prior recorded runs passed, and the 105-commit range cannot be ruled out for a real change affecting one request.",
       "triage": "Open the job log for the failed request and check for a timeout or server-side error; rerun to see if 95/96 reproduces.",
       "fix_note": null,
+      "workflows": [
+        "nightly-test-npu.yml"
+      ],
       "tests": [
         {
           "file": "test/registered/npu/basic_function/HiCache/mooncake/test_npu_glm_5_3_flash_w8a8_1p1d_16p_mooncake.py",
@@ -171,6 +174,9 @@
       "disconfirming": "The persistence over 4 nights argues against pure flakiness, but no commit in the range has been shown to affect kimi_k3 decode-prefix performance.",
       "triage": "Bisect the 6512f42f98...29b0d26f62 range against this benchmark and review NPU attention/quant changes in that window.",
       "fix_note": null,
+      "workflows": [
+        "nightly-test-npu.yml"
+      ],
       "tests": [
         {
           "file": "test/registered/npu/performance/kimi_k3/test_npu_kimi_k3_w4a8_32p_mix_in128k_out1k_decode_prefix.py",
@@ -211,6 +217,9 @@
       "disconfirming": "The 105-commit range between last pass and first fail has not been checked for changes affecting this test.",
       "triage": "Read the full job log to find the concrete assertion or server error in test_npu_kimi_k3_w4a8_32p_mix_in128k_out1_prefill before attributing a cause.",
       "fix_note": null,
+      "workflows": [
+        "nightly-test-npu.yml"
+      ],
       "tests": [
         {
           "file": "test/registered/npu/performance/kimi_k3/test_npu_kimi_k3_w4a8_32p_mix_in128k_out1_prefill.py",
@@ -251,6 +260,9 @@
       "disconfirming": "0.0 could also reflect a broken answer parser or dataset path rather than the PD-disaggregated serving stack; the evidence quotes only the assertion, not the log.",
       "triage": "Inspect the job log for request errors or empty model outputs and check whether the GPQA dataset/parser produced any scored samples.",
       "fix_note": null,
+      "workflows": [
+        "nightly-test-npu.yml"
+      ],
       "tests": [
         {
           "file": "test/registered/npu/accuracy/deepseek_v4_pro/test_npu_deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa.py",
@@ -291,6 +303,9 @@
       "disconfirming": "The 206-commit range 5e7e60ed1a...c986253d15 contains NPU changes but none verified against this test.",
       "triage": "Open the job log to identify the actual failure inside test_npu_glm_5_3_w8a8_1p1d_32p_dcp_gpqa and confirm it is not an infrastructure error.",
       "fix_note": null,
+      "workflows": [
+        "nightly-test-npu.yml"
+      ],
       "tests": [
         {
           "file": "test/registered/npu/accuracy/glm5_3/test_npu_glm_5_3_w8a8_1p1d_32p_dcp_gpqa.py",

@@ -1,7 +1,7 @@
 {
   "schema_version": "ai-report-v1",
   "date": "2026-12-28",
-  "generated_at": "2026-12-29T06:34:49Z",
+  "generated_at": "2026-12-29T06:42:02Z",
   "model": "火山AI网关/dashscope/deepseek-v4.1-flash",
   "issue": {
     "number": 1,
@@ -160,6 +160,9 @@
       "disconfirming": "The test passed in runs 51377200404 and 51621171189, but no single commit in the 92-commit range is identified as causing the regression.",
       "triage": "Compare the server logs and profiling metrics in https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161365501311 against the last passing run, and bisect the commit range for multi-node or Kimi decode changes.",
       "fix_note": null,
+      "workflows": [
+        "nightly-test-npu.yml"
+      ],
       "tests": [
         {
           "file": "test/registered/npu/performance/kimi_k3/test_npu_kimi_k3_w4a8_32p_mix_in128k_out1k_decode_prefix.py",
@@ -200,6 +203,9 @@
       "disconfirming": "No specific commit in the 59-commit range is identified as touching the attribute access or fixture.",
       "triage": "Inspect https://github.com/sgl-project/sglang/actions/runs/52254540360/job/161593614536 and compare the test fixture at commit 87c3d9103c with the backend code that evaluates modelslim_cache_layout.",
       "fix_note": null,
+      "workflows": [
+        "nightly-pr-test-npu.yml"
+      ],
       "tests": [
         {
           "file": "test/registered/unit/npu/attention/test_npu_ascend_backend.py",
@@ -240,6 +246,9 @@
       "disconfirming": "No commit in the range is linked to this test, and a single accuracy measurement does not distinguish a code regression from evaluation noise.",
       "triage": "Recheck the job log in https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161209963211 for evaluation warnings or retries, and inspect NPU/model changes in the range for Qwen3 or EPLB behavior.",
       "fix_note": null,
+      "workflows": [
+        "nightly-test-npu.yml"
+      ],
       "tests": [
         {
           "file": "test/registered/npu/basic_function/parallel_strategy/expert_parallelism/test_npu_eplb_min_rebalancing_utilization_threshold.py",
@@ -280,6 +289,9 @@
       "disconfirming": "No specific error message is available in the provided evidence to distinguish an accuracy regression from a launch or infrastructure failure.",
       "triage": "Extract the full test and server logs from https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161336051410 to determine whether accuracy, server startup, or request execution failed.",
       "fix_note": null,
+      "workflows": [
+        "nightly-test-npu.yml"
+      ],
       "tests": [
         {
           "file": "test/registered/npu/accuracy/kimi_k3/test_npu_kimi_k3_w4a8_32p_gpqa.py",
@@ -320,6 +332,9 @@
       "disconfirming": "The provided evidence contains no server or request error details, and the commit range also contains many unrelated changes.",
       "triage": "Inspect the job log in https://github.com/sgl-project/sglang/actions/runs/52134850847/job/161268437350 for prefill/decode startup or request failures, and compare with the last passing run 51621171189.",
       "fix_note": null,
+      "workflows": [
+        "nightly-test-npu.yml"
+      ],
       "tests": [
         {
           "file": "test/registered/npu/accuracy/deepseek_v4_pro/test_npu_deepseek_v4_pro_0813_w4a8_1p1d_32p_gpqa.py",
