@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>NPU Docker Images 页面 · 一页看懂</title>
+<style>
+  :root{
+    --navy:#0b2447; --blue:#1769e0; --blue2:#eaf2ff;
+    --green:#157f4b; --greenbg:#e9f7ef;
+    --amber:#9a6400; --amberbg:#fff4d6;
+    --red:#b42318; --redbg:#fdecea;
+    --ink:#14213d; --muted:#5b6b84; --line:#dbe3ef; --bg:#f3f6fb;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"Segoe UI","Microsoft YaHei",Arial,sans-serif;width:1440px}
+  .page{padding:0 0 36px}
+  header{background:linear-gradient(135deg,#071b36 0%,#0d3a73 55%,#1769e0 100%);color:#fff;padding:38px 54px 30px}
+  .kicker{font-size:14px;letter-spacing:.16em;text-transform:uppercase;opacity:.72;margin-bottom:10px}
+  h1{margin:0;font-size:40px;line-height:1.15;letter-spacing:-.5px}
+  header p{margin:12px 0 0;font-size:18px;opacity:.86;line-height:1.5}
+  .legend{display:flex;gap:14px;margin-top:20px;flex-wrap:wrap}
+  .chip{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:700}
+  .chip.g{background:var(--greenbg);color:var(--green)}
+  .chip.a{background:var(--amberbg);color:var(--amber)}
+  .chip.r{background:var(--redbg);color:var(--red)}
+  .chip.b{background:var(--blue2);color:var(--blue)}
+  main{padding:26px 54px 0}
+  .section{margin-bottom:28px}
+  .sec-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+  .num{width:34px;height:34px;border-radius:10px;background:var(--navy);color:#fff;display:grid;place-items:center;font-weight:800;font-size:16px;flex:0 0 auto}
+  .sec-head h2{margin:0;font-size:24px}
+  .sec-head .sub{color:var(--muted);font-size:14px;margin-left:auto}
+  .grid{display:grid;gap:14px}
+  .g3{grid-template-columns:repeat(3,1fr)}
+  .g2{grid-template-columns:1.15fr .85fr}
+  .card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px 20px;box-shadow:0 2px 8px rgba(12,35,72,.04)}
+  .card h3{margin:0 0 8px;font-size:17px}
+  .card p{margin:4px 0;color:var(--muted);font-size:14px;line-height:1.5}
+  .card ul{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:14px;line-height:1.65}
+  .big{font-size:31px;font-weight:800;letter-spacing:-.5px;margin:2px 0 6px}
+  .big.green{color:var(--green)} .big.amber{color:var(--amber)} .big.red{color:var(--red)} .big.blue{color:var(--blue)}
+  .cap{font-size:12px;color:#7d8aa0;margin-top:6px}
+  .tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;margin-right:5px;vertical-align:2px}
+  .tag.g{background:var(--greenbg);color:var(--green)} .tag.a{background:var(--amberbg);color:var(--amber)} .tag.r{background:var(--redbg);color:var(--red)} .tag.b{background:var(--blue2);color:var(--blue)}
+
+  /* flow */
+  .flow{display:grid;grid-template-columns:1fr 26px 1fr 26px 1fr 26px 1fr;align-items:stretch;gap:0}
+  .node{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 14px;min-height:126px}
+  .node h4{margin:0 0 7px;font-size:14px}
+  .node p{margin:3px 0;font-size:12px;color:var(--muted);line-height:1.45}
+  .arrow{display:grid;place-items:center;color:#9cb2d2;font-size:28px;font-weight:700}
+  .node.src{border-top:4px solid var(--blue)}
+  .node.reg{border-top:4px solid #7a5af8}
+  .node.out{border-top:4px solid var(--green);background:#f7fdf9}
+  .node.warn{border-top:4px solid #e4a400;background:#fffdf5}
+  .code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;background:#f4f7fb;border:1px solid #e5ebf4;border-radius:6px;padding:1px 5px;color:#24405e}
+
+  /* mapping table */
+  table{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden;font-size:14px}
+  th,td{padding:11px 14px;border-bottom:1px solid #edf1f7;vertical-align:top;text-align:left}
+  tr:last-child td{border-bottom:0}
+  th{background:#f5f8fd;color:#3d5876;font-size:12px;letter-spacing:.03em;text-transform:uppercase}
+  td strong{color:var(--ink)}
+  td .muted{color:var(--muted);font-size:12.5px}
+  .statuscell{white-space:nowrap;font-weight:700;font-size:12.5px}
+  .s-ok{color:var(--green)} .s-part{color:var(--amber)} .s-gate{color:var(--red)}
+
+  /* visual tracks */
+  .tracks{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .trackbox{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px}
+  .trackbox h4{margin:0 0 10px;font-size:14px}
+  .pills{display:flex;gap:8px;flex-wrap:wrap}
+  .pill{border:1px solid #d6e2f5;background:#f7faff;border-radius:9px;padding:8px 10px;font-size:12px;line-height:1.35}
+  .pill b{display:block;color:#1a3b63;font-size:13px;margin-bottom:2px}
+  .pill small{color:var(--muted)}
+  .lozenge{display:inline-block;padding:4px 8px;border-radius:7px;font-size:12px;font-weight:700;margin:2px 4px 2px 0}
+  .l-av{background:#e9f7ef;color:#157f4b}.l-miss{background:#fdecea;color:#b42318}.l-pend{background:#eaf2ff;color:#1769e0}.l-run{background:#f1f3f7;color:#5b6b84}
+  .date-grid{display:grid;grid-template-columns:74px repeat(6,1fr) 84px;gap:6px;margin-top:12px;font-size:12px}
+  .date-grid .h{font-weight:700;color:#4a617f;padding:4px 2px;text-align:center;font-size:11px}
+  .date-grid .d{font-weight:700;color:#334960;padding:8px 2px}
+  .date-grid .c{border-radius:7px;padding:8px 2px;text-align:center;font-weight:700}
+  .c.av{background:#e4f4ea;color:#157f4b}.c.mi{background:#fde8e6;color:#b42318}.c.pd{background:#e8f0ff;color:#1769e0}.c.nr{background:#f1f3f7;color:#8492a8}
+  .ex{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.55}
+  .ex b{color:#b42318}
+
+  /* decision */
+  .decision{background:linear-gradient(135deg,#fff8e8,#fffdf8);border:2px solid #f2c94c;border-radius:18px;padding:22px 24px}
+  .decision h3{margin:0 0 8px;font-size:20px;color:#6d4700}
+  .decision .opts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+  .opt{background:#fff;border:1px solid #f0dfb2;border-radius:12px;padding:13px}
+  .opt b{display:block;font-size:14px;margin-bottom:4px}
+  .opt span{font-size:12px;color:var(--muted);line-height:1.45;display:block}
+  .recommend{font-size:12px;font-weight:800;color:#157f4b;margin-top:3px}
+
+  /* timeline */
+  .timeline{display:grid;grid-template-columns:1fr 44px 1fr 44px 1fr;gap:0;align-items:stretch}
+  .phase{border-radius:14px;padding:16px 18px;border:1px solid var(--line);background:#fff}
+  .phase.now{border-top:4px solid var(--green)}
+  .phase.wait{border-top:4px solid #e4a400;background:#fffdf7}
+  .phase.next{border-top:4px solid var(--blue);background:#f8fbff}
+  .phase h4{margin:0 0 8px;font-size:15px}
+  .phase ul{margin:0;padding-left:17px;font-size:12.5px;color:var(--muted);line-height:1.65}
+  .phase .eta{font-size:11px;font-weight:800;letter-spacing:.02em;margin-bottom:6px;color:#6f7e93}
+  .flowarrow{display:grid;place-items:center;color:#9cb2d2;font-size:26px;font-weight:800}
+
+  /* gates */
+  .gates{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  .gate{background:#fff;border:1px solid #f0d9d6;border-left:5px solid #dc6b5f;border-radius:12px;padding:13px 15px}
+  .gate h4{margin:0 0 5px;font-size:14px}
+  .gate p{margin:0;font-size:12.5px;color:var(--muted);line-height:1.5}
+
+  .note{background:#f4f7fb;border:1px dashed #c9d7ea;border-radius:12px;padding:12px 16px;font-size:12.5px;color:#52657d;line-height:1.55}
+  .footer{margin-top:26px;color:#7d8aa0;font-size:11.5px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+  <div class="kicker">SGLang Ascend NPU CI · Scope Brief</div>
+  <h1>Docker Images 页面：一页看懂</h1>
+  <p>AMD 有什么 · NPU 现成数据 · 现在能做 · 哪些等业务确认 · 建议怎么分期</p>
+  <div class="legend">
+    <span class="chip g">● 现在可做（不依赖业务）</span>
+    <span class="chip a">● 部分可做 / 需先定口径</span>
+    <span class="chip r">● 需业务确认</span>
+    <span class="chip b">● 数据源已有</span>
+  </div>
+</header>
+
+<main>
+
+  <!-- 0 结论 -->
+  <section class="section">
+    <div class="sec-head"><span class="num">0</span><h2>先看结论</h2></div>
+    <div class="grid g3">
+      <div class="card">
+        <h3><span class="tag g">可做</span>数据是现成的</h3>
+        <p>NPU 已有 nightly / release 两条 Docker workflow，Docker Hub 有公开 tags；页面骨架可复用 AMD 布局。</p>
+        <p class="cap">不需要新 token；Docker Hub 公共 API 即可</p>
+      </div>
+      <div class="card">
+        <h3><span class="tag a">先定口径</span>展示粒度</h3>
+        <p>列到底展示 2 个多架构 manifest，还是 4 个平台构建，还是两者都展示？这是最关键的待定项。</p>
+        <p class="cap">直接影响 Availability / Release 两张表</p>
+      </div>
+      <div class="card">
+        <h3><span class="tag r">需业务</span>Required / CANN 版本</h3>
+        <p>哪些镜像必须有、哪些算 optional、CANN 版本清单和“哪些 CANN 没进 CI”都没有公开机器可读来源。</p>
+        <p class="cap">不做 required 规则 → 不伪造 missing/alert</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 1 数据流 -->
+  <section class="section">
+    <div class="sec-head"><span class="num">1</span><h2>数据从哪来 → 能产出什么</h2><span class="sub">NPU 现有数据源与目标模块</span></div>
+    <div class="flow">
+      <div class="node src">
+        <h4>① Nightly 构建</h4>
+        <p><span class="code">release-docker-npu-nightly.yml</span></p>
+        <p>每天 14:00 UTC<br>= 北京 22:00</p>
+        <p>a3 / 950 × amd64 / arm64<br>CANN 9.2.0</p>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node src">
+        <h4>② Release 构建</h4>
+        <p><span class="code">release-docker-npu.yml</span></p>
+        <p>v*.*.* tag 或手动版本<br>例：v1.0.1</p>
+        <p>a3 / 950 多架构镜像<br>镜像：sglang-npu</p>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node reg">
+        <h4>③ Docker Hub</h4>
+        <p><span class="code">lmsysorg/sglang-npu-nightly</span><br>6 个当前 tag</p>
+        <p><span class="code">lmsysorg/sglang-npu</span><br>v1.0.1 6 个 tag</p>
+        <p>可查最后更新时间 / digest</p>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node out">
+        <h4>④ 页面模块</h4>
+        <p><b>Availability</b> 每日可用性</p>
+        <p><b>Runs</b> 最近构建任务</p>
+        <p><b>Signals</b> 失败/缺失/恢复</p>
+        <p><b>Release</b> 版本镜像</p>
+      </div>
+    </div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card">
+        <h3>真实镜像 tag（当前 Docker Hub）</h3>
+        <div class="pills">
+          <div class="pill"><b>main-cann9.2.0-a3</b><small>多架构 manifest</small></div>
+          <div class="pill"><b>main-cann9.2.0-950</b><small>多架构 manifest</small></div>
+          <div class="pill"><b>…-a3-amd64 / -a3-arm64</b><small>平台构建 tag</small></div>
+          <div class="pill"><b>…-950-amd64 / -950-arm64</b><small>平台构建 tag</small></div>
+        </div>
+        <p class="cap">Nightly 每日覆盖（main 是可变 tag）；Release 按版本固定：v1.0.1-cann9.2.0-a3 / -950。</p>
+      </div>
+      <div class="card" style="background:#fffdf7;border-color:#f0dfb2">
+        <h3 style="color:#6d4700">一个真实例子：12/29 夜间构建失败</h3>
+        <p>12/29 run 失败，Docker Hub 上：</p>
+        <ul>
+          <li><b>a3-amd64</b> 已更新到 12/29</li>
+          <li><b>a3 manifest</b> 仍是 12/28 的</li>
+          <li>950 相关 tag 仍是 12/28</li>
+        </ul>
+        <p class="cap">所以“构建成功”≠“每个 tag 都可用”；页面必须同时看 run/job 和 Docker Hub tag。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 AMD 模块映射 -->
+  <section class="section">
+    <div class="sec-head"><span class="num">2</span><h2>AMD 6 个模块 → NPU 能不能做</h2><span class="sub">✅ 现在可做　⚠️ 部分　🛑 等业务</span></div>
+    <table>
+      <tr><th style="width:19%">AMD 模块</th><th style="width:33%">AMD 显示什么</th><th style="width:18%">NPU 对应</th><th style="width:12%">状态</th><th>说明</th></tr>
+      <tr>
+        <td><strong>Nightly Image Availability</strong></td>
+        <td>14 天每日镜像可用性：available / missing / pending / not_run / optional；按 track 列</td>
+        <td>a3 / 950 × CANN 9.2.0，每日 22:00 构建</td>
+        <td class="statuscell s-part">⚠️ 可先做</td>
+        <td>workflow + Docker Hub 已能支撑；<b>required 缺失</b>等业务规则，列粒度需确认</td>
+      </tr>
+      <tr>
+        <td><strong>Recent Workflow Runs</strong></td>
+        <td>最近镜像构建 run、状态、结论、时间、链接</td>
+        <td>nightly + release 两条 workflow</td>
+        <td class="statuscell s-ok">✅ 可做</td>
+        <td>GitHub Actions 直接取；无需业务</td>
+      </tr>
+      <tr>
+        <td><strong>Signals</strong></td>
+        <td>镜像缺失、构建失败、pending、恢复等提示</td>
+        <td>构建失败 / merge 失败 / tag 缺失 / pending</td>
+        <td class="statuscell s-part">⚠️ 可先做技术类</td>
+        <td>“required missing / 连续失败天数”要先定规则</td>
+      </tr>
+      <tr>
+        <td><strong>Release Images</strong></td>
+        <td>每个 release 的镜像：complete / incomplete / failed / no_run / unknown</td>
+        <td>v1.0.1 等 release 的 a3/950 镜像</td>
+        <td class="statuscell s-part">⚠️ 可先做列表</td>
+        <td>release 应该包含哪些镜像、子 tag 算不算，需业务确认</td>
+      </tr>
+      <tr>
+        <td><strong>ROCm Versions</strong></td>
+        <td>最新 ROCm、哪些进了 CI、哪些还没进、release→CI 滞后</td>
+        <td><b>CANN Versions</b>（CANN 9.2.0 / 9.2.0.post??）</td>
+        <td class="statuscell s-gate">🛑 等业务</td>
+        <td>CANN 版本清单没有公开机器可读来源；需要版本/发布负责人提供</td>
+      </tr>
+      <tr>
+        <td><strong>页面外壳 / 控件</strong></td>
+        <td>按钮、Copy as image、Last Updated、时区、GitHub 状态</td>
+        <td>复用现有共享壳</td>
+        <td class="statuscell s-ok">✅ 可做</td>
+        <td>现成；Docker Hub & workflow 链接直接接</td>
+      </tr>
+    </table>
+  </section>
+
+  <!-- 3 列粒度决策 -->
+  <section class="section">
+    <div class="sec-head"><span class="num">3</span><h2>最关键的待定：Availability 的列怎么展示？</h2><span class="sub">先定这个，页面就能开工</span></div>
+    <div class="decision">
+      <h3>背景：一个夜间 run 实际是 4 个平台构建 + 2 个 manifest 合并</h3>
+      <div class="grid g3" style="margin-top:10px">
+        <div class="card" style="box-shadow:none">
+          <h3 style="font-size:15px">Nightly run 实际做的</h3>
+          <ul>
+            <li>build a3-amd64 / a3-arm64</li>
+            <li>build 950-amd64 / 950-arm64</li>
+            <li>merge a3 manifest</li>
+            <li>merge 950 manifest</li>
+          </ul>
+          <p class="cap">共 6 个 job</p>
+        </div>
+        <div class="card" style="box-shadow:none">
+          <h3 style="font-size:15px">Docker Hub 当前 tag</h3>
+          <ul>
+            <li>4 个平台 tag</li>
+            <li>2 个 manifest tag</li>
+            <li>nightly: 6 个</li>
+            <li>release v1.0.1: 6 个</li>
+          </ul>
+        </div>
+        <div class="card" style="box-shadow:none">
+          <h3 style="font-size:15px">AMD 的做法</h3>
+          <p>AMD 按“最终可用镜像 track”做列（如 mi30x-rocm720），不把中间构建和 manifest 分开当两列。</p>
+          <p class="cap">但 AMD 的 track 更多（8 列）</p>
+        </div>
+      </div>
+      <div class="opts">
+        <div class="opt">
+          <b>A. 只展示 2 个 manifest</b>
+          <span>a3 / 950，各 1 列。页面最简洁，最接近“最终用户拉到的镜像”。</span>
+          <div class="recommend">推荐：与 AMD 语义最接近</div>
+        </div>
+        <div class="opt">
+          <b>B. 只展示 4 个平台构建</b>
+          <span>a3-amd64 / a3-arm64 / 950-amd64 / 950-arm64。能看到每个架构，但没有最终 manifest 状态。</span>
+          <div class="recommend">适合排查平台构建问题</div>
+        </div>
+        <div class="opt">
+          <b>C. 都展示</b>
+          <span>6 列或分组展示（2 manifest + 4 平台）。信息最全，但列多、和 AMD 的简洁度不同。</span>
+          <div class="recommend">工作量稍大</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 现在可做 -->
+  <section class="section">
+    <div class="sec-head"><span class="num">4</span><h2>现在就能做（Phase A，不依赖业务）</h2></div>
+    <div class="grid g3">
+      <div class="card"><h3>1. 页面骨架</h3><p>复用 AMD Docker Images 布局/样式：页头、按钮、Copy as image、状态条、表格、空态。</p></div>
+      <div class="card"><h3>2. Availability</h3><p>14 天网格；从 nightly workflow + Docker Hub tags 生成 available / pending / failed / not_run；每日汇总。</p></div>
+      <div class="card"><h3>3. Recent Runs</h3><p>Nightly + Release workflow 最近 runs：编号、事件、状态、结论、时间、链接。</p></div>
+      <div class="card"><h3>4. 技术 Signals</h3><p>build/merge failed、tag 缺失、当天没跑、pending。required 类先留 pending。</p></div>
+      <div class="card"><h3>5. Release 列表</h3><p>v1.0.1 等 release 的 a3/950 镜像存在/缺失；先按 workflow 期望矩阵，不判最终 required。</p></div>
+      <div class="card"><h3>6. Collector + 快照</h3><p>新 collector/API、缓存、每日快照、测试；Docker Hub 公共 API，无需新 token。</p></div>
+    </div>
+    <div class="note" style="margin-top:12px">
+      <b>数据限制（必须诚实处理）：</b>Docker Hub 只有当前 tags，没有历史每天的快照；`main-cann...` 是可变 tag，会每天覆盖。历史日期只能从 workflow 结果推断或用实现后开始的每日快照；推断不了就显示 unknown，不硬造。
+    </div>
+  </section>
+
+  <!-- 5 需业务确认 -->
+  <section class="section">
+    <div class="sec-head"><span class="num">5</span><h2>要业务确认的 6 件事</h2><span class="sub">不定这些，页面只能做“技术事实”，不能做“required/完整性判断”</span></div>
+    <div class="gates">
+      <div class="gate"><h4>① Required 镜像集合</h4><p>哪些镜像必须有：a3 和 950 都算吗？manifest 还是 4 个平台构建？amd64/arm64 是 required 还是 optional？连续几天缺算 missing？</p></div>
+      <div class="gate"><h4>② 硬件/版本范围</h4><p>当前只有 a3 / 950、CANN 9.2.0；以后是否还有 A2 / 新 CANN？950 对外叫 A5 还是 950？SGLANG_KERNEL_NPU_TAG / torch_npu 要不要展示？</p></div>
+      <div class="gate"><h4>③ Registry 范围</h4><p>只以 Docker Hub `lmsysorg/sglang-npu-nightly` / `sglang-npu` 为准？还有华为 SWR、其他 registry 吗？latest 算不算？</p></div>
+      <div class="gate"><h4>④ Release 镜像期望</h4><p>哪些 release tag 要跟踪？每个 release 必须有 a3/950 的哪些 tag？v1.0.1 算完整吗？平台子 tag 算 required 吗？</p></div>
+      <div class="gate"><h4>⑤ CANN 版本清单（ROCm Versions 对应）</h4><p>要不要做完整 CANN Versions？版本/发布日期/链接谁提供？哪些 CANN 进了 CI、哪些还没进、release→CI 滞后——目前没有公开机器可读来源。</p></div>
+      <div class="gate"><h4>⑥ 历史 / 告警 / Owner</h4><p>14 天还是更长？历史回填做到哪？Signals 哪些要告警？是否恢复到导航/Summary？页面 owner 是谁（P-08 之外还要版本负责人）？</p></div>
+    </div>
+  </section>
+
+  <!-- 6 路线 -->
+  <section class="section">
+    <div class="sec-head"><span class="num">6</span><h2>建议路线</h2><span class="sub">先上线“事实”，再补“业务规则”</span></div>
+    <div class="timeline">
+      <div class="phase now">
+        <div class="eta">PHASE A · 现在可做</div>
+        <h4>Docker Images 基础版</h4>
+        <ul>
+          <li>Availability + Recent Runs + 技术 Signals</li>
+          <li>Release 列表（workflow 期望）</li>
+          <li>Collector/API/每日快照/测试</li>
+          <li>不伪造 required/CANN</li>
+          <li>约 4–6 人日</li>
+        </ul>
+      </div>
+      <div class="flowarrow">→</div>
+      <div class="phase wait">
+        <div class="eta">GATE · 业务确认</div>
+        <h4>先定 3 个口径</h4>
+        <ul>
+          <li><b>列粒度</b>：2 manifest / 4 平台 / 都展示</li>
+          <li><b>required 集合</b>：哪些必须有</li>
+          <li><b>registry + release 期望</b></li>
+          <li>CANN 版本清单 / 版本负责人</li>
+          <li>Signals 规则 / owner</li>
+        </ul>
+      </div>
+      <div class="flowarrow">→</div>
+      <div class="phase next">
+        <div class="eta">PHASE B · 业务后</div>
+        <h4>完整 AMD 对齐</h4>
+        <ul>
+          <li>missing required / complete / incomplete</li>
+          <li>完整 Signals 规则</li>
+          <li>CANN Versions / not in CI / release→CI</li>
+          <li>Release 完整性结论</li>
+          <li>接入 Summary / 恢复导航</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="footer">
+    来源：AMD 页面镜像 <span class="code">rocm.github.io/sglang-ci/docker-images/</span> 与本地镜像；NPU 上游 workflow
+    <span class="code">release-docker-npu-nightly.yml</span> / <span class="code">release-docker-npu.yml</span>；Docker Hub
+    <span class="code">hub.docker.com/r/lmsysorg/sglang-npu-nightly</span> / <span class="code">sglang-npu</span>。<br>
+    真实观测：2026-12-29 夜间构建 run 失败；当前 nightly tags 6 个、release v1.0.1 tags 6 个。所有“需业务确认”项在确认前只显示 pending，不推断、不伪造。
+  </div>
+
+</main>
+</div>
+</body>
+</html>

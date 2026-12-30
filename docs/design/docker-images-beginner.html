@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Docker Images 页面 · 小白版</title>
+<style>
+  :root{--ink:#17233b;--muted:#5d6b80;--line:#dce5f0;--bg:#f4f7fb;--blue:#1769e0;--green:#18794e;--greenbg:#e9f7ef;--amber:#986000;--amberbg:#fff4d6;--red:#b42318;--redbg:#fdecea}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"Segoe UI","Microsoft YaHei",Arial,sans-serif;width:1440px}
+  header{background:linear-gradient(135deg,#0b2447,#1769e0);color:#fff;padding:38px 52px 30px}
+  .kicker{font-size:13px;letter-spacing:.16em;opacity:.72;margin-bottom:8px}
+  h1{margin:0;font-size:40px;letter-spacing:-.5px}
+  header p{margin:10px 0 0;font-size:18px;opacity:.88}
+  main{padding:26px 52px 38px}
+  .section{margin-bottom:26px}
+  .sec-head{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+  .num{width:32px;height:32px;border-radius:9px;background:#0b2447;color:#fff;display:grid;place-items:center;font-weight:800;flex:0 0 auto}
+  .sec-head h2{margin:0;font-size:24px}
+  .sec-head span{margin-left:auto;color:var(--muted);font-size:13px}
+  .flow{display:grid;grid-template-columns:1fr 40px 1fr 40px 1fr 40px 1fr;align-items:stretch}
+  .step{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px 18px;min-height:138px}
+  .step .emoji{font-size:30px;line-height:1}
+  .step h3{margin:8px 0 4px;font-size:16px}
+  .step p{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+  .arrow{display:grid;place-items:center;color:#9db2cf;font-size:26px;font-weight:700}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .panel{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px 22px}
+  .panel.green{border-top:5px solid #2f9e66;background:#fbfffc}
+  .panel.amber{border-top:5px solid #e4a400;background:#fffdf7}
+  .panel h3{margin:0 0 4px;font-size:20px}
+  .panel .lead{color:var(--muted);font-size:13px;margin:0 0 12px}
+  .big{font-size:26px;font-weight:800;margin:0 0 10px}
+  .green .big{color:var(--green)} .amber .big{color:var(--amber)}
+  .list{display:grid;gap:9px}
+  .li{display:flex;gap:10px;align-items:flex-start;background:#fff;border:1px solid #e6edf6;border-radius:11px;padding:11px 12px;font-size:14px;line-height:1.45}
+  .ok{color:#18794e;font-weight:800;flex:0 0 auto}
+  .wait{color:#b06b00;font-weight:800;flex:0 0 auto}
+  .li b{display:block;font-size:14px;margin-bottom:2px}
+  .li small{color:var(--muted);font-size:12.5px}
+  table{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:14px}
+  th,td{padding:10px 14px;border-bottom:1px solid #edf2f8;text-align:left}
+  tr:last-child td{border-bottom:0}
+  th{background:#f5f8fd;color:#486281;font-size:12px;letter-spacing:.03em}
+  td:first-child{font-weight:700;white-space:nowrap}
+  .example{background:#fff;border:1px solid #f0d9d6;border-left:6px solid #dc6b5f;border-radius:14px;padding:18px 22px}
+  .example h3{margin:0 0 8px;font-size:18px}
+  .example p{margin:5px 0;font-size:14px;line-height:1.55}
+  .example .tag{display:inline-block;padding:3px 9px;border-radius:7px;font-size:12px;font-weight:700;margin-right:6px}
+  .tag.ok{background:var(--greenbg);color:var(--green)} .tag.no{background:var(--redbg);color:var(--red)}
+  .choice{background:#fff;border:2px solid #f0c24c;border-radius:16px;padding:20px 22px}
+  .choice h3{margin:0 0 12px;font-size:20px;color:#6d4700}
+  .opts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .opt{background:#fffdf7;border:1px solid #efddb0;border-radius:12px;padding:14px}
+  .opt b{display:block;font-size:15px;margin-bottom:5px}
+  .opt span{font-size:13px;color:var(--muted);line-height:1.45;display:block}
+  .rec{color:#18794e;font-size:12px;font-weight:800;margin-top:6px;display:block}
+  .footer{margin-top:22px;color:#7d8aa0;font-size:12px;line-height:1.6}
+</style>
+</head>
+<body>
+<header>
+  <div class="kicker">SGLang Ascend NPU CI · 小白版</div>
+  <h1>Docker Images 页面，到底是干嘛的？</h1>
+  <p>不用记术语：它就是一个“自动打包 + 上架 + 检查有没有缺货”的监控页。</p>
+</header>
+<main>
+
+  <section class="section">
+    <div class="sec-head"><span class="num">1</span><h2>一句话：这是什么？</h2><span>像每晚自动做便当，再检查有没有放到货架上</span></div>
+    <div class="flow">
+      <div class="step"><div class="emoji">🏭</div><h3>每晚自动打包</h3><p>机器每天固定时间，把 SGLang 打包成一个“安装包”（叫镜像）。</p></div>
+      <div class="arrow">→</div>
+      <div class="step"><div class="emoji">📦</div><h3>放到公共货架</h3><p>打包好的安装包放到 Docker Hub（大家可以下载的公共仓库）。</p></div>
+      <div class="arrow">→</div>
+      <div class="step"><div class="emoji">🔎</div><h3>页面来检查</h3><p>看今天有没有打包、有没有放上去、是不是放对了。</p></div>
+      <div class="arrow">→</div>
+      <div class="step"><div class="emoji">📋</div><h3>告诉你结果</h3><p>每天一行：成功 / 缺了 / 还在做 / 没跑。</p></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="sec-head"><span class="num">2</span><h2>这页面能看什么？</h2><span>就 4 件事</span></div>
+    <div class="two">
+      <div class="panel green">
+        <div class="big">现在就能做</div>
+        <p class="lead">不需要你定规则，先把事实摆出来</p>
+        <div class="list">
+          <div class="li"><span class="ok">✓</span><div><b>每天有没有打包</b><small>看最近 14 天，每天打包任务有没有跑、成功没成功。</small></div></div>
+          <div class="li"><span class="ok">✓</span><div><b>打包好的包有没有上架</b><small>去公共货架查：今天的包在不在、更新时间是什么时候。</small></div></div>
+          <div class="li"><span class="ok">✓</span><div><b>最近打包任务记录</b><small>最近几次是成功还是失败，点进去看日志。</small></div></div>
+          <div class="li"><span class="ok">✓</span><div><b>正式版本有没有打包</b><small>比如 v1.0.1 这种正式版本，它的包有没有放上去。</small></div></div>
+          <div class="li"><span class="ok">✓</span><div><b>明显的异常提醒</b><small>打包失败、该有的包没找到、还在打包中。</small></div></div>
+        </div>
+      </div>
+      <div class="panel amber">
+        <div class="big">要你/业务定规则</div>
+        <p class="lead">这些像“什么算缺货、什么必须送”，得先定</p>
+        <div class="list">
+          <div class="li"><span class="wait">?</span><div><b>到底看哪几个包</b><small>只看 2 个“总包”（a3、950），还是连 4 个“小包”（amd64/arm64）也看？</small></div></div>
+          <div class="li"><span class="wait">?</span><div><b>哪些包是“必须有”的</b><small>a3 和 950 缺一个算不算严重？什么情况要报警？</small></div></div>
+          <div class="li"><span class="wait">?</span><div><b>只看 Docker Hub 吗</b><small>还有没有别的下载仓库？要不要都查？</small></div></div>
+          <div class="li"><span class="wait">?</span><div><b>正式版本要包含哪些包</b><small>v1.0.1 有 a3/950 就算完整，还是还要有别的？</small></div></div>
+          <div class="li"><span class="wait">?</span><div><b>CANN 版本清单谁给</b><small>CANN 是昇腾的底层软件；它有哪些版本，网上没有现成列表。</small></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="sec-head"><span class="num">3</span><h2>这些名词，翻译成人话</h2><span>看不懂就查这张表</span></div>
+    <table>
+      <tr><th style="width:22%">名词</th><th>白话解释</th></tr>
+      <tr><td>镜像 / Docker 镜像</td><td>就是“打包好的软件安装包”，拿到别的机器上可以直接运行。</td></tr>
+      <tr><td>Docker Hub</td><td>放这些安装包的“公共货架 / 应用商店”。</td></tr>
+      <tr><td>nightly</td><td>“每晚自动打包”的那一套。</td></tr>
+      <tr><td>release</td><td>“正式版本”的那一套（比如 v1.0.1）。</td></tr>
+      <tr><td>workflow / 打包任务</td><td>GitHub 上自动执行的一套步骤，像“自动打包机器”。</td></tr>
+      <tr><td>tag</td><td>安装包的名字/版本标签，比如 <code>v1.0.1-cann9.2.0-a3</code>。</td></tr>
+      <tr><td>a3 / 950</td><td>两种昇腾机器型号（950 就是 A5 这一代）。</td></tr>
+      <tr><td>amd64 / arm64</td><td>两种服务器 CPU 类型（普通服务器 / ARM 服务器）。</td></tr>
+      <tr><td>manifest（总包）</td><td>把 amd64 和 arm64 两个小包，合成一个统一名字的“总包”。</td></tr>
+      <tr><td>CANN</td><td>昇腾的底层软件（类似显卡驱动 + 运行库）；现在用 9.2.0。</td></tr>
+      <tr><td>required（必须有）</td><td>业务规定“必须成功上架”的包；缺了才算问题。</td></tr>
+      <tr><td>Signals（提醒）</td><td>页面上的异常提示，比如“这个包没找到”“打包失败”。</td></tr>
+    </table>
+  </section>
+
+  <section class="section">
+    <div class="sec-head"><span class="num">4</span><h2>一个真实例子：12/29 发生了什么</h2></div>
+    <div class="example">
+      <h3>12/29 晚上的打包任务失败了</h3>
+      <p><span class="tag ok">成功</span>某个小包 <code>a3-amd64</code> 更新到了 12/29。</p>
+      <p><span class="tag no">没更新</span>但“总包” <code>a3</code> 还是 12/28 的旧版；950 那边的包也还是 12/28。</p>
+      <p>所以页面不能只看“任务成功没成功”，还要去货架上查“实际有没有更新”。</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="sec-head"><span class="num">5</span><h2>我建议怎么做</h2><span>先做“看事实”，再做“判缺货”</span></div>
+    <div class="two">
+      <div class="panel green">
+        <h3>第一步：先做“事实版”</h3>
+        <p class="lead">不用等你定规则，先能看到</p>
+        <div class="list">
+          <div class="li"><span class="ok">1</span><div><b>每天打包记录</b><small>最近 14 天，每天有没有跑、成功失败。</small></div></div>
+          <div class="li"><span class="ok">2</span><div><b>货架上实际有没有</b><small>查 Docker Hub，看包在不在、更新时间。</small></div></div>
+          <div class="li"><span class="ok">3</span><div><b>失败 / 还没做完的提醒</b><small>先只提醒“技术上明显不对”的。</small></div></div>
+          <div class="li"><span class="ok">4</span><div><b>正式版本的包列表</b><small>先列出来，不判断“完不完整”。</small></div></div>
+        </div>
+      </div>
+      <div class="panel amber">
+        <h3>第二步：你定了规则再加</h3>
+        <p class="lead">只需要定 3 件事，其他先不用管</p>
+        <div class="list">
+          <div class="li"><span class="wait">1</span><div><b>看哪几个包</b><small>只看 2 个总包（a3、950）？还是也看 4 个小包？</small></div></div>
+          <div class="li"><span class="wait">2</span><div><b>哪些包必须成功</b><small>缺了要报警的清单；没定之前只显示“没找到”，不判断“缺货”。</small></div></div>
+          <div class="li"><span class="wait">3</span><div><b>CANN 版本清单</b><small>如果要做“最新 CANN / 哪些没进 CI”，需要有人提供版本列表。</small></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="sec-head"><span class="num">6</span><h2>只需要你定一个最小问题</h2><span>其他都可以先不做判断</span></div>
+    <div class="choice">
+      <h3>“每天看哪些包？”——三选一</h3>
+      <div class="opts">
+        <div class="opt"><b>A. 只看 2 个总包</b><span>只列 a3 和 950 各一列。最简洁，用户实际下载的就是这个总包。</span><span class="rec">推荐</span></div>
+        <div class="opt"><b>B. 只看 4 个小包</b><span>a3-amd64、a3-arm64、950-amd64、950-arm64 各一列，能看出每个 CPU 架构的情况。</span></div>
+        <div class="opt"><b>C. 全都看</b><span>2 个总包 + 4 个小包都列出来，信息最全，但表格更长。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="footer">数据来源：GitHub 上的 nightly / release 打包任务 + Docker Hub 公共货架。页面只读，不修改 SGLang 主仓；未确定的规则统一显示“待确认”，不编数据。</div>
+</main>
+</body>
+</html>

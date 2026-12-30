@@ -1262,10 +1262,11 @@ MULTIPAGE_ROUTES = {
     "summary": ("SGLang Ascend NPU CI Summary", "summary"),
     "coverage": ("Coverage Overview", "coverage"),
     "day0": ("Day-0 Models", "day0"),
+    "docker-images": ("Docker Image Status", "docker-images"),
     "npu-prs": ("NPU PR Tracker", "npu-prs"),
 }
-ENABLED_HREFS = ("/summary/", "/coverage/", "/nightly-ci/", "/day0/", "/npu-prs/")
-REMOVED_NAV_HREFS = ("/benchmarks/", "/docker-images/", "/runner-health/")
+ENABLED_HREFS = ("/summary/", "/coverage/", "/nightly-ci/", "/day0/", "/docker-images/", "/npu-prs/")
+REMOVED_NAV_HREFS = ("/benchmarks/", "/runner-health/")
 
 
 def test_served_multipage_shell_routes_and_placeholders(
@@ -1297,8 +1298,8 @@ def test_served_multipage_shell_routes_and_placeholders(
         assert html.count('aria-current="page"') == 1
         for href in ENABLED_HREFS:
             assert f'href="{href}"' in html, f"missing enabled nav link {href}"
-        # Benchmarks, Docker Images and Runner Health were removed from the
-        # navbar: no "Coming soon" spans and no links to those removed tabs.
+        # Benchmarks and Runner Health were removed from the navbar:
+        # no "Coming soon" spans and no links to those removed tabs.
         assert 'title="Coming soon"' not in html
         for removed in REMOVED_NAV_HREFS:
             assert f'href="{removed}"' not in html, f"removed nav link still present: {removed}"

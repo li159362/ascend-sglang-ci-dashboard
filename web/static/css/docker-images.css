@@ -1,0 +1,155 @@
+/* Docker Images page (AMD Docker Image Status layout, NPU data).
+ * Only page-specific additions live here; Bootstrap and amd-style.css carry
+ * the shared shell look. No external URLs or imports. */
+
+#docker-capture .pending-note {
+  background: #fff8e6;
+  border: 1px solid #f0d9a8;
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem;
+}
+
+#grid-head-row th,
+#release-head-row th {
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+#grid-table .day-row.status-failed > td:first-child {
+  box-shadow: inset 3px 0 0 #dc3545;
+}
+
+#grid-table .day-row.status-missing > td:first-child {
+  box-shadow: inset 3px 0 0 #dc3545;
+}
+
+#grid-table .day-row.status-all_available > td:first-child {
+  box-shadow: inset 3px 0 0 #198754;
+}
+
+#grid-table .day-row.status-pending > td:first-child {
+  box-shadow: inset 3px 0 0 #ffc107;
+}
+
+#grid-table .detail-toggle,
+#release-rows .detail-toggle {
+  color: #6c757d;
+  text-decoration: none;
+}
+
+#grid-table .detail-toggle:hover,
+#release-rows .detail-toggle:hover {
+  color: #0d6efd;
+}
+
+/* Inferred availability: no direct tag/snapshot evidence for that day. */
+.cell-inferred {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
+#grid-table .detail-row > td,
+#release-rows .detail-row > td {
+  background: #f8f9fa;
+  padding: 0.5rem 0.75rem;
+}
+
+.detail-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+}
+
+.detail-group {
+  min-width: 220px;
+  flex: 1 1 260px;
+}
+
+.platform-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border: 1px solid #dee2e6;
+  border-radius: 0.375rem;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.78rem;
+  background: #fff;
+  line-height: 1.35;
+}
+
+.platform-chip.status-available {
+  border-color: #a3cfbb;
+}
+
+.platform-chip.status-failed {
+  border-color: #f1aeb5;
+  background: #fff5f5;
+}
+
+.platform-chip.status-missing {
+  border-color: #f1aeb5;
+  background: #fff5f5;
+}
+
+.platform-chip.status-not_run,
+.platform-chip.status-unknown,
+.platform-chip.status-not_built {
+  background: #f8f9fa;
+  color: #6c757d;
+}
+
+.platform-chip code {
+  color: #495057;
+  font-size: 0.72rem;
+}
+
+#release-signals > div {
+  padding: 0.1rem 0;
+}
+
+#release-error .alert,
+#cann-error .alert {
+  margin-bottom: 0.5rem;
+}
+
+#cann-signals summary {
+  cursor: pointer;
+}
+
+#cann-newest .fs-3 {
+  line-height: 1.1;
+}
+
+#cann-rows .small,
+#cann-prerelease-rows .small {
+  line-height: 1.35;
+}
+
+#cann-rows code,
+#cann-tracks code {
+  white-space: nowrap;
+}
+
+#cann-sources-note {
+  line-height: 1.5;
+}
+
+#docker-warnings .alert {
+  font-size: 0.82rem;
+}
+
+@media (max-width: 575.98px) {
+  #docker-header .btn-group {
+    flex-wrap: wrap;
+  }
+
+  #grid-table,
+  #release-table {
+    font-size: 0.78rem;
+  }
+
+  .detail-group {
+    min-width: 100%;
+  }
+}

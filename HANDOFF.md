@@ -597,3 +597,12 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 - Full fast validated: run `52659507675` success; issue #3 `[CI Monitor] NPU Daily Report - 2026-12-30` created; fast state committed; deep dispatched. Fixed Ops issues: OpenCode CLI install in Actions; git identity for state commits.
 - **Bot→dashboard sync**: bot exports committed to public `phase3/export/` (ai-report + index); `scripts/build_site.py` (when GITHUB_ACTIONS=true) runs `scripts/fetch_ai_reports.py` into `ai-reports/` before build; deploy run `52664706077` success; live API now shows 12/30 (#3), 12/29 (#2), 12/28 (#1). Dashboard workflow file was left untouched (OAuth token lacks workflow scope).
 - Current deep run `52664622398` (12/30, R1376c7c3) async in progress; previous 12/30 deep attempt failed OpenCode → deep state failed, fast issue still evidence. Schedule active; 10:00 cron not observed (registration delay), next 11:00; verify.
+
+**2026-12-30 Docker Images 页面 Phase A（用户确认 A=2 个总包 + CANN 稳定版口径）**
+- 新增 collector/docker_images：Nightly 
+elease-docker-npu-nightly.yml（每日 22:00 北京；a3/950 × amd64/arm64；CANN 9.2.0；Docker Hub lmsysorg/sglang-npu-nightly）+ Release 
+elease-docker-npu.yml（v1.0.1；lmsysorg/sglang-npu）+ Docker Hub tags + 官方 CANN 版本页（稳定版参与 latest/lag，beta/alpha 单独标注；当前最新稳定 9.2.5，CI 9.2.0，落后 59 天）。
+- 页面：AMD Docker Image Status 布局；Nightly Availability（14 天，2 个 manifest 列 a3/950，平台构建放展开详情）、Recent Workflow Runs、Signals、Release Images（按 workflow 期望，required/complete 仍 pending）、CANN Versions；导航恢复 Docker Images（Summary 仍 4 卡）。
+- 真实数据：12/29 run #1524 failed（a3/950 manifests stale 12/28；a3-amd64 更新 12/29）；12/28 all available；12/30 not run；releases v1.0.1 available 2/2，旧版本 unknown（当时 workflow 发到 lmsysorg/sglang，非 sglang-npu，不误报 missing）；CANN 3 beta/alpha 单独。
+- 部署集成：uild_site.py 仅在 GITHUB_ACTIONS=true 时 best-effort 调 collector.cli collect docker-images（不改 workflow 文件；无 token 走公开 API 60/h + 缓存）；每日快照从本次开始，历史为 inferred/unknown。
+- 测试：pytest 1215/1 skipped（Windows path 测试已修）；Node 142；headless 50/50；build OK。

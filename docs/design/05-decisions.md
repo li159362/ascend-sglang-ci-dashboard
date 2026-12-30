@@ -235,3 +235,5 @@ ew；R6b87cc72（test_npu_eplb...::test_gsm8k，attempts 2，0.82<0.86）last pa
 - **2026-12-29 Summary 更精准**：用户选择比 AMD 更准确；Nightly Summary 主数字按 3 条 workflow 最新完成 run 的 job/run 结果聚合（失败 run 不再显示 100%），tests parsed 仅作副指标；7 天点按 job/run 着色；Needs attention 自动展开失败 job。
 
 - **2026-12-30**: Fast/deep split (hourly fast, dispatch-only async deep; separate states; timeline gate/merge; no fast blocking) + fast schedule enabled at `0 * * * *`; bot commits exports to `phase3/export/`; dashboard build fetches them into `ai-reports/` automatically. Live 12/30 report present; deep async run in progress.
+
+- **2026-12-30 Docker Images Phase A**: 用户确认 A（只展示 a3/950 两个总包 manifest）+ CANN 稳定版口径（stable 参与 latest/lag；alpha/beta 单独、不参与）；新增 Docker Images collector/page/API + 快照；required/complete 规则仍 pending；build_site 在 Actions 中自动采集；导航恢复 Docker Images，Summary 保持 4 卡；真实数据见 HANDOFF。

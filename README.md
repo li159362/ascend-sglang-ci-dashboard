@@ -1,8 +1,9 @@
 # Ascend SGLang CI Dashboard
 
 A local-first static dashboard for upstream `sgl-project/sglang` CI. The shared multi-page shell
-mirrors the AMD SGLang CI navbar and serves four routes: **Coverage** (`/coverage/`), **Nightly CI**
-(`/nightly-ci/`), **Day-0** (`/day0/`) and **NPU PRs** (`/npu-prs/`). It collects GitHub Actions runs,
+mirrors the AMD SGLang CI navbar and serves six routes: **Summary** (`/summary/`), **Coverage**
+(`/coverage/`), **Nightly CI** (`/nightly-ci/`), **Day-0** (`/day0/`), **Docker Images**
+(`/docker-images/`) and **NPU PRs** (`/npu-prs/`). It collects GitHub Actions runs,
 jobs, and job logs, writes schema-checked JSON snapshots, and renders English static pages (vanilla ES
 modules + local Chart.js) that answer: are the overnight NPU lines healthy, what failed, what did not
 run, and what do the job logs say?
@@ -14,9 +15,10 @@ pending-aware page plus a static cookbook-recipe parser; it shows empty/pending 
 confirms the model list, workflow list and checkpoint source. Coverage's NPU-Excluded rules and NPU tier
 mapping, and NPU PRs' section rules/other repos, are likewise pending and rendered as pending/empty — no
 fake data. Bootstrap 5.3.0, Bootstrap Icons 1.11.0, AMD's `style.css` and Chart.js 4.6.3 are vendored
-locally; nothing is fetched from a CDN. Summary, Benchmarks, Docker Images and Runner Health are not in
-this release (their navbar tabs are disabled "Coming soon"). The upstream `Ascend/sglang` fork is out of
-scope. The 10-item `待业务确认` sheet (`P-01`..`P-10`; `P-02` answered, `P-10` is the temporary provisional model basis) is in
+locally; nothing is fetched from a CDN. **Docker Images** (added 2026-12-30, Phase A) mirrors the AMD
+Docker Image Status layout with NPU data; **Summary** stays a four-card view of the existing pages (it does
+not include Docker). Benchmarks and Runner Health are not in this release (their navbar tabs are removed).
+The upstream `Ascend/sglang` fork is out of scope. The 10-item `待业务确认` sheet (`P-01`..`P-10`; `P-02` answered, `P-10` is the temporary provisional model basis) is in
 the local-only `昇腾SGLang-CI看板-需业务确认事项.xlsx` (not committed; internal business/research files are gitignored and stay local).
 
 ### 2026-12-25 AMD full parity (Option A)
@@ -156,8 +158,9 @@ vendor's pipelines are configured, collected, or rendered.
 - `event=schedule` only: `pull_request` and `workflow_dispatch` runs never affect health, pass rates, the
   trend, `latest`, or the matrix.
 - **AMD Nightly CI clone (UI)**: blue `navbar navbar-expand-lg navbar-dark bg-primary` with
-  `SGLang Dashboard` + `NPU` badge; NPU-equivalent tabs in AMD order (Summary, Coverage, Benchmarks,
-  Nightly CI, Day-0, Docker Images, Runner Health, NPU PRs) rendered from `config/app.yml` with icons:
+  `SGLang Dashboard` + `NPU` badge; NPU equivalent tabs in AMD order (Summary, Coverage, Nightly CI,
+  Day-0, Docker Images, NPU PRs; Benchmarks and Runner Health were removed and their tabs are gone)
+  rendered from `config/app.yml` with icons:
   enabled pages are links (the current page carries `aria-current="page"`), while disabled future
   pages render as `nav-link disabled` "Coming soon" spans; GitHub dropdown (three NPU workflow Actions
   + SGLang Repo + GitHub Status) filled from the snapshot;
@@ -258,6 +261,28 @@ vendor's pipelines are configured, collected, or rendered.
   cases are matched by exact `suite+case`; `pr-test-npu` per-PR runs are not in Nightly snapshot;
   no NPU Model Inventory gate; checkpoint links only; missing image is non-blocking (`recipe 未声明`);
   `site/api/day0/status.json`. Rule/owner pending (P-08).
+- **Docker Images** (`/docker-images/`): AMD Docker Image Status layout (header + Docker Hub/workflow
+  buttons + Copy as image; Nightly Image Availability 14-day grid; Recent Workflow Runs; Signals;
+  Release Images (NPU); CANN Versions; loading/error/empty states). **Availability columns are the final
+  multi-arch manifests only**: `a3-cann9.2.0` (`main-cann9.2.0-a3`) and `950-cann9.2.0`
+  (`main-cann9.2.0-950`); the four platform tags are secondary detail in the expandable row. Real
+  2026-12-30 data: Docker Hub nightly **6 tags** (a3/950 manifests last updated 12/28; a3-amd64 12/29;
+  a3-arm64/950-* 12/28) and release **6 tags** (all `v1.0.1-cann9.2.0-*`). **12/29 nightly run #1524
+  failed** (build arm64-a3, arm64-950, amd64-950 failed; amd64-a3 passed; merge skipped) → both manifests
+  `failed` (stale from 12/28), a3-amd64 available, other platform tags failed; 12/28 all available; 12/30
+  not yet run. Release Images: `v1.0.1` available 2/2; earlier releases are **unknown**, not missing,
+  because their tag's workflow built to `lmsysorg/sglang` (the NPU-specific repo starts at v1.0.1);
+  v0.5.21's release run failed (technical signal). CANN: newest stable **9.2.5** (2026-12-15), CI tests
+  **9.2.0** (kernel tag `2026.12.0.post11`), 3 stable releases newer than CI (**9.2.1, 9.2.2, 9.2.5**;
+  CI lag **59 days**); beta 9.3.0-beta.2 / 9.3.0-beta.1 / 9.2.0-beta.2 are listed separately and excluded
+  from newest/CI lag/not-in-CI. **Required image sets are pending**: `rules.required_images` and
+  `rules.required_release_images` are `pending`, expectations are the workflow matrix, and no
+  "missing required" rule is computed. Past nights are inferred from current tags, after-run snapshots and
+  run jobs (`inferred` cells are dotted + tooltip); `unknown` where inference is impossible.
+  `site/api/docker-images/{status,releases,cann}.json`; caches/snapshots in
+  `data/cache/docker-images/{snapshots,jobs,workflows,cann-snapshot.json}`. Sources: GitHub Actions
+  read-only, Docker Hub public tags, official Ascend product bulletins + download-history markdown
+  (the 9.2.0 release-notes page is anti-bot blocked and recorded as `blocked`).
 
 ### Out of scope
 
@@ -269,14 +294,16 @@ vendor's pipelines are configured, collected, or rendered.
   Failure-analysis / test-recommendation jobs (`Analyze failure report`, `Recommend tests from coverage`) stay
   filtered out of collection and rendering; failure facts remain job status, links, failed files, exit codes
   and parse warnings.
-- Other pages (Benchmarks, Runner Health, Docker Images, PR Test page) and excluded workflows
-  (`full-test-npu`, `pr-test-npu`, `coverage-collection-npu`, `release-docker-npu`,
-  `ci-failure-monitor-*`). Their navbar tabs are disabled "Coming soon". Coverage, Day-0 and NPU PRs are
-  implemented as described above; their remaining pending business items are listed in the `待业务确认`
-  sheet and shown as pending/empty states (never guessed).
+- Other pages (Benchmarks, Runner Health, PR Test page) and excluded Nightly CI workflows
+  (`full-test-npu`, `pr-test-npu`, `coverage-collection-npu`, `ci-failure-monitor-*`;
+  `release-docker-npu` is collected only by the Docker Images page, not as a Nightly line). Benchmarks
+  and Runner Health navbar tabs are removed (no Coming-soon spans). Coverage, Day-0, Docker Images and
+  NPU PRs are implemented as described above; their remaining pending business items are listed in the
+  `待业务确认` sheet and shown as pending/empty states (never guessed).
 - Non-goals for the new pages: AMD PR sections rules (pending P-05), other NPU PR repos (pending P-04),
   NPU-Excluded rules (pending P-06), NPU tier mapping (pending P-07), Day-0 model/required-cell/checkpoint
-  inputs (pending P-01/P-09/P-03; workflows P-02 answered), Model Inventory gate, AI analysis.
+  inputs (pending P-01/P-09/P-03; workflows P-02 answered), Docker required image sets (pending; only
+  workflow-matrix technical expectations), Model Inventory gate, AI analysis.
 - 30-day window, Copy/CSV/export, run-number/date search and status filter, trend tooltip links,
   AI report generation/export (owned by the bot repo/root; the dashboard only renders copied reports and can
   rebuild `index.json` with `scripts/build_ai_report_index.py`),
@@ -360,6 +387,10 @@ python -m collector.cli collect npu-prs --site site --data data [--history-days 
 
 # Day-0: static cookbook-recipe parser; pending model list gives an empty/pending status
 python -m collector.cli collect day0 --site site --data data
+
+# Docker Images: 14-day nightly grid + release images + CANN versions
+# (works without a token: public GitHub API; no new secrets required)
+python -m collector.cli collect docker-images --site site --data data [--days 14] [--releases-limit 10]
 ```
 
 - **Coverage** needs a sglang clone: `git clone --filter=blob:none --sparse --shallow-since=... <sglang>
@@ -380,6 +411,14 @@ python -m collector.cli collect day0 --site site --data data
   (no recipe code executed) and writes the pending status. When the model list is confirmed, it will read
   `config/day0_models.yml` and map jobs via job→suite→model; workflows are P-02-confirmed, CI pending on
   P-01/P-09.
+- **Docker Images** needs no new secret: it uses `GITHUB_TOKEN`/`GH_TOKEN`/`gh auth token` when present
+  and otherwise the public GitHub API; Docker Hub is read unauthenticated, and CANN comes from official
+  public Ascend pages (cached). Run/`release` calls are bounded and cached under
+  `data/cache/docker-images/` (daily Docker Hub snapshots, per-run job cache, workflow-at-ref cache, CANN
+  snapshot with a 6 h TTL). A cold run is ~26 GitHub calls; warm runs stay within the 60/h unauthenticated
+  limit. Network failures degrade to warnings + `unknown`/pending/`snapshot` states, never fabricated tags.
+  `config/docker_images.yml` holds the fixed Phase A matrix, Docker Hub repos, CANN sources and the pending
+  rules; it requires no `--config` override in normal use.
 
 ### Bounded real-data smoke (recommended first run)
 
@@ -414,6 +453,14 @@ backfill.
 - `site/api/day0/status.json` — provisional 13-model list (`available:true`, `models_provisional:true`),
   pending `[model_list, required_cells, checkpoint_source]` (P-01/P-09/P-03), parser readiness; required-cell
   summary null until P-09.
+- `site/api/docker-images/status.json` — 14-day nightly availability grid (A3/950 manifest columns +
+  platform detail), recent runs, signals, workflow matrix, provenance and pending required rules;
+  `releases.json` — recent releases compared with their own tag's workflow matrix (v1.0.1 available;
+  pre-v1.0.1 unknown); `cann.json` — stable/pre-release CANN rows, CI track (CANN 9.2.0, kernel
+  `2026.12.0.post11`), latest/CI-lag and official sources/cache.
+- `data/cache/docker-images/` — daily Docker Hub snapshots (`snapshots/YYYY-MM-DD.json`), per-run job
+  cache (`jobs/<run_id>.json`), workflow-at-ref cache (`workflows/<ref>--<file>.json`) and the CANN
+  snapshot (`cann-snapshot.json`); never published as site assets.
 
 Notes from real runs:
 
@@ -441,8 +488,9 @@ python scripts/build_site.py
 python -m http.server 8000 --directory site
 ```
 
-Open <http://127.0.0.1:8000/nightly-ci/> (`/` redirects there). Routes: `/coverage/`, `/nightly-ci/`,
-`/day0/`, `/npu-prs/` (all four implemented in the framework release; Day-0 is pending business inputs). The build
+Open <http://127.0.0.1:8000/nightly-ci/> (`/` redirects there). Routes: `/summary/`, `/coverage/`,
+`/nightly-ci/`, `/day0/`, `/docker-images/`, `/npu-prs/` (Summary and Docker Images added after the
+framework release; Day-0/Docker Images carry pending business inputs, and Summary remains four cards). The build
 renders `web/templates/` and mirrors `web/static/` into `site/`; generated data under `site/api/` is
 preserved, `site/static/` is replaced as a whole. `config/app.yml` holds the site title, default
 window (`7`), `home_page`, optional `base_path` prefix, and the ordered `pages` list: each page has an
@@ -467,6 +515,9 @@ is used; everything under `web/static/` is local:
 - `css/{coverage,day0,npu-prs}.css` and `js/{coverage,day0,npu-prs}.js` (+ `npu-prs-render.js`) — the
   three page implementations (Coverage charts/tables/history, NPU PRs charts/lists, Day-0 pending state
   + recipe readiness).
+- `css/docker-images.css`, `js/docker-images.js` (controller) and `js/docker-images-render.js` (pure,
+  Node-tested render helpers) — AMD Docker Image Status layout with NPU data (A3/950 manifests, platform
+  detail, release images, CANN versions, signals, Copy as image).
 
 ## Deploy (GitHub Pages, 20-minute refresh)
 
@@ -477,6 +528,13 @@ is used; everything under `web/static/` is local:
 - Workflow: `.github/workflows/collect-deploy.yml` (restores `data/cache`, updates the
   sglang clone, collects Coverage / NPU PRs / Nightly CI / Day-0, builds, deploys Pages).
   It is triggered by `workflow_dispatch` and by a `*/20` schedule fallback.
+- **Docker Images in deploy**: the workflow file intentionally stays unchanged (the current OAuth push
+  scope lacks `workflow`). `scripts/build_site.py` runs
+  `collector.cli collect docker-images --site site --data data` best-effort when `GITHUB_ACTIONS=true`
+  before rendering; the build step has no token env, so the collector falls back to the public GitHub API
+  (optional `GITHUB_TOKEN` works if injected) and caches under `data/cache/docker-images/` (restored by the
+  existing Actions cache). A collector failure/timeout never fails the build; `site/api/docker-images/` is
+  preserved by the build.
 - **20-minute guarantee**: GitHub's schedule trigger is best-effort, so the primary
   trigger is an external 20-minute call to `workflow_dispatch`; the Cloudflare Worker in
   `deploy/cloudflare-worker/` does this. Worker free plan: one invocation every 20 min
@@ -502,9 +560,11 @@ python -m pytest -q
 node --test tests/js/nightly-render.test.mjs   # dev-only; optional
 ```
 
-- `pytest` covers unit tests for all four collectors (time/GitHub/config/source/parser/normalize/log
+- `pytest` covers unit tests for all page collectors (time/GitHub/config/source/parser/normalize/log
   parsing/cache/schedule/aggregate/matrix/export), Coverage rules/history, Day-0 recipe parsing/status,
-  NPU PRs search/filters/aggregate/upstream, CLI, build, multi-page shell; contract tests; and e2e HTTP
+  NPU PRs search/filters/aggregate/upstream, Docker Images config/workflows/Docker Hub/CANN/inference/
+  snapshots/export (plus a fixture-driven contract + e2e page + build-hook test), CLI, build, multi-page
+  shell; contract tests; and e2e HTTP
   smokes that build/serve loopback pages with fixture or real snapshot files. It does **not** touch the
   network in committed tests. `pyproject.toml` sets `--import-mode=importlib` because `coverage/`,
   `day0/` and `nightly_ci/` each have a `test_*.py` with shared basenames.
@@ -512,23 +572,26 @@ node --test tests/js/nightly-render.test.mjs   # dev-only; optional
   `web/static/js/npu-prs-render.js`) with contract-shaped fixtures; Node 20+ is dev-only. The root
   `package.json` is dev-only (`"type": "module"`, no dependencies, `npm run test:js`) and exists so ESM
   imports resolve on UNC/Windows workspaces. The site has no Node runtime dependency.
-- Run both JS suites:
-  `node --test tests/js/nightly-render.test.mjs tests/js/npu-prs-render.test.mjs`.
+- Run all JS suites: `npm run test:js`, or
+  `node --test tests/js/nightly-render.test.mjs tests/js/nightly-ai-report.test.mjs tests/js/npu-prs-render.test.mjs tests/js/docker-images-render.test.mjs tests/js/day0-render.test.mjs tests/js/coverage-render.test.mjs tests/js/summary-render.test.mjs`.
 
-As of 2026-12-26 (AMD full parity + P-10 provisional models + PRs/tests/cookbook): `1032 passed, 4 skipped` (pytest; 2 JS suites: 68 passed
-total). Counts grow with new tests. Browser smoke evidence is local-only (see Acceptance evidence).
+As of 2026-12-30 (Docker Images Phase A): `1215 passed, 1 skipped` (pytest; the skip is the optional
+live-site Docker snapshot check when `site/api/docker-images/` is absent) and **142 passed** across 7 Node
+suites (including 14 Docker Images render tests). Counts grow with new tests. Browser smoke evidence is
+local-only (see Acceptance evidence).
 
 ## Repository layout
 
 ```text
-collector/            Python collector (CLI, GitHub client, four page pipelines)
+collector/            Python collector (CLI, GitHub client, six page pipelines)
+  docker_images/      nightly grid (A3/950 manifests) → Docker Hub + runs/jobs + CANN → export → service
   common/             token resolution + retrying GitHub client, UTC/Asia-Shanghai time helpers
   nightly_ci/         source → normalize → logparse → logs → schedule → aggregate → matrix → export → service
   coverage/           sglang clone → upstream registration parse → rules/tiers/headline → 30/90d history → export
   npu_prs/            GitHub Search buckets → filters → aggregate/upstream → export
   day0/               static recipe parser → required cells/readiness rules → pending status → export
-config/               app.yml (shell/pages) + nightly_ci.yml, coverage*.yml, npu_prs.yml, day0_models.yml
-web/                  Jinja2 templates for all four pages, CSS (AMD style + shell + page CSS), vanilla JS
+config/               app.yml (shell/pages) + nightly_ci.yml, coverage*.yml, npu_prs.yml, day0_models.yml, docker_images.yml
+web/                  Jinja2 templates for all six pages, CSS (AMD style + shell + page CSS), vanilla JS
                       modules, vendored Bootstrap 5.3.0, Bootstrap Icons 1.11.0 and Chart.js 4.6.3
 scripts/build_site.py Static site builder
 tests/                unit, contract, JS, e2e, fixtures (no real network)
@@ -654,6 +717,20 @@ site/                 generated static site + API JSON (gitignored)
   readiness-only; 66 dynamic `supportedHardware` configs, 4 dynamic `cells`, 6 A3/A5 recipes without static
   cells and 47 function `runModes` are not guessed. No Model Inventory gate; checkpoint links only;
   missing image is non-blocking.
+- **Docker Images (Phase A) limits**: required image sets are pending, so the page shows the workflow
+  matrix (A3/950 manifests) as a technical expectation and never a "missing required" verdict. Docker Hub
+  only exposes current tags and the nightly `main-*` tag is mutable: past days are inferred from the tag's
+  last-updated date, after-run daily snapshots (history starts with the first collection; there was no
+  earlier snapshot) and the run's build/merge jobs; inferred cells are dotted and unknown stays unknown.
+  Real 12/29 example: a3-amd64 updated, both manifests stale (12/28) → failed; 12/28 all available; 12/30
+  not yet run. Release images compare each tag's own workflow; pre-v1.0.1 releases built to
+  `lmsysorg/sglang` and are unknown here (not missing); v1.0.1 is available 2/2. CANN stable 9.2.5 is
+  newest, CI tests 9.2.0 (59-day lag); beta 9.3.0-beta.2/9.3.0-beta.1/9.2.0-beta.2 are separate; the
+  release-notes page is anti-bot blocked (product bulletins + download history are the parsed sources;
+  cache TTL 6 h). The deploy workflow file is unchanged: collection runs from the `build_site.py` Actions
+  hook using the public GitHub API (60/h) with job/workflow caches, so a cold first run is bounded (~26
+  calls). Signals are technical (build/merge failed, stale/missing tag, pending, release failed), not
+  business-required alerts.
 - **Pending business items**: `待业务确认` sheet P-01..P-10 (P-02 workflows answered; P-10 temporary provisional
   model list; P-01/P-03/P-04..P-10 open) are the only remaining business inputs; the framework renders pending/empty states for them, and the
   corresponding config fields are placeholders ready to fill.
@@ -690,6 +767,13 @@ site/                 generated static site + API JSON (gitignored)
   upstream) and `site/api/day0/status.json` (pending; 240 recipes parsed).
 - Business confirmations: local-only `昇腾SGLang-CI看板-需业务确认事项.xlsx` — `补充确认事项` (21 answered) and
   `待业务确认` (8 pending), not committed; decisions are summarized in `docs/design/05-decisions.md` §7.
+- Docker Images (2026-12-30, real 14-day collection): `.superpowers/docker-images/` (local, gitignored):
+  `smoke.txt` (headless-Chrome smoke **50/50** on the real snapshot: grid 14 days, 12/29 failure +
+  a3-amd64 available + stale manifests, signals, release v1.0.1/unknown old releases, CANN 9.2.5 vs CI
+  9.2.0, superseded toggle, expandable platform rows, error state), `docker-images-1440.png`,
+  `docker-images-500.png`, `docker-images-error.png`; collector output
+  `/tmp/docker-images-site/api/docker-images/` (real Docker Hub 6+6 tags, GitHub runs/jobs/releases,
+  official CANN pages). The live-site contract check validates `site/api/docker-images/` when present.
 
 ## Documentation map
 
@@ -707,7 +791,7 @@ site/                 generated static site + API JSON (gitignored)
 
 ### 2026-12-29 feature wave (user-confirmed)
 
-- **Nav/Summary**: added `/summary/` (AMD Summary layout; 4 cards using only existing Coverage/Nightly/Day-0/NPU PRs JSON; `home_page` remains Nightly); removed Benchmarks, Docker Images and Runner Health nav entries (not built). Nav is now Summary, Coverage, Nightly CI, Day-0, NPU PRs.
+- **Nav/Summary**: added `/summary/` (AMD Summary layout; 4 cards using only existing Coverage/Nightly/Day-0/NPU PRs JSON; `home_page` remains Nightly); removed Benchmarks, Docker Images and Runner Health nav entries (not built). Nav was Summary, Coverage, Nightly CI, Day-0, NPU PRs; **2026-12-30: Docker Images restored** (see below), so nav is now Summary, Coverage, Nightly CI, Day-0, Docker Images, NPU PRs.
 - **Coverage**: card 4 is now **All Registrations** (all registered tests, e.g. 5,653; disabled count kept in caption/tooltip — 131); P-06/P-07 remain pending.
 - **NPU PRs**: collects/displays **Co-authors, Reviewers, Merged, Updated** via batched read-only GraphQL (REST fallback, persistent per-PR role cache); full-year role backfill not yet run; first-100 review/commit cap flagged; other repos/sections remain P-04/P-05 pending.
 - **Day-0**: CI image selector uses cookbook recipe images (5 images / 7 models; CI results are not filtered by image because CI jobs carry no image metadata); **Cause/Fix** badges link AI-report problems/PRs via exact job id / multi-node case / exact test file (6/8 problems mapped; 2 unmapped honest); deployment/HF/business items stay pending.
@@ -720,3 +804,38 @@ site/                 generated static site + API JSON (gitignored)
 
 
 **2026-12-30 automation sync**: bot fast/deep workflows commit public exports to `li159362/ascend-sglang-ci-bot/phase3/export/`; dashboard `build_site.py` (in Actions) invokes `scripts/fetch_ai_reports.py` to update `ai-reports/` before the build/deploy. Live index now includes 2026-12-30 (issue #3). Fast is hourly at `0 * * * *`; deep is dispatch-only async; deep results gate/merge before publish. The dashboard deploy workflow file itself was not modified (OAuth push scope limitation).
+
+
+### 2026-12-30 Docker Images page (Phase A)
+
+- **Nav**: restored **Docker Images** (`/docker-images/`, `bi-box-seam`) in AMD order: Summary, Coverage,
+  Nightly CI, Day-0, Docker Images, NPU PRs. Benchmarks and Runner Health stay removed; Summary content
+  remains the four existing-page cards (Docker is not in Summary).
+- **Collector**: new `collector/docker_images/` (config, workflows, Docker Hub, CANN, inference, releases,
+  export, service, public GitHub client) + `config/docker_images.yml` + CLI
+  `python -m collector.cli collect docker-images --site site --data data` (`--days`, `--releases-limit`,
+  `--now`, `--config`). No new required secrets: token optional, public GitHub API fallback; Docker Hub
+  unauthenticated; official CANN pages cached. Publishes `site/api/docker-images/{status,releases,cann}.json`
+  and caches under `data/cache/docker-images/`.
+- **Page**: `web/templates/docker-images.html`, `web/static/js/docker-images.js`,
+  `web/static/js/docker-images-render.js`, `web/static/css/docker-images.css`; AMD Docker Image Status
+  structure (header + Docker Hub/Nightly/Release workflow buttons + Copy as image + Last Updated/timezone;
+  Nightly Image Availability 14-day grid with only the two manifest columns A3/950 + expandable platform
+  builds; Recent Workflow Runs; Signals; Release Images (NPU); CANN Versions with stable vs pre-release,
+  newest, CI track, not-in-CI and superseded toggle; loading/error/empty states).
+- **Semantics**: statuses are technical (`available`/`failed`/`missing`/`pending`/`not_run`/`unknown`;
+  release `not_built`); no complete/incomplete or missing-required business verdicts. Required image sets
+  stay pending (`rules.required_images` / `required_release_images`), expectations are labelled workflow
+  matrix. Old releases before v1.0.1 are unknown (workflow built to `lmsysorg/sglang`). Nightly past days
+  are inferred from current tags, after-run snapshots and build/merge jobs; inferred cells are dotted and
+  `unknown` where inference is impossible.
+- **Deploy**: `.github/workflows/collect-deploy.yml` is unchanged; `scripts/build_site.py` runs the Docker
+  collector best-effort only when `GITHUB_ACTIONS=true` (before rendering), using the public GitHub API
+  (the build step has no token env) and the existing `data/cache` Actions cache.
+- **Tests**: `tests/unit/docker_images/*` (config, workflows, Docker Hub, public GitHub client, CANN,
+  inference, service, export), `tests/unit/test_docker_images_build_hook.py`,
+  `tests/contract/test_docker_images_contract.py`, `tests/e2e/test_docker_images_page.py`,
+  `tests/js/docker-images-render.test.mjs`; nav assertions updated in `test_multipage_shell`,
+  `test_build_site`, `test_site_and_data`, `test_shell_parity`, `test_summary_page`. Verified:
+  `pytest` **1215 passed, 1 skipped**; Node **142 passed**; headless-Chrome smoke **50/50** on the real
+  2026-12-30 snapshot; local `build_site` OK. No deploy, no commit/push.

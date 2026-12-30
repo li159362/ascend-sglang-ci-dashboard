@@ -1,0 +1,332 @@
+{% extends "base.html" %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ base_path }}/static/css/docker-images.css">
+{% endblock %}
+
+{% block content %}
+<div id="docker-capture">
+  <!-- Header: AMD Docker Image Status layout with NPU data (A3/950 multi-arch manifests). -->
+  <div class="row mb-3" id="docker-header">
+    <div class="col">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+          <h1 class="display-5 mb-1"><i class="bi bi-box-seam"></i> Docker Image Status</h1>
+          <p class="text-muted mb-0">Nightly image availability over the last <span id="days-shown">14</span> days, the NPU images each SGLang release published, and <a href="#cann-versions" class="text-decoration-none">how far each CANN release has got into CI</a></p>
+        </div>
+        <div class="d-flex align-items-center gap-2 flex-wrap" data-no-capture>
+          <div class="btn-group btn-group-sm" role="group" aria-label="Docker and workflow links">
+            <a href="#" class="btn btn-outline-primary" id="link-hub-nightly" target="_blank" rel="noopener"><i class="bi bi-box-seam"></i> Docker Hub</a>
+            <a href="#" class="btn btn-outline-secondary" id="link-nightly-workflow" target="_blank" rel="noopener"><i class="bi bi-gear"></i> Nightly workflow</a>
+            <a href="#" class="btn btn-outline-secondary" id="link-release-workflow" target="_blank" rel="noopener"><i class="bi bi-tag"></i> Release workflow</a>
+          </div>
+          <button class="btn btn-outline-secondary btn-sm" id="docker-shot" data-no-capture type="button" title="Copy a picture of the weekly image status, workflow runs and signals to paste into a chat or email (downloads a PNG where the browser cannot copy images)">
+            <i class="bi bi-image"></i> <span>Copy as image</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="small text-muted mb-3 pending-note" id="docker-pending" role="note">
+    <i class="bi bi-hourglass-split"></i> <strong>Business-required image rules are pending:</strong>
+    this grid shows the <strong>workflow matrix</strong> (the two final multi-arch manifests the nightly workflow builds, A3 and 950, CANN 9.2.0) as a technical expectation &mdash;
+    it is not a business-required image set. Platform tags (amd64/arm64) are secondary detail in the expandable rows.
+    <span id="docker-pending-extra"></span>
+  </div>
+
+  <div id="docker-warnings" aria-live="polite"></div>
+
+  <!-- Main Content: Two-column layout -->
+  <div class="row">
+    <!-- Left: Daily Status Grid -->
+    <div class="col-lg-8">
+      <div class="card" id="grid-card">
+        <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center py-2">
+          <div class="d-flex align-items-center gap-2">
+            <h6 class="mb-0"><i class="bi bi-calendar-check"></i> Nightly Image Availability</h6>
+            <small class="opacity-75" id="data-source"></small>
+          </div>
+          <button class="btn btn-light btn-sm py-0" id="grid-refresh" type="button" data-no-capture title="Reload the published snapshot data">
+            <i class="bi bi-arrow-clockwise"></i>
+          </button>
+        </div>
+        <div class="card-body p-0">
+          <div id="grid-loading" class="text-center py-5">
+            <div class="spinner-border text-primary" role="status"></div>
+            <p class="mt-2 text-muted">Loading image status...</p>
+          </div>
+          <div id="grid-error" class="p-3" style="display: none;"></div>
+          <div id="grid-empty" class="p-3 text-muted" style="display: none;"></div>
+          <div id="grid-table" style="display: none;">
+            <div class="table-responsive">
+              <table class="table table-sm table-hover mb-0 align-middle" style="font-size: 0.85rem;">
+                <thead class="table-light">
+                  <tr id="grid-head-row"></tr>
+                </thead>
+                <tbody id="grid-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Legend -->
+      <div class="card mt-2">
+        <div class="card-body py-2">
+          <div class="d-flex flex-wrap gap-4" style="font-size: 0.82rem;">
+            <div>
+              <span class="text-success fw-bold">&#10003;</span> Available &nbsp;
+              <span class="text-danger fw-bold">&#10007;</span> Failed &nbsp;
+              <span class="text-danger fw-semibold">?</span> Missing &nbsp;
+              <i class="bi bi-hourglass-split text-warning"></i> Building &nbsp;
+              <i class="bi bi-calendar-event text-secondary"></i> Not run &nbsp;
+              <span class="text-muted">&#8212;</span> Unknown &nbsp;
+              <span class="text-success fw-bold">2/2</span> Both manifests available
+            </div>
+            <div>
+              <a href="#" id="link-nightly-workflow-2" target="_blank" rel="noopener">Nightly workflow</a> &nbsp;
+              <a href="#" id="link-hub-nightly-2" target="_blank" rel="noopener">Docker Hub (nightly)</a>
+            </div>
+          </div>
+          <div class="text-muted mt-1" style="font-size: 0.78rem;" id="grid-provenance-note">
+            Availability columns are the two final multi-arch manifests (<code>main-cann9.2.0-a3</code>, <code>main-cann9.2.0-950</code>);
+            the four platform tags are shown only in the expandable row. Dates are Asia/Shanghai (the 14:00 UTC run is 22:00 Beijing).
+            Docker Hub only exposes current tags and the nightly tag is mutable: past days are inferred from the current tag's update date,
+            an after-run snapshot, and the run's build/merge jobs. <span class="cell-inferred">Dotted</span> checks are inferred from workflow jobs
+            without direct tag/snapshot evidence for that day. <span id="snapshot-note"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Workflow Runs + Signals -->
+    <div class="col-lg-4">
+      <!-- Workflow Runs -->
+      <div class="card mb-3" id="workflows-card">
+        <div class="card-header bg-secondary text-white py-2">
+          <h6 class="mb-0"><i class="bi bi-gear"></i> Recent Workflow Runs</h6>
+        </div>
+        <div class="card-body py-2" style="max-height: 250px; overflow-y: auto;">
+          <div id="workflows-loading" class="text-center py-3">
+            <div class="spinner-border spinner-border-sm text-secondary" role="status"></div>
+            <span class="ms-2">Loading...</span>
+          </div>
+          <div id="workflows-content" style="display: none;"></div>
+        </div>
+      </div>
+
+      <!-- Signals -->
+      <div class="card" id="signals-card">
+        <div class="card-header bg-warning text-dark py-2">
+          <h6 class="mb-0"><i class="bi bi-lightning-charge"></i> Signals</h6>
+        </div>
+        <div class="card-body py-2" style="max-height: 300px; overflow-y: auto;">
+          <div id="signals-loading" class="text-center py-3">
+            <div class="spinner-border spinner-border-sm text-warning" role="status"></div>
+            <span class="ms-2">Loading...</span>
+          </div>
+          <div id="signals-empty" style="display: none;">
+            <div class="alert alert-success mb-0 py-2">
+              <small><i class="bi bi-check-circle"></i> No notable events. All builds healthy.</small>
+            </div>
+          </div>
+          <div id="signals-list" style="display: none;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Release Images: the other half of the NPU image story (lmsysorg/sglang-npu). -->
+  <div class="row mt-3" id="release-section">
+    <div class="col-12">
+      <div class="card">
+        <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center flex-wrap py-2">
+          <h6 class="mb-0"><i class="bi bi-tag"></i> Release Images (NPU)</h6>
+          <small class="opacity-75">
+            what
+            <a href="#" id="link-release-workflow-2" target="_blank" rel="noopener" class="link-light">release-docker-npu.yml</a>
+            published to
+            <a href="#" id="link-release-hub" target="_blank" rel="noopener" class="link-light">lmsysorg/sglang-npu</a>
+            for each SGLang release
+          </small>
+        </div>
+        <div id="release-signals" class="border-bottom px-3 py-2" style="display: none; font-size: 0.82rem;"></div>
+        <div class="card-body p-0">
+          <div id="release-loading" class="text-center py-4">
+            <div class="spinner-border spinner-border-sm text-secondary" role="status"></div>
+            <span class="ms-2 text-muted">Loading release images...</span>
+          </div>
+          <div id="release-error" class="p-3" style="display: none;"></div>
+          <div id="release-empty" class="p-3 text-muted" style="display: none;"></div>
+          <div id="release-table" style="display: none;">
+            <div class="table-responsive">
+              <table class="table table-sm table-hover mb-0 align-middle" style="font-size: 0.85rem;">
+                <thead class="table-light">
+                  <tr id="release-head-row"></tr>
+                </thead>
+                <tbody id="release-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt-2">
+        <div class="card-body py-2">
+          <div style="font-size: 0.82rem;">
+            <span class="text-success fw-bold">&#10003;</span> Available on Docker Hub &nbsp;
+            <span class="text-danger fw-bold">&#10007;</span> Failed &nbsp;
+            <span class="text-danger fw-semibold">?</span> Missing &mdash; build expected the tag, not among Docker Hub's current tags &nbsp;
+            <span class="text-muted">&#8212;</span> Not compared / unknown / not built
+          </div>
+          <div class="text-muted mt-1" style="font-size: 0.78rem;">
+            Each release is compared with its own tag's workflow matrix (CANN version and devices read from the workflow file at that tag;
+            see Details). This is a technical expectation, not a business-required set. Docker Hub only exposes current tags, so a tag absent now
+            may have been removed or overwritten. Before v1.0.1 the NPU release workflow built to <code>lmsysorg/sglang</code>, so those
+            releases are shown as unknown here rather than missing.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- CANN Versions: stable/pre-release versions and how far each has got into CI. -->
+<div class="mt-4" id="cann-versions">
+  <div class="row mb-3" id="cann-header">
+    <div class="col">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+          <h2 class="h3 mb-1"><i class="bi bi-layers"></i> CANN Versions</h2>
+          <p class="text-muted mb-0">Every recent CANN release, and how far each one has got into SGLang's NPU CI<span id="cann-updated"></span></p>
+        </div>
+        <div class="d-flex gap-2 align-items-center flex-wrap" data-no-capture>
+          <button class="btn btn-outline-secondary btn-sm" id="cann-shot" data-no-capture type="button" title="Copy a picture of the CANN Versions header and the three summary cards to paste into a chat or email (downloads a PNG where the browser cannot copy images)">
+            <i class="bi bi-image"></i> <span>Copy as image</span>
+          </button>
+          <div class="btn-group btn-group-sm" role="group" aria-label="CANN official links">
+            <a href="#" id="link-cann-bulletins" target="_blank" rel="noopener" class="btn btn-outline-primary"><i class="bi bi-tag"></i> CANN releases</a>
+            <a href="#" id="link-cann-download" target="_blank" rel="noopener" class="btn btn-outline-secondary"><i class="bi bi-box-arrow-down"></i> CANN download</a>
+            <a href="#" id="link-cann-notes" target="_blank" rel="noopener" class="btn btn-outline-secondary"><i class="bi bi-file-earmark-text"></i> Release notes</a>
+            <a href="#" id="link-cann-compat" target="_blank" rel="noopener" class="btn btn-outline-secondary"><i class="bi bi-diagram-3"></i> Compatibility</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="cann-loading" class="text-center py-5">
+    <div class="spinner-border text-primary" role="status"></div>
+    <p class="mt-2 text-muted">Loading CANN releases...</p>
+  </div>
+  <div id="cann-error" class="alert alert-warning" style="display: none;"></div>
+
+  <div id="cann-content" style="display: none;">
+    <div class="row g-3 mb-3" id="cann-summary-cards">
+      <div class="col-lg-4">
+        <div class="card h-100">
+          <div class="card-header bg-primary text-white py-2">
+            <h6 class="mb-0"><i class="bi bi-stars"></i> Newest CANN</h6>
+          </div>
+          <div class="card-body" id="cann-newest" style="font-size: 0.88rem;"></div>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="card h-100">
+          <div class="card-header bg-secondary text-white py-2">
+            <h6 class="mb-0"><i class="bi bi-cpu"></i> What CI tests</h6>
+          </div>
+          <div class="card-body py-2" id="cann-tracks" style="font-size: 0.85rem;"></div>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="card h-100">
+          <div class="card-header bg-dark text-white py-2">
+            <h6 class="mb-0"><i class="bi bi-hourglass-split"></i> Not in CI yet</h6>
+          </div>
+          <div class="card-body py-2" id="cann-gaps" style="font-size: 0.85rem;"></div>
+        </div>
+      </div>
+    </div>
+
+    <details id="cann-signals" class="mb-3" style="display: none; font-size: 0.85rem;">
+      <summary id="cann-signals-summary"></summary>
+      <div id="cann-signals-list" class="mt-2"></div>
+    </details>
+
+    <div id="cann-pending" class="alert alert-warning py-2" style="display: none; font-size: 0.85rem;"></div>
+
+    <div class="card mb-3" id="cann-table-card">
+      <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center flex-wrap gap-2 py-2">
+        <h6 class="mb-0"><i class="bi bi-signpost-split"></i> From release to CI</h6>
+        <div class="form-check form-switch mb-0" data-no-capture>
+          <input class="form-check-input" type="checkbox" id="cann-show-superseded">
+          <label class="form-check-label small" for="cann-show-superseded" id="cann-show-superseded-label">Show superseded releases</label>
+        </div>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-sm table-hover mb-0 align-middle" style="font-size: 0.85rem;">
+            <thead class="table-light">
+              <tr>
+                <th style="width: 90px;">CANN</th>
+                <th>Released</th>
+                <th style="width: 90px;">Channel</th>
+                <th title="The nightly workflow image matrix (lmsysorg/sglang-npu-nightly)">Nightly image</th>
+                <th title="The release workflow image matrix (lmsysorg/sglang-npu)">Release image</th>
+                <th style="width: 240px;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="cann-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mb-3" id="cann-prerelease-card">
+      <div class="card-header bg-light py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <h6 class="mb-0"><i class="bi bi-flask"></i> Beta / alpha / RC releases</h6>
+        <small class="text-muted">listed separately; excluded from newest / CI lag / not-in-CI conclusions</small>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-sm table-hover mb-0 align-middle" style="font-size: 0.85rem;">
+            <thead class="table-light">
+              <tr>
+                <th style="width: 110px;">CANN</th>
+                <th>Released</th>
+                <th style="width: 110px;">Channel</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="cann-prerelease-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-body py-2 text-muted" style="font-size: 0.8rem;">
+        <div id="cann-sources-note"></div>
+        <div class="mt-1">
+          <i class="bi bi-check-circle-fill text-success"></i> in CI &nbsp;
+          <i class="bi bi-exclamation-circle-fill text-danger"></i> not in CI &nbsp;
+          <i class="bi bi-dash-circle text-muted"></i> superseded &nbsp;
+          <i class="bi bi-info-circle text-info"></i> pre-release (not counted)
+        </div>
+        <div class="mt-1">
+          Stable/release versions drive newest / CI lag / not-in-CI. Alpha, beta and RC versions are listed separately with a badge and
+          never change those conclusions. CI CANN version and kernel tag are read from the current nightly and release workflows;
+          release dates and links come from official Ascend product bulletins and the download history.
+          <span id="cann-ci-provenance"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ base_path }}/static/js/docker-images.js"></script>
+{% endblock %}

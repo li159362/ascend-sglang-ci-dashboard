@@ -33,6 +33,11 @@ pages:
     path: "/day0/"
     icon: "bi-rocket-takeoff"
     enabled: true
+  - id: docker-images
+    label: "Docker Images"
+    path: "/docker-images/"
+    icon: "bi-box-seam"
+    enabled: true
   - id: npu-prs
     label: "NPU PRs"
     path: "/npu-prs/"

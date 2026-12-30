@@ -160,3 +160,98 @@ def test_main_coverage_failure_returns_1(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "clone missing" in captured.err
+
+
+def test_build_parser_accepts_docker_images_target() -> None:
+    parser = cli.build_parser()
+    args = parser.parse_args(
+        ["collect", "docker-images", "--days", "7", "--releases-limit", "5"]
+    )
+    assert args.target == "docker-images"
+    assert args.config == "config/docker_images.yml"
+    assert (args.site, args.data) == ("site", "data")
+    assert args.days == 7
+    assert args.releases_limit == 5
+    assert args.now is None
+
+
+def test_main_collect_docker_images_wires_service_without_requiring_token(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: dict[str, Any] = {}
+
+    def fake_collect(
+        client: Any,
+        config: Any,
+        site: Path,
+        data: Path,
+        now: Any,
+        history_days: Any = None,
+        releases_limit: Any = None,
+    ) -> dict[str, Any]:
+        calls.update(
+            client=client,
+            config=config,
+            site=site,
+            data=data,
+            now=now,
+            history_days=history_days,
+            releases_limit=releases_limit,
+        )
+        return {
+            "target": "docker-images",
+            "days": 7,
+            "grid": {"failed": 1, "all_available": 6},
+            "cann": {"latest_stable": "9.2.5", "ci_version": "9.2.0"},
+            "warnings": [],
+            "degraded": False,
+        }
+
+    def unexpected(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("docker-images must not require a GitHub token in the CLI")
+
+    monkeypatch.setattr(cli, "resolve_token", unexpected)
+    monkeypatch.setattr(cli, "load_docker_images_config", lambda path: {"config": str(path)})
+    monkeypatch.setattr(cli, "collect_docker_images", fake_collect)
+
+    code = cli.main(
+        [
+            "collect",
+            "docker-images",
+            "--site",
+            "s",
+            "--data",
+            "d",
+            "--config",
+            "c.yml",
+            "--days",
+            "7",
+            "--releases-limit",
+            "5",
+        ]
+    )
+    assert code == 0
+    assert calls["client"] is None
+    assert calls["config"] == {"config": "c.yml"}
+    assert calls["site"] == Path("s") and calls["data"] == Path("d")
+    assert calls["history_days"] == 7
+    assert calls["releases_limit"] == 5
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["target"] == "docker-images"
+    assert payload["days"] == 7
+    assert payload["cann"]["latest_stable"] == "9.2.5"
+
+
+def test_main_docker_images_failure_returns_1(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "load_docker_images_config", lambda path: {"config": str(path)})
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise ValueError("bad config")
+
+    monkeypatch.setattr(cli, "collect_docker_images", fail)
+    assert cli.main(["collect", "docker-images"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "bad config" in captured.err

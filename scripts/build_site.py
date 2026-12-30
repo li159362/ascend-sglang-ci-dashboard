@@ -17,6 +17,12 @@ HTML pages: generated API payloads under ``site/api/`` (written by the
 collector) are never removed or overwritten. The output ``static/`` directory
 is replaced as a whole so stale assets do not survive a rebuild.
 
+When ``GITHUB_ACTIONS=true`` (the deploy workflow), the build also runs the
+Docker Images collector best-effort before rendering: the deploy workflow has
+no GitHub token env and cannot be edited, so the collector uses the public
+GitHub API and writes ``site/api/docker-images/`` plus
+``data/cache/docker-images/`` itself. Local builds never call the network.
+
 Run from the repository root with::
 
     python3 scripts/build_site.py
@@ -326,6 +332,41 @@ def _render_root_redirect(config: Mapping[str, Any]) -> str:
     )
 
 
+def _collect_docker_images(site_path: Path) -> None:
+    """Run the Docker Images collector during the Actions deploy build.
+
+    Only runs when ``GITHUB_ACTIONS=true`` (local builds/tests stay offline).
+    The collector uses the public unauthenticated GitHub API when
+    ``GITHUB_TOKEN`` is absent, writes under ``site/api/docker-images/`` and
+    ``data/cache/docker-images/``, and is best-effort: a failure or timeout is
+    ignored so the build still publishes the rest of the dashboard.
+    """
+    if os.environ.get("GITHUB_ACTIONS", "").lower() != "true":
+        return
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        # Tests run with GITHUB_ACTIONS=true in some CI setups; never make
+        # network calls from a test process.
+        return
+    try:
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "collector.cli",
+                "collect",
+                "docker-images",
+                "--site",
+                str(site_path),
+                "--data",
+                "data",
+            ],
+            check=False,
+            timeout=300,
+        )
+    except Exception:
+        pass
+
+
 def _replace_static(source: Path, target: Path) -> None:
     """Replace ``target`` with a fresh recursive copy of ``source``."""
     if target.is_symlink() or target.is_file():
@@ -370,6 +411,12 @@ def build_site(
     static_dir = web_path / "static"
     if not static_dir.is_dir():
         raise FileNotFoundError(f"static directory not found: {static_dir}")
+
+    # The deploy build has no GitHub token env and the workflow file cannot be
+    # edited (OAuth push scope); run the Docker Images collector best-effort
+    # before rendering so the page's API files are published with the build.
+    # Local builds never make network calls; failures never fail the build.
+    _collect_docker_images(site_path)
 
     env = build_environment(web_path)
 

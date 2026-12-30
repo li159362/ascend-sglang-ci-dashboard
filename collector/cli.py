@@ -31,6 +31,8 @@ from collector.common.timeutil import UTC
 from collector.coverage import collect_coverage, load_coverage_config
 from collector.day0.config import load_config as load_day0_config
 from collector.day0.service import collect_day0
+from collector.docker_images import collect_docker_images
+from collector.docker_images.config import load_config as load_docker_images_config
 from collector.nightly_ci.config import load_config
 from collector.nightly_ci.service import CollectSummary, collect_nightly
 from collector.npu_prs import collect_npu_prs, load_config as load_npu_prs_config
@@ -40,6 +42,7 @@ _DEFAULT_DATA = "data"
 _DEFAULT_CONFIG = "config/nightly_ci.yml"
 _DEFAULT_COVERAGE_CONFIG = "config/coverage.yml"
 _DEFAULT_DAY0_CONFIG = "config/day0_models.yml"
+_DEFAULT_DOCKER_IMAGES_CONFIG = "config/docker_images.yml"
 _DEFAULT_NPU_PRS_CONFIG = "config/npu_prs.yml"
 
 
@@ -156,6 +159,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="Day-0 config YAML (default: config/day0_models.yml)",
     )
 
+    docker_images = targets.add_parser(
+        "docker-images",
+        help="Collect Docker Images data (nightly grid, release images, CANN).",
+    )
+    add_common(docker_images)
+    docker_images.add_argument(
+        "--config",
+        default=_DEFAULT_DOCKER_IMAGES_CONFIG,
+        help="Docker Images config YAML (default: config/docker_images.yml)",
+    )
+    docker_images.add_argument(
+        "--days",
+        type=int,
+        default=None,
+        help="nightly grid window override in days (default: config history_days)",
+    )
+    docker_images.add_argument(
+        "--releases-limit",
+        type=int,
+        default=None,
+        help="maximum releases to compare (default: config releases_limit)",
+    )
+
     npu_prs = targets.add_parser(
         "npu-prs",
         help="Collect NPU PRs (label:npu merged/open + upstream background).",
@@ -268,6 +294,20 @@ def _run(args: argparse.Namespace) -> int:
                 ensure_ascii=False,
             )
         )
+        return 0
+
+    if args.target == "docker-images":
+        config = load_docker_images_config(Path(args.config))
+        summary = collect_docker_images(
+            None,
+            config,
+            Path(args.site),
+            Path(args.data),
+            now,
+            history_days=args.days,
+            releases_limit=args.releases_limit,
+        )
+        print(json.dumps(summary, ensure_ascii=False))
         return 0
 
     if args.target == "npu-prs":

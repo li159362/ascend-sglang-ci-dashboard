@@ -4,6 +4,6 @@
   "type": "module",
   "description": "Dev-only Node metadata for the optional JS render tests; the site itself has no Node build step.",
   "scripts": {
-    "test:js": "node --test tests/js/nightly-render.test.mjs tests/js/nightly-ai-report.test.mjs tests/js/npu-prs-render.test.mjs tests/js/day0-render.test.mjs tests/js/coverage-render.test.mjs tests/js/summary-render.test.mjs"
+    "test:js": "node --test tests/js/nightly-render.test.mjs tests/js/nightly-ai-report.test.mjs tests/js/npu-prs-render.test.mjs tests/js/docker-images-render.test.mjs tests/js/day0-render.test.mjs tests/js/coverage-render.test.mjs tests/js/summary-render.test.mjs"
   }
 }

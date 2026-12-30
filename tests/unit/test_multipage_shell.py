@@ -1,8 +1,8 @@
 """Tests for the shared multi-page shell, routes and page assets.
 
 The dashboard mirrors the AMD SGLang CI navbar order from ``config/app.yml``:
-Summary (first tab), Coverage, Nightly CI, Day-0 and NPU PRs are enabled and
-rendered. Benchmarks, Docker Images and Runner Health were removed from the
+Summary (first tab), Coverage, Nightly CI, Day-0, Docker Images and NPU PRs are
+enabled and rendered. Benchmarks and Runner Health were removed from the
 navbar, so no "Coming soon" spans remain on the real site. The root redirect
 honours ``home_page`` (still nightly-ci), and the builder still supports
 disabled placeholder pages for custom configs.
@@ -36,6 +36,7 @@ REPO_PAGES = [
     ("coverage", "Coverage", "/coverage/", "bi-bar-chart-steps", True),
     ("nightly-ci", "Nightly CI", "/nightly-ci/", "bi-moon-stars", True),
     ("day0", "Day-0", "/day0/", "bi-rocket-takeoff", True),
+    ("docker-images", "Docker Images", "/docker-images/", "bi-box-seam", True),
     ("npu-prs", "NPU PRs", "/npu-prs/", "bi-git", True),
 ]
 NAV_LABELS = [page[1] for page in REPO_PAGES]
@@ -70,6 +71,19 @@ PLACEHOLDER_PAGES = {
         "markers": (
             "Model list, CI pipeline mapping and checkpoint list are not configured yet",
             "Day-0 models are not available yet",
+        ),
+    },
+    "docker-images": {
+        "title": "Docker Image Status",
+        "icon": "bi-box-seam",
+        "header": "docker-header",
+        "markers": (
+            "Nightly Image Availability",
+            "Release Images (NPU)",
+            "CANN Versions",
+            "Copy as image",
+            "Docker Hub",
+            "workflow matrix",
         ),
     },
     "npu-prs": {
@@ -454,7 +468,8 @@ def test_nav_is_config_driven_not_hardcoded(tmp_path: Path) -> None:
     ]
     assert "nav-link disabled" not in html
     # Page-specific nav links are gone; only the GitHub dropdown keeps its own
-    # "Release Docker Images (NPU)" item, so that label is not checked here.
+    # "Release Docker Images (NPU)" item, so "Docker Images" is checked via the
+    # nav entries above rather than by a substring ban.
     for hardcoded in (
         "Summary",
         "Benchmarks",
@@ -544,12 +559,19 @@ def test_enabled_page_assets_are_local_and_copied(
     assert built_css.read_bytes() == css_path.read_bytes()
 
 
-def test_shell_nav_links_the_five_pages_and_drops_removed_tabs(full_site: Path) -> None:
+def test_shell_nav_links_the_six_pages_and_drops_removed_tabs(full_site: Path) -> None:
     html = read_page(full_site, "coverage")
-    for href in ("/summary/", "/coverage/", "/nightly-ci/", "/day0/", "/npu-prs/"):
+    for href in (
+        "/summary/",
+        "/coverage/",
+        "/nightly-ci/",
+        "/day0/",
+        "/docker-images/",
+        "/npu-prs/",
+    ):
         assert f'href="{href}"' in html, f"missing nav link {href}"
     # Removed tabs are gone from the navbar (and no Coming-soon span replaces them).
-    for removed in ("/benchmarks/", "/docker-images/", "/runner-health/"):
+    for removed in ("/benchmarks/", "/runner-health/"):
         assert f'href="{removed}"' not in html, f"removed nav link still present: {removed}"
     assert "Coming soon" not in html
 

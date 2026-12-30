@@ -183,10 +183,11 @@ EXPECTED_NAV_TABS = (
     "Coverage",
     "Nightly CI",
     "Day-0",
+    "Docker Images",
     "NPU PRs",
 )
-# The five enabled pages declared by config/app.yml (AMD nav order).
-# Benchmarks, Docker Images and Runner Health were removed from the navbar.
+# The six enabled pages declared by config/app.yml (AMD nav order).
+# Benchmarks and Runner Health were removed from the navbar.
 EXPECTED_PAGES = [
     {
         "id": "summary",
@@ -214,6 +215,13 @@ EXPECTED_PAGES = [
         "label": "Day-0",
         "path": "/day0/",
         "icon": "bi-rocket-takeoff",
+        "enabled": True,
+    },
+    {
+        "id": "docker-images",
+        "label": "Docker Images",
+        "path": "/docker-images/",
+        "icon": "bi-box-seam",
         "enabled": True,
     },
     {
@@ -437,8 +445,8 @@ def test_shell_mirrors_amd_navbar_banner_and_updated_bar(nightly_html: str) -> N
         '<i class="bi bi-moon-stars"></i> Nightly CI</a>'
     ) in html
     assert html.count('aria-current="page"') == 1
-    # Benchmarks, Docker Images and Runner Health were removed from the navbar:
-    # no "Coming soon" spans remain on the five-page shell.
+    # Benchmarks and Runner Health were removed from the navbar: no "Coming
+    # soon" spans remain on the six-page shell; Docker Images is restored.
     assert (
         len(
             re.findall(
@@ -458,7 +466,6 @@ def test_shell_mirrors_amd_navbar_banner_and_updated_bar(nightly_html: str) -> N
         assert f'href="{item["path"]}"' in html, f"nav link missing for {item['id']}"
     for removed_id, removed_path in (
         ("benchmarks", "/benchmarks/"),
-        ("docker-images", "/docker-images/"),
         ("runner-health", "/runner-health/"),
     ):
         assert f'href="{removed_path}"' not in html, f"removed nav link still present: {removed_id}"

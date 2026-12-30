@@ -1,0 +1,65 @@
+{
+  "total_count": 6,
+  "jobs": [
+    {
+      "id": 161785842623,
+      "run_id": 52312351362,
+      "name": "build arm64-a3",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-28T14:11:54Z",
+      "completed_at": "2026-12-28T14:28:44Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52312351362/job/161785842623"
+    },
+    {
+      "id": 161785843041,
+      "run_id": 52312351362,
+      "name": "build arm64-950",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-28T14:11:54Z",
+      "completed_at": "2026-12-28T14:26:14Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52312351362/job/161785843041"
+    },
+    {
+      "id": 161785843066,
+      "run_id": 52312351362,
+      "name": "build amd64-a3",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-28T14:11:57Z",
+      "completed_at": "2026-12-28T14:32:45Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52312351362/job/161785843066"
+    },
+    {
+      "id": 161785843080,
+      "run_id": 52312351362,
+      "name": "build amd64-950",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-28T14:11:57Z",
+      "completed_at": "2026-12-28T14:34:31Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52312351362/job/161785843080"
+    },
+    {
+      "id": 161799818142,
+      "run_id": 52312351362,
+      "name": "merge multi-arch manifest (9.2.0, a3)",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-28T14:34:36Z",
+      "completed_at": "2026-12-28T14:34:54Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52312351362/job/161799818142"
+    },
+    {
+      "id": 161799818162,
+      "run_id": 52312351362,
+      "name": "merge multi-arch manifest (9.2.0, 950)",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-28T14:34:37Z",
+      "completed_at": "2026-12-28T14:34:53Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52312351362/job/161799818162"
+    }
+  ]
+}

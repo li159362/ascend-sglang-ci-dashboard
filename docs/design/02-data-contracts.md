@@ -14,6 +14,7 @@
 | Nightly CI | `nightly-ci/status-days-7.json`、`nightly-ci/status-days-14.json`；`nightly-ci/runs/<run_id>.json` | 窗口数据 + 按 run 详情 |
 | Day-0 | `day0/status.json` | 单页主数据 |
 | NPU PRs | `npu-prs/merged-trend.json`、`npu-prs/open.json`（可选 `npu-prs/upstream.json`） | 主趋势 + 当前 open |
+| Docker Images | `docker-images/status.json`、`docker-images/releases.json`、`docker-images/cann.json` | 夜间镜像 14 天网格、Release 镜像、CANN 版本（§9） |
 | 公共 | `build-info.json` | 构建版本、schema 版本、更新时间、git sha |
 
 - 发布 JSON 的原子写：先写同目录临时文件、`chmod 0644` 后再 `os.replace`，静态服务器以其他用户运行时仍可读。`data/` 下的日志缓存文件同样在替换前 `chmod 0644`（`export.py`、`logs.py`）。
@@ -714,3 +715,64 @@ bucket: "month"
 - **NPU PRs**：`coauthors[]`、`reviewers[]`、`merged_by`、`updated_at`、`role_metadata`（requests/truncated/errors）；缓存 `data/cache/npu-prs/pr-roles.json`；缺失诚实 `—`。
 - **Day-0**：`ci.images[]`（recipe image/readiness/model counts）；`cause_fix`/per-model cause/fix PR badges（由 `collector/day0/ai_reports.py` 从 tracked `ai-reports/` 读取；exact job id / multi-node case / exact test file 映射；未映射不猜）。
 - **Summary**：只读既有 4 页 JSON，无新 API；新增 `/summary/`。
+
+---
+
+## 9. Docker Images（2026-12-30，Phase A）
+
+> 页面：`/docker-images/`（AMD Docker Image Status 布局，NPU 数据）；采集器 `collector/docker_images/`，配置 `config/docker_images.yml`，CLI `collect docker-images`。**不定义业务 required 镜像集**：`rules.required_images` / `rules.required_release_images` 恒为 `pending`，网格中的"期望"仅是 workflow matrix（技术期望），不得输出 `missing_required` / `complete` / `incomplete` 等业务判定。
+
+### 9.1 发布文件、缓存与来源
+
+- 发布：`<site>/api/docker-images/status.json`、`releases.json`、`cann.json`（公共信封 §1.2；`source = {repo:"sgl-project/sglang", commit:"", collected_by:"collector-cli"}`；三者各自 `degraded`/`warnings`）。原子写、chmod 0644、UTF-8 无 BOM、严格 JSON（末尾换行）。
+- 缓存/快照（`data/cache/docker-images/`，不发布）：`snapshots/<Asia/Shanghai YYYY-MM-DD>.json`（当日 Docker Hub 当前 tags，含 `captured_at`）、`jobs/<run_id>.json`（完成 run 的 jobs）、`workflows/<ref>--<file>.json`（`main` 可变、release tag 不可变）、`cann-snapshot.json`（CANN 发布列表 + sources，TTL 6h）。`use_cache=False` 时不读/写缓存与快照。
+- 来源：GitHub Actions API 只读（`release-docker-npu-nightly.yml` 的 `schedule`/`workflow_dispatch` runs 与 jobs；`release-docker-npu.yml` 的 `push`/`workflow_dispatch` runs；`releases`；`.github/workflows/*.yml` contents）；Docker Hub 公开 tags API（`lmsysorg/sglang-npu-nightly`、`lmsysorg/sglang-npu`）；Ascend 官方公开页面（product bulletins markdown、download-history markdown；release-notes 页可能被反爬拦截，记为 `blocked`，不伪造）。无新增必需密钥；无 token 时用公开 GitHub API（60/h），必要时 `GITHUB_TOKEN`。
+- warning 形状同 §1.2；Docker 新增 code：`RUNS_FETCH_FAILED`、`JOBS_FETCH_FAILED`、`WORKFLOW_SNAPSHOT_FAILED`、`WORKFLOW_MATRIX_MISMATCH`、`DOCKERHUB_FETCH_FAILED`、`RELEASES_FETCH_FAILED`、`RELEASE_WORKFLOW_FALLBACK`、`CANN_FETCH_FAILED`、`CANN_SOURCE_FAILED`、`CANN_RELEASE_LIST_UNAVAILABLE`、`SNAPSHOT_WRITE_FAILED`。任一 warning → 对应文件 `degraded=true`；`pending` 不置 `degraded`。
+
+### 9.2 `status.json` — 夜间 14 天可用性
+
+顶层：`schema_version`、`generated_at`、`timezone:"Asia/Shanghai"`、`source`、`available`、`degraded`、`warnings`、`days_count`、`window{start,end,days,timezone}`、`source_kind`（`live|snapshot|unavailable`）、`snapshot_captured_at`、`dockerhub{nightly,release}`（`repo/available/source/fetched_at/tag_count/tag_names`）、`workflows{nightly,release}`、`workflow_matrix`、`columns`、`days[]`、`events[]`、`recent_runs{nightly[],release[]}`、`rules.required_images{status,reason}`、`pending[]`、`provenance`、`notes[]`。
+
+- **A 口径**：`columns` 仅 2 个最终多架构 manifest：`a3-cann9.2.0`（tag `main-cann9.2.0-a3`）与 `950-cann9.2.0`（`main-cann9.2.0-950`）；每个 column 带 `platform_tags{amd64,arm64}`（`<manifest>-amd64/arm64`）。4 个平台 tag **不是主列**，只出现在 `days[].platforms` 与 `days[].images[*].platforms` 明细。
+- `window`：`days` 个 Asia/Shanghai 日（含今日），`days[]` 新→旧；`date=YYYYMMDD`、`local_date=YYYY-MM-DD`。14:00 UTC 调度 = 22:00 北京。
+- `workflow_matrix`：`label="workflow matrix (technical expectation, not a business-required set)"`，含 nightly `cann_version/devices/platforms/manifests/expected_tags/schedule`、release `cann_version/devices/platforms/tag_pattern`。
+- `days[]`：`date/local_date/status/run/runs/images/platforms/merge_jobs/snapshot_at/checked/available/failed/missing/pending/not_run/unknown/inferred`。
+  - `status`：`all_available|failed|missing|pending|not_run|unknown`（优先级：failed > missing > pending > unknown > all_available > not_run）。
+  - `images[<column.key>]`：`key/label/device/cann/tag/status/provenance/inferred/reason/tag_last_updated/tag_updated_day/snapshot_at/snapshot_name/job/merge_job/failed_jobs/platforms`。
+  - `platforms[a3-amd64|a3-arm64|950-amd64|950-arm64]`：`key/device/platform/tag/status/provenance/inferred/reason/tag_last_updated/tag_updated_day/snapshot_at/job`。
+  - 单元 `status`：`available|failed|missing|pending|not_run|unknown`。`missing` = 期望 tag 未被更新/未找到（run 成功或 merge/build 成功）；`failed` = build/merge/run 失败；`pending` = run 未完成；`not_run` = 当日无 run；`unknown` = 无足够证据。
+  - `provenance`：`tag`（当前 tag `last_updated` 落在此日，或该 tag 已是当前值）、`snapshot`/`snapshot+run`（run 结束后采集的本地快照 + job/run 判定）、`inferred_run`（当前 tag 已被后续 run 覆盖，用当日 build/merge job 推断，`inferred=true`）、`jobs`、`run`、`none`。**推断规则优先级**：快照观测 > 当前 tag 更新日 > 当日 run/jobs > `unknown`；禁止把推断写成直接证据。
+  - `run` 为代表性 run（优先最新成功，其次未完成，其次有结论，最后最新；`schedule`/`workflow_dispatch`；不含 PR 验证 run）；`runs` 为该日全部此类 run。`recent_runs` 每类取最近 `recent_runs`（默认 5）。
+- `events[]`：`date/local_date/type/severity/message/url`；`type ∈ {build_failed, merge_failed, tag_missing, stale_tag, pending, recovered}`；`severity ∈ {error,warning,success,info}`；按日期新→旧、严重度。技术信号，不是业务 required 告警。真实 12/29：`build_failed`（#1524）+ `stale_tag`×2（a3/950 manifest 仍为 12/28）。
+- `rules.required_images.status="pending"`；`pending[]` 含 `{id:"required_images", note}`；**不存在** `missing_required` 字段。
+
+### 9.3 `releases.json` — Release 镜像
+
+顶层：信封 + `available`、`repo:"lmsysorg/sglang-npu"`、`workflow{file,url,current}`、`columns[{key,label,device}](a3,950)`、`releases[]`、`events[]`、`rules.required_release_images{status,reason}`、`pending[]`、`notes[]`、`snapshot_captured_at`。
+
+- `releases[]`：`version/tag/released_at/release_url/prerelease/status/comparable/expected/published/missing/pending/unknown/not_run/not_built/expected_cann/expected_cann_source/expected_tags{device:tag}/expected_devices/images{device}/run/runs/workflow/source/notes`。
+  - 每 release 用**该 tag 自己的 workflow matrix**（`?ref=<tag>` 读取并缓存）或当前 Docker Hub 上该 release 的 manifest tags；`expected_cann_source ∈ {actual_tags, workflow_at_tag, config_fallback, null}`；`workflow{ref,file,url,source(image github|cache|actual_tags|not_fetched|unavailable),image_repo,cann_version,devices,platforms,error}`。
+  - 图片单元：`device/label/tag/expected_tag/status/provenance/tag_last_updated/digest/reason/platforms{amd64,arm64}`；`status ∈ {available, failed, missing, pending, not_run, unknown, not_built}`。`available` 仅当期望 manifest tag 存在于当前 `lmsysorg/sglang-npu` tags；`missing` = 该 release 的 run 成功但期望 tag 不在当前 tags（Docker Hub 只列当前 tags）；`failed` = 对应 run 失败且 tag 缺失；`not_run` = 历史上无该 tag 的 run；`not_built` = 该 tag 的 workflow 不构建该 device；`unknown` = 不可比（repo 不一致/workflow 不可读/Docker Hub 不可用）。
+  - **v1.0.1 起的 NPU 专用 repo**：v1.0.1 之前（v1.0.0 及更早）workflow 实际推送到 `lmsysorg/sglang`；这些 release 在 `lmsysorg/sglang-npu` 口径下为 `unknown`（`comparable=false`、`expected/published/missing=null`），**不是** `missing`；`notes` 说明 repo 差异。`workflow.image_repo` 记录该 tag 的实际 repo。v1.0.1 等新 release：`comparable=true`，`expected`=该 tag workflow 构建的 a3/950 device 数，`published`=当前存在 manifest 数；**不输出 `complete`/`incomplete`**。
+  - `events[]`：`release_failed`（run 失败，error）与 `release_image_missing`（可比 release 的期望 manifest 缺失；run 成功时 warning 并注明 Docker Hub 仅当前 tags），字段同 status events + `tag`。
+- `rules.required_release_images.status="pending"`；`pending[]` 含 reason；真实数据：v1.0.1 `available` 2/2；v1.0.0 及更早 `unknown`；v0.5.21 run #945 失败产生 `release_failed`。
+
+### 9.4 `cann.json` — CANN 版本与 CI 跟踪
+
+顶层：信封 + `available:true`、`release_list{available,reason}`、`cache{mode(live|fresh_cache|cache|none),captured_at,ttl_hours,age_hours}`、`ci`、`links`、`sources[]`、`latest_stable`、`latest_stable_released_at`、`stable[]`、`prereleases[]`、`rows[]`、`summary`、`signals[]`、`pending[]`、`notes[]`。
+
+- `ci`：`cann_version`（nightly 列口径）、`release_cann`（release track）、`kernel_tag`、`kernel_tag_source(workflow_snapshot|config)`、`workflow_snapshot(live|fallback)`、`source(workflow_snapshot|config_fallback)`、`tracks[]`（nightly/release：`workflow/workflow_url/ref/cron/triggers/schedule_utc/cann_version/kernel_tag/devices/platforms/image_repo/manifest_tags/tag_prefix|tag_pattern/source`）。当前：CANN 9.2.0、kernel `2026.12.0.post11`。
+- CANN 行：`version/channel(stable|alpha|beta|rc)/prerelease/released_at/days_since_release/title/release_url/sources/verdict/verdict_label/ci_tracks[]/nightly_image/release_images[{tag,release,device,cann}]/next_step`。
+  - `verdict`：stable → `in_ci`（=CI 版本）/`not_in_ci`（版本 > CI 版本）/`superseded`（< CI 版本）/`unknown`；非 stable → `preview`。
+  - **stable 决定 newest / CI lag / not-in-CI**；alpha/beta/RC 只进入 `prereleases`（`channel` badge），**不进入** `latest_stable`、`ci_lag_versions`、`not_in_ci`、`ci_lag_days`。
+  - `summary`：`newest/newest_stable/newest_tested/ci_version/ci_tracks/latest_stable_not_in_ci/ci_lag_versions/ci_lag_days/days_since_latest_stable/ci_version_age_days/not_in_ci/superseded/preview/stable_count/prerelease_count`。`ci_lag_days` = 最新 stable 发布日期 − CI 版本发布日期（天；CI 已是最新 stable 时为 0；缺日期为 `null`）。当前：newest stable 9.2.5（2026-12-15），CI 9.2.0（2026-10-17），`ci_lag_versions=[9.2.5,9.2.2,9.2.1]`、`ci_lag_days=59`、`days_since_latest_stable=15`、`ci_version_age_days=74`。
+  - `release_images`：仅当行版本 = release workflow 当前 CANN 时附上当前可用的 release manifest tags（当前 9.2.0 → `v1.0.1-cann9.2.0-a3/950`）。
+  - `signals[]`：`ci_lag`（warning，带最新公告 URL）、`ci_current`（success）、`preview`（info）、`cache`（info）/`stale_cache`（warning）、`cann_unavailable`（warning）。
+  - `sources[]`：`{name,url,status(ok|blocked|failed|empty|not_fetched),note}`（`bulletins_md`、`download_md`、`release_notes`、`compatibility`）；`release_list.available=false` 时 `stable/prereleases` 为空、`pending[{id:"cann_releases",note}]`、`newest_stable=null`，不伪造版本；`ci` 仍从 workflow/配置给出。
+  - `cache.mode`：`live`（本次抓取）、`fresh_cache`（TTL 内直接复用）、`cache`（抓取失败回退旧缓存，`stale_cache` signal + `CANN_FETCH_FAILED`）、`none`。
+
+### 9.5 业务规则与测试
+
+- `rules.required_images` / `rules.required_release_images` = `pending`（原因写入 `reason` 与 `pending[]`）；Docker 契约测试断言不存在 `missing_required`、`complete`/`incomplete`。
+- 采集器/页面测试：`tests/unit/docker_images/*`、`tests/unit/test_docker_images_build_hook.py`、`tests/contract/test_docker_images_contract.py`、`tests/e2e/test_docker_images_page.py`、`tests/js/docker-images-render.test.mjs`；nav/multipage 断言同步更新。
+- 部署：不修改 `.github/workflows/collect-deploy.yml`；`scripts/build_site.py` 在 `GITHUB_ACTIONS=true` 时以子进程 best-effort 运行 `collect docker-images`（无 token 时用公开 GitHub API），失败/超时不影响构建。

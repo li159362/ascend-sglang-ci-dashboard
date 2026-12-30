@@ -83,9 +83,10 @@ NAV_LINKS = (
     ("/coverage/", "Coverage"),
     ("/nightly-ci/", "Nightly CI"),
     ("/day0/", "Day-0"),
+    ("/docker-images/", "Docker Images"),
     ("/npu-prs/", "NPU PRs"),
 )
-REMOVED_NAV_HREFS = ("/benchmarks/", "/docker-images/", "/runner-health/")
+REMOVED_NAV_HREFS = ("/benchmarks/", "/runner-health/")
 SUMMARY_API = (
     "/api/coverage/overview.json",
     "/api/nightly-ci/status-days-7.json",
@@ -338,7 +339,8 @@ def test_served_summary_page_is_amd_layout_with_local_assets_only(served_summary
     ):
         assert f'id="{card}" data-title="{title}"' in html
 
-    # Five-page navbar: Summary first, then Coverage, Nightly CI, Day-0, NPU PRs.
+    # Six-page navbar: Summary first, then Coverage, Nightly CI, Day-0,
+    # Docker Images and NPU PRs (Summary content itself stays four cards).
     nav_block = re.search(r'<ul class="navbar-nav me-auto">([\s\S]*?)</ul>', html)
     assert nav_block is not None
     nav_hrefs = re.findall(r'href="([^"]+)"', nav_block.group(1))
@@ -491,7 +493,13 @@ def test_summary_page_supports_project_pages_base_path(tmp_path: Path) -> None:
     assert scripts == [f"{prefix}{path}" for path in SHELL_SCRIPTS]
     assert f'href="{prefix}/summary/"' in html
     assert 'aria-current="page"' in html
-    for href in (f"{prefix}/coverage/", f"{prefix}/nightly-ci/", f"{prefix}/day0/", f"{prefix}/npu-prs/"):
+    for href in (
+        f"{prefix}/coverage/",
+        f"{prefix}/nightly-ci/",
+        f"{prefix}/day0/",
+        f"{prefix}/docker-images/",
+        f"{prefix}/npu-prs/",
+    ):
         assert f'href="{href}"' in html, f"card/open link not prefixed: {href}"
     assert '"base_path": "/ascend-sglang-ci-dashboard"' in html
     assert "http://" not in html and "https://" not in html

@@ -1,0 +1,78 @@
+# Docker Images page configuration (Phase A, 2026-12-30).
+#
+# Scope: the two final multi-arch manifests the nightly workflow builds are the
+# availability columns (A3 + 950, CANN 9.2.0); the four platform tags are
+# secondary detail only. Release images are compared per release against the
+# workflow matrix of the tag's own workflow run. Business-required rules stay
+# pending (`rules.*.status: pending`): the grid shows the workflow matrix as a
+# technical expectation, not a required image set.
+#
+# Nightly workflow: release-docker-npu-nightly.yml — daily 14:00 UTC (22:00
+# Asia/Shanghai); builds a3/950 x amd64/arm64, then merges matrices. The
+# schedule tag prefix is `main` (type=schedule,pattern=main), so the nightly
+# tags are mutable: `main-cann9.2.0-a3` / `main-cann9.2.0-950`.
+# Release workflow: release-docker-npu.yml — tags v*.*.* (and manual version);
+# image `lmsysorg/sglang-npu` (v1.0.1 onward; earlier tags used lmsysorg/sglang).
+version: 1
+timezone: "Asia/Shanghai"
+history_days: 14
+releases_limit: 10
+recent_runs: 5
+
+github:
+  repo: "sgl-project/sglang"
+  nightly_workflow: "release-docker-npu-nightly.yml"
+  release_workflow: "release-docker-npu.yml"
+
+dockerhub:
+  nightly_repo: "lmsysorg/sglang-npu-nightly"
+  release_repo: "lmsysorg/sglang-npu"
+  page_size: 100
+
+nightly:
+  schedule_utc: "14:00"
+  # Fallback only; the collector reads SGLANG_KERNEL_NPU_TAG from the workflow.
+  kernel_tag: "2026.12.0.post11"
+  cann_version: "9.2.0"
+  devices: ["a3", "950"]
+  platforms: ["amd64", "arm64"]
+  tag_prefix: "main"
+  manifests:
+    - key: "a3-cann9.2.0"
+      label: "A3"
+      device: "a3"
+      cann: "9.2.0"
+      tag: "main-cann9.2.0-a3"
+    - key: "950-cann9.2.0"
+      label: "950"
+      device: "950"
+      cann: "9.2.0"
+      tag: "main-cann9.2.0-950"
+
+release:
+  cann_version: "9.2.0"
+  devices: ["a3", "950"]
+  platforms: ["amd64", "arm64"]
+  # Jobs are not fetched for release runs; each release is compared with the
+  # workflow file at its own tag (fetched once and cached) and the current
+  # Docker Hub tags of lmsysorg/sglang-npu.
+  workflow_ref: "main"
+
+cann:
+  history_days: 365
+  cache_ttl_hours: 6
+  sources:
+    bulletins_md: "https://www.hiascend.com/llms-content/support/zh/productbulletins.md"
+    bulletins_html: "https://www.hiascend.com/productbulletins"
+    download_md: "https://www.hiascend.com/llms-content/developer/download/zh/developer_download_community_result.md"
+    download_html: "https://www.hiascend.com/developer/download/community/result?module=cann"
+    release_notes: "https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/920/softwareinst/releasenote/9.2.0/release-notes.md"
+    compatibility: "https://www.hiascend.com/developer/download/compatibility"
+
+rules:
+  required_images:
+    status: pending
+    reason: "Business confirmation pending: the grid shows the workflow matrix's two multi-arch manifest tags as technical expectations, not a required image set."
+  required_release_images:
+    status: pending
+    reason: "Business confirmation pending: release images are compared with each release tag's own workflow matrix; no complete/incomplete required rule is applied."

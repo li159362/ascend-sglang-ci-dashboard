@@ -1,0 +1,109 @@
+{
+  "count": 6,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "name": "v1.0.1-cann9.2.0-950",
+      "last_updated": "2026-12-19T00:50:42.410413Z",
+      "tag_status": "active",
+      "digest": "sha256:35a2dc589c825f8f51a3e1029936e9ea8eaa47eda810320189850454803f58ef",
+      "full_size": 7824154296,
+      "images": [
+        {
+          "architecture": "amd64",
+          "os": "linux",
+          "digest": "sha256:92f54373557c3e23ea45cc714081d37156a51d7ef961bbc095c68242fea72261",
+          "size": 7824154296
+        },
+        {
+          "architecture": "arm64",
+          "os": "linux",
+          "digest": "sha256:20822bf465f12fb86874eb08e64021e3cd281b5291ef59f49944c568896777e0",
+          "size": 7707195240
+        }
+      ]
+    },
+    {
+      "name": "v1.0.1-cann9.2.0-a3",
+      "last_updated": "2026-12-19T00:50:40.756676Z",
+      "tag_status": "active",
+      "digest": "sha256:00cca06db8480afff9e8f5dc53f0fb0756a26e43812646fbc86fd457dccea859",
+      "full_size": 7362815251,
+      "images": [
+        {
+          "architecture": "amd64",
+          "os": "linux",
+          "digest": "sha256:e632b43aa5c4ae25e16cebcf016809a010094c3dad0c413069e22712854666ea",
+          "size": 7362815251
+        },
+        {
+          "architecture": "arm64",
+          "os": "linux",
+          "digest": "sha256:bd376868e347a1b5c88560a43c6fbb7793cb1a65186f0d556550954460e95ba9",
+          "size": 7250688650
+        }
+      ]
+    },
+    {
+      "name": "v1.0.1-cann9.2.0-950-amd64",
+      "last_updated": "2026-12-19T00:49:34.611391Z",
+      "tag_status": "active",
+      "digest": "sha256:92f54373557c3e23ea45cc714081d37156a51d7ef961bbc095c68242fea72261",
+      "full_size": 7824154296,
+      "images": [
+        {
+          "architecture": "amd64",
+          "os": "linux",
+          "digest": "sha256:92f54373557c3e23ea45cc714081d37156a51d7ef961bbc095c68242fea72261",
+          "size": 7824154296
+        }
+      ]
+    },
+    {
+      "name": "v1.0.1-cann9.2.0-a3-amd64",
+      "last_updated": "2026-12-19T00:49:33.500398Z",
+      "tag_status": "active",
+      "digest": "sha256:e632b43aa5c4ae25e16cebcf016809a010094c3dad0c413069e22712854666ea",
+      "full_size": 7362815251,
+      "images": [
+        {
+          "architecture": "amd64",
+          "os": "linux",
+          "digest": "sha256:e632b43aa5c4ae25e16cebcf016809a010094c3dad0c413069e22712854666ea",
+          "size": 7362815251
+        }
+      ]
+    },
+    {
+      "name": "v1.0.1-cann9.2.0-950-arm64",
+      "last_updated": "2026-12-19T00:45:14.588331Z",
+      "tag_status": "active",
+      "digest": "sha256:20822bf465f12fb86874eb08e64021e3cd281b5291ef59f49944c568896777e0",
+      "full_size": 7707195240,
+      "images": [
+        {
+          "architecture": "arm64",
+          "os": "linux",
+          "digest": "sha256:20822bf465f12fb86874eb08e64021e3cd281b5291ef59f49944c568896777e0",
+          "size": 7707195240
+        }
+      ]
+    },
+    {
+      "name": "v1.0.1-cann9.2.0-a3-arm64",
+      "last_updated": "2026-12-19T00:42:28.819128Z",
+      "tag_status": "active",
+      "digest": "sha256:bd376868e347a1b5c88560a43c6fbb7793cb1a65186f0d556550954460e95ba9",
+      "full_size": 7250688650,
+      "images": [
+        {
+          "architecture": "arm64",
+          "os": "linux",
+          "digest": "sha256:bd376868e347a1b5c88560a43c6fbb7793cb1a65186f0d556550954460e95ba9",
+          "size": 7250688650
+        }
+      ]
+    }
+  ]
+}

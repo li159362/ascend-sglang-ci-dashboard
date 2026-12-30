@@ -1,0 +1,55 @@
+{
+  "total_count": 5,
+  "jobs": [
+    {
+      "id": 162548686745,
+      "run_id": 52538155702,
+      "name": "build arm64-950",
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-12-29T14:10:29Z",
+      "completed_at": "2026-12-29T14:23:39Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52538155702/job/162548686745"
+    },
+    {
+      "id": 162548687212,
+      "run_id": 52538155702,
+      "name": "build amd64-a3",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-29T14:10:30Z",
+      "completed_at": "2026-12-29T14:27:47Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52538155702/job/162548687212"
+    },
+    {
+      "id": 162548687219,
+      "run_id": 52538155702,
+      "name": "build arm64-a3",
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-12-29T14:10:29Z",
+      "completed_at": "2026-12-29T14:23:22Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52538155702/job/162548687219"
+    },
+    {
+      "id": 162548687384,
+      "run_id": 52538155702,
+      "name": "build amd64-950",
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-12-29T14:10:31Z",
+      "completed_at": "2026-12-29T14:29:14Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52538155702/job/162548687384"
+    },
+    {
+      "id": 162560554004,
+      "run_id": 52538155702,
+      "name": "merge multi-arch manifest",
+      "status": "completed",
+      "conclusion": "skipped",
+      "started_at": "2026-12-29T14:29:15Z",
+      "completed_at": "2026-12-29T14:29:15Z",
+      "html_url": "https://github.com/sgl-project/sglang/actions/runs/52538155702/job/162560554004"
+    }
+  ]
+}

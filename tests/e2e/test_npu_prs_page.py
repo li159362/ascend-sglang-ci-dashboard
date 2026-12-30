@@ -283,8 +283,8 @@ def test_served_npu_prs_page_mirrors_amd_tracker_with_npu_data(served) -> None:
     assert "12 AMD layout slots are Pending placeholders with no counts" in html
     assert "every NPU PR is Unassigned" in html
     assert "label:npu only" in html
-    # The shared nav no longer renders Coming-soon spans (Benchmarks, Docker
-    # Images and Runner Health were removed); this page itself uses real
+    # The shared nav no longer renders Coming-soon spans (Benchmarks and
+    # Runner Health were removed; Docker Images is restored); this page itself uses real
     # disabled buttons/JS-rendered pending slots, so no aria-disabled remains.
     assert html.count('aria-disabled="true"') == 0, "unexpected aria-disabled placeholders in static HTML"
     assert "type=\"search\"" not in html, "AMD's lists have no search boxes"
