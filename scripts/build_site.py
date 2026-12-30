@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import argparse
 import html
+import os
 import re
 import shutil
+import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -386,6 +388,16 @@ def build_site(
     not_found = env.get_template("404.html").render(**_base_context(normalized, None))
     rendered.append((site_path / "404.html", not_found))
     rendered.append((site_path / "index.html", _render_root_redirect(normalized)))
+
+    # In GitHub Actions, sync the latest public AI reports from the bot repo
+    # before copying; local builds can run scripts/fetch_ai_reports.py manually.
+    if os.environ.get("GITHUB_ACTIONS", "").lower() == "true":
+        sync_script = Path(__file__).with_name("fetch_ai_reports.py")
+        if sync_script.is_file():
+            try:
+                subprocess.run([sys.executable, str(sync_script), "--out-dir", "ai-reports"], check=False, timeout=90)
+            except Exception:
+                pass
 
     site_path.mkdir(parents=True, exist_ok=True)
     _replace_static(static_dir, site_path / "static")
