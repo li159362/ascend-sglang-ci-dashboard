@@ -7,23 +7,22 @@
 //
 // Required Worker secrets/vars:
 //   OWNER, REPO             plain vars (wrangler.toml [vars])
-//   GH_DISPATCH_TOKEN       secret: fine-grained PAT with Actions: write only
-//                           on OWNER/REPO (do not use a broad repo PAT).
+//   GH_DISPATCH_TOKEN       secret: fine-grained PAT with Actions: write on
+//                           OWNER/REPO and BOT_OWNER/BOT_REPO (no Contents write).
 //
 // Cron: "*/20 * * * *" — see wrangler.toml.
 
 const workflowFile = "collect-deploy.yml";
+const botWorkflowFile = "npu-ci-ai-automation.yml";
 
-async function dispatch(env) {
+async function dispatchWorkflow(env, owner, repo, workflow) {
   if (!env.GH_DISPATCH_TOKEN) {
     throw new Error("GH_DISPATCH_TOKEN secret is not configured");
   }
-  const owner = env.OWNER;
-  const repo = env.REPO;
-  if (!owner || !repo) {
-    throw new Error("OWNER and REPO vars are not configured");
+  if (!owner || !repo || !workflow) {
+    throw new Error("dispatch target is not configured");
   }
-  const url = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${workflowFile}/dispatches`;
+  const url = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${workflow}/dispatches`;
   const response = await fetch(url, {
     method: "POST",
     headers: {
@@ -39,17 +38,37 @@ async function dispatch(env) {
     const body = await response.text();
     throw new Error(`GitHub dispatch failed: HTTP ${response.status} ${body.slice(0, 300)}`);
   }
-  console.log(`dispatched ${owner}/${repo} ${workflowFile} at ${new Date().toISOString()}`);
+  console.log(`dispatched ${owner}/${repo} ${workflow} at ${new Date().toISOString()}`);
+}
+
+async function dispatch(env) {
+  return dispatchWorkflow(env, env.OWNER, env.REPO, workflowFile);
+}
+
+// At the top of each hour (UTC; same minute in Beijing), also dispatch the bot
+// fast workflow. The bot fast run is idempotent and change-triggered, so it is
+// safe if a GitHub-native schedule also fires; it never calls deep itself.
+async function dispatchBot(env) {
+  const owner = env.BOT_OWNER || "li159362";
+  const repo = env.BOT_REPO || "ascend-sglang-ci-bot";
+  const workflow = env.BOT_WORKFLOW || botWorkflowFile;
+  return dispatchWorkflow(env, owner, repo, workflow);
 }
 
 export default {
   async scheduled(event, env, ctx) {
+    const jobs = [dispatch(env)];
+    const minute = new Date(event.scheduledTime).getUTCMinutes();
+    if (minute === 0) jobs.push(dispatchBot(env));
     ctx.waitUntil(
-      dispatch(env).catch((error) => {
-        // Throwing/logging is enough for Cloudflare cron observability; the
-        // GitHub Actions schedule remains as a fallback trigger.
-        console.error(String(error && error.stack ? error.stack : error));
-        throw error;
+      Promise.allSettled(jobs).then((results) => {
+        for (const result of results) {
+          if (result.status === "rejected") {
+            // Log errors (e.g. token lacks bot repo Actions write) without
+            // breaking the dashboard dispatch or the Worker.
+            console.error(String(result.reason && result.reason.stack ? result.reason.stack : result.reason));
+          }
+        }
       })
     );
   },
@@ -61,7 +80,8 @@ export default {
         service: "ascend-dashboard-cron",
         schedule: "*/20 * * * *",
         workflow: `${env.OWNER || "?"}/${env.REPO || "?"} ${workflowFile}`,
-        mode: "scheduled dispatch only",
+        bot_workflow: `${env.BOT_OWNER || "li159362"}/${env.BOT_REPO || "ascend-sglang-ci-bot"} ${env.BOT_WORKFLOW || botWorkflowFile}`,
+        mode: "scheduled dispatch only (dashboard every 20m; bot fast hourly at :00)",
       }),
       { headers: { "content-type": "application/json; charset=utf-8" } }
     );

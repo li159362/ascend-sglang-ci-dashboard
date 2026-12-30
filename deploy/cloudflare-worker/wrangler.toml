@@ -8,7 +8,10 @@ crons = ["*/20 * * * *"]
 [vars]
 OWNER = "li159362"
 REPO = "ascend-sglang-ci-dashboard"
+BOT_OWNER = "li159362"
+BOT_REPO = "ascend-sglang-ci-bot"
+BOT_WORKFLOW = "npu-ci-ai-automation.yml"
 
 # GH_DISPATCH_TOKEN is a secret, not a plain var. Set it with:
 #   wrangler secret put GH_DISPATCH_TOKEN
-# (fine-grained PAT with Actions: write on OWNER/REPO only; no Contents write).
+# (fine-grained PAT with Actions: write on OWNER/REPO and BOT_OWNER/BOT_REPO; no Contents write).

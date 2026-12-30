@@ -1,4 +1,4 @@
-# Cloudflare Worker: 20-minute trigger
+# Cloudflare Worker: 20-minute dashboard + hourly bot trigger
 
 GitHub's own `schedule` trigger is best-effort (AMD's public mirror saw a
 `*/15` cron actually fire about five times a day). To refresh the dashboard
