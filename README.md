@@ -717,3 +717,6 @@ site/                 generated static site + API JSON (gitignored)
 - **Deliberately not done**: Docker/PR-triggered AI scope, AI history backfill, full 14-day logs, 30d/Copy/CSV/live status, and the other 3 nav pages.
 
 **Summary Nightly headline precision (2026-12-29)**: the Nightly card no longer uses parsed-test pass rate as the primary number. It aggregates all 3 workflows' latest finished runs; primary is jobs/run outcome (e.g. 81/95 jobs, Run failed, 6 failed jobs), tests parsed are secondary; per-row and 7-day dots use job/run outcome; failed workflows/jobs are auto-expanded in Needs attention. (AMD's current Summary uses a single hardcoded headline workflow + test pass rate; this is a deliberate accuracy deviation.)
+
+
+**2026-12-30 automation sync**: bot fast/deep workflows commit public exports to `li159362/ascend-sglang-ci-bot/phase3/export/`; dashboard `build_site.py` (in Actions) invokes `scripts/fetch_ai_reports.py` to update `ai-reports/` before the build/deploy. Live index now includes 2026-12-30 (issue #3). Fast is hourly at `0 * * * *`; deep is dispatch-only async; deep results gate/merge before publish. The dashboard deploy workflow file itself was not modified (OAuth push scope limitation).

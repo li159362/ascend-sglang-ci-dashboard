@@ -591,3 +591,9 @@ pu_ci_bot 解析两个 v1 workflow 的 failed job 日志到 test file+function+e
 - 仍待：配置 GitHub Secret 后启用定时并做首次手动 workflow 验证；全量 NPU PRs role 回填；业务 P 项未动。
 
 - **2026-12-29 Summary precision fix**: Nightly CI card headline now aggregates latest finished runs of all 3 workflows; primary = jobs/run outcome (live 12/29: **81/95 jobs, Run failed, 6 failed jobs, 1 failed run**), tests parsed (184/184) only secondary; rows use job/run outcome; failed dots bad; Needs attention auto-expands failed workflows/jobs; no more 100% with failing jobs.
+
+**2026-12-30 Fast/Deep split + hourly schedule + bot→dashboard sync**
+- Fast workflow `npu-ci-ai-automation.yml`: hourly `0 * * * *` (top of hour UTC/Beijing) + workflow_dispatch; prepare→evidence/publish→fast state→commit exports→dispatch deep; never waits for deep. Deep workflow `npu-ci-ai-deep.yml`: dispatch-only, one at a time, per-problem matrix, fresh facts/evidence merge + timeline gate + publish; writes `.ci-state/deep.json`.
+- Full fast validated: run `52659507675` success; issue #3 `[CI Monitor] NPU Daily Report - 2026-12-30` created; fast state committed; deep dispatched. Fixed Ops issues: OpenCode CLI install in Actions; git identity for state commits.
+- **Bot→dashboard sync**: bot exports committed to public `phase3/export/` (ai-report + index); `scripts/build_site.py` (when GITHUB_ACTIONS=true) runs `scripts/fetch_ai_reports.py` into `ai-reports/` before build; deploy run `52664706077` success; live API now shows 12/30 (#3), 12/29 (#2), 12/28 (#1). Dashboard workflow file was left untouched (OAuth token lacks workflow scope).
+- Current deep run `52664622398` (12/30, R1376c7c3) async in progress; previous 12/30 deep attempt failed OpenCode → deep state failed, fast issue still evidence. Schedule active; 10:00 cron not observed (registration delay), next 11:00; verify.
